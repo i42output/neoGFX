@@ -31,6 +31,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/hid/i_keyboard.hpp>
 #include <neogfx/hid/i_game_controllers.hpp>
 
+#include <hover_racer/animal_print.hpp>
+
 namespace hover_racer
 {
     namespace sg = ng::scene_graph;
@@ -42,7 +44,10 @@ namespace hover_racer
         {
             std::vector<ng::vec3f> positions;
             std::vector<ng::vec3f> normals;
+            std::vector<ng::vec2f> texCoords;
             std::vector<std::uint32_t> indices;
+            // texture coordinates (box mapped: projected along each face's dominant axis) repeating every so many metres
+            std::optional<scalar> textureRepeat;
 
             // wound counter-clockwise seen from aOutward (so it survives back face culling)
             void triangle(vec3 a, vec3 b, vec3 c, vec3 const& aOutward)
@@ -61,6 +66,14 @@ namespace hover_racer
                 {
                     positions.push_back(v.as<float>());
                     normals.push_back(normal.as<float>());
+                    if (textureRepeat)
+                    {
+                        auto const nx = std::abs(normal.x);
+                        auto const ny = std::abs(normal.y);
+                        auto const nz = std::abs(normal.z);
+                        auto const uv = (ny >= nx && ny >= nz) ? ng::vec2{ v.x, v.z } : (nx >= nz) ? ng::vec2{ v.z, v.y } : ng::vec2{ v.x, v.y };
+                        texCoords.push_back((uv / *textureRepeat).as<float>());
+                    }
                 }
                 indices.insert(indices.end(), { base, base + 1u, base + 2u });
             }
@@ -117,6 +130,8 @@ namespace hover_racer
             sg::mesh_primitive primitive;
             primitive.attributes().set_attribute(sg::vertex_attribute::POSITION, aGraph.add_positions(aBuilder.positions));
             primitive.attributes().set_attribute(sg::vertex_attribute::NORMAL, aGraph.add_normals(aBuilder.normals));
+            if (!aBuilder.texCoords.empty())
+                primitive.attributes().set_attribute(sg::vertex_attribute::TEXCOORD_0, aGraph.add_tex_coords(aBuilder.texCoords));
             primitive.set_indices(aGraph.add_indices(aBuilder.indices));
             primitive.set_material(aMaterial);
             aGraph.mesh(aMesh).primitives().push_back(primitive);
@@ -133,18 +148,29 @@ namespace hover_racer
             ng::color hull;
             ng::color trim;
             ng::color engine;
+            // the hull's (colourised) animal print
+            animal_print print;
+            print_colors printColors;
         };
 
         std::array<livery, 8> const sLiveries =
         { {
-            { ng::color{ 0x20, 0x9C, 0xFF }, ng::color{ 0x0C, 0x2A, 0x55 }, ng::color{ 0x7F, 0xF6, 0xFF } },   // YOU
-            { ng::color{ 0xFF, 0x2E, 0x88 }, ng::color{ 0x4A, 0x0B, 0x2A }, ng::color{ 0xFF, 0x9C, 0xD0 } },   // NOVA
-            { ng::color{ 0xFF, 0x8A, 0x1F }, ng::color{ 0x50, 0x25, 0x06 }, ng::color{ 0xFF, 0xD0, 0x60 } },   // VEGA
-            { ng::color{ 0x3C, 0xF0, 0x7A }, ng::color{ 0x0D, 0x45, 0x22 }, ng::color{ 0xA8, 0xFF, 0xC8 } },   // KESTREL
-            { ng::color{ 0x9A, 0x5C, 0xFF }, ng::color{ 0x2A, 0x14, 0x52 }, ng::color{ 0xD0, 0xB0, 0xFF } },   // ONYX
-            { ng::color{ 0xFF, 0xE0, 0x3A }, ng::color{ 0x4D, 0x42, 0x08 }, ng::color{ 0xFF, 0xF6, 0xB0 } },   // RAZOR
-            { ng::color{ 0xE8, 0xEC, 0xF4 }, ng::color{ 0x3A, 0x3E, 0x4A }, ng::color{ 0xC8, 0xE8, 0xFF } },   // HALO
-            { ng::color{ 0xFF, 0x3B, 0x30 }, ng::color{ 0x4A, 0x0E, 0x0B }, ng::color{ 0xFF, 0xB0, 0x80 } }    // ZENITH
+            { ng::color{ 0x20, 0x9C, 0xFF }, ng::color{ 0x0C, 0x2A, 0x55 }, ng::color{ 0x7F, 0xF6, 0xFF },   // YOU
+                animal_print::Tiger, { { 0x20, 0x9C, 0xFF }, { 0x06, 0x0B, 0x24 }, { 0x9F, 0xF6, 0xFF } } },
+            { ng::color{ 0xFF, 0x2E, 0x88 }, ng::color{ 0x4A, 0x0B, 0x2A }, ng::color{ 0xFF, 0x9C, 0xD0 },   // NOVA
+                animal_print::Leopard, { { 0xFF, 0x2E, 0x88 }, { 0x2A, 0x06, 0x30 }, { 0xFF, 0xA8, 0xD8 } } },
+            { ng::color{ 0xFF, 0x8A, 0x1F }, ng::color{ 0x50, 0x25, 0x06 }, ng::color{ 0xFF, 0xD0, 0x60 },   // VEGA
+                animal_print::Giraffe, { { 0xFF, 0xE6, 0xB0 }, { 0xFF, 0x7A, 0x10 }, { 0xC0, 0x3A, 0x00 } } },
+            { ng::color{ 0x3C, 0xF0, 0x7A }, ng::color{ 0x0D, 0x45, 0x22 }, ng::color{ 0xA8, 0xFF, 0xC8 },   // KESTREL
+                animal_print::Snake, { { 0x1F, 0xA0, 0x50 }, { 0x04, 0x20, 0x10 }, { 0xB8, 0xFF, 0x4A } } },
+            { ng::color{ 0x9A, 0x5C, 0xFF }, ng::color{ 0x2A, 0x14, 0x52 }, ng::color{ 0xD0, 0xB0, 0xFF },   // ONYX
+                animal_print::Zebra, { { 0xF2, 0xEC, 0xFF }, { 0x5A, 0x1E, 0xC8 }, { 0xC8, 0xB0, 0xFF } } },
+            { ng::color{ 0xFF, 0xE0, 0x3A }, ng::color{ 0x4D, 0x42, 0x08 }, ng::color{ 0xFF, 0xF6, 0xB0 },   // RAZOR
+                animal_print::Cheetah, { { 0xFF, 0xD8, 0x2A }, { 0x1A, 0x10, 0x02 }, { 0xFF, 0x9A, 0x20 } } },
+            { ng::color{ 0xE8, 0xEC, 0xF4 }, ng::color{ 0x3A, 0x3E, 0x4A }, ng::color{ 0xC8, 0xE8, 0xFF },   // HALO
+                animal_print::Cow, { { 0xF4, 0xF8, 0xFF }, { 0x10, 0x18, 0x30 }, { 0x60, 0xD8, 0xFF } } },
+            { ng::color{ 0xFF, 0x3B, 0x30 }, ng::color{ 0x4A, 0x0E, 0x0B }, ng::color{ 0xFF, 0xB0, 0x80 },   // ZENITH
+                animal_print::Tiger, { { 0xFF, 0x3B, 0x30 }, { 0x14, 0x02, 0x02 }, { 0xFF, 0xB0, 0x80 } } }
         } };
 
         std::string format_time(scalar aSeconds)
@@ -174,6 +200,7 @@ namespace hover_racer
         set_size_policy(ng::size_constraint::Expanding);
         set_background_color(ng::color{ 0x05, 0x06, 0x14 });
         set_mouse_camera_control(false);
+        set_lighting_model(ng::scene_lighting::PhysicallyBased);
 
         // (Audiowide is loaded from the example's resources by main)
         iSmallFont.emplace("Audiowide", "Regular", 11.0);
@@ -510,6 +537,7 @@ namespace hover_racer
         {
             auto const& colours = sLiveries[i % sLiveries.size()];
             mesh_builder hull, canopy, trim, nozzles, flames;
+            hull.textureRepeat = 3.0;
             // upper hull
             hullTriangle(hull, nose, ridge, shoulderL);
             hullTriangle(hull, shoulderL, ridge, wingL);
@@ -555,11 +583,26 @@ namespace hover_racer
                 }
             }
             auto const craftMesh = add_mesh(g, iRace.crafts()[i].name);
-            add_primitive(g, craftMesh, hull, add_material(g, colours.hull, iRace.crafts()[i].name + " hull"));
-            add_primitive(g, craftMesh, trim, add_material(g, colours.trim, iRace.crafts()[i].name + " trim"));
+            // the hull wears its livery's animal print (as a PNG: the canvas decodes images from the graph's buffer)
+            auto const printSize = 256u;
+            auto const print = encode_png(generate_print(colours.print, colours.printColors, printSize, static_cast<std::uint32_t>(i) + 7u), printSize, printSize);
+            auto const printTexture = g.add_texture(g.add_image(print.data(), print.size(), "image/png", iRace.crafts()[i].name + " print"));
+            auto const hullMaterial = add_material(g, ng::color::White, iRace.crafts()[i].name + " hull");
+            g.material(hullMaterial).pbr_metallic_roughness().base_color_texture().set_texture(printTexture);
+            add_primitive(g, craftMesh, hull, hullMaterial);
+            // the same craft without the print (the livery's display is toggled by switching the body node's mesh)
+            auto const plainMesh = add_mesh(g, iRace.crafts()[i].name + " (plain)");
+            add_primitive(g, plainMesh, hull, add_material(g, colours.hull, iRace.crafts()[i].name + " hull (plain)"));
+            auto const trimMaterial = add_material(g, colours.trim, iRace.crafts()[i].name + " trim");
             ng::color const glass{ 0x10, 0x30, 0x40 };
-            add_primitive(g, craftMesh, canopy, add_material(g, glass, iRace.crafts()[i].name + " canopy", vec3{ 0.05, 0.22, 0.32 }));
-            add_primitive(g, craftMesh, nozzles, add_material(g, colours.engine, iRace.crafts()[i].name + " nozzle", glow(colours.engine, 1.0)));
+            auto const canopyMaterial = add_material(g, glass, iRace.crafts()[i].name + " canopy", vec3{ 0.05, 0.22, 0.32 });
+            auto const nozzleMaterial = add_material(g, colours.engine, iRace.crafts()[i].name + " nozzle", glow(colours.engine, 1.0));
+            for (auto const mesh : { craftMesh, plainMesh })
+            {
+                add_primitive(g, mesh, trim, trimMaterial);
+                add_primitive(g, mesh, canopy, canopyMaterial);
+                add_primitive(g, mesh, nozzles, nozzleMaterial);
+            }
             auto const flameMesh = add_mesh(g, iRace.crafts()[i].name + " flame");
             add_primitive(g, flameMesh, flames, add_material(g, colours.engine, iRace.crafts()[i].name + " flame", glow(colours.engine, 1.0)));
 
@@ -567,6 +610,8 @@ namespace hover_racer
             nodes.root = g.add_node(iRace.crafts()[i].name, vec3{});
             nodes.body = g.add_node(iRace.crafts()[i].name + " body", vec3{}, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 }, nodes.root, craftMesh);
             nodes.flame = g.add_node(iRace.crafts()[i].name + " flame", vec3{ 0.0, 0.15, 2.27 }, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 0.5 }, nodes.body, flameMesh);
+            nodes.printed = craftMesh;
+            nodes.plain = plainMesh;
             iCraftNodes.push_back(nodes);
         }
     }
@@ -653,6 +698,13 @@ namespace hover_racer
         {
             iPhysicallyBased = !iPhysicallyBased;
             set_lighting_model(iPhysicallyBased ? ng::scene_lighting::PhysicallyBased : ng::scene_lighting::PerVertex);
+        }
+        if (iLiveryKey(key(ng::ScanCode_V)))
+        {
+            // n.b. changing a node's mesh doesn't change the graph's revision: the canvas rebuilds just that node's entities
+            iShowLivery = !iShowLivery;
+            for (auto const& nodes : iCraftNodes)
+                iGraph->node(nodes.body).set_mesh(iShowLivery ? nodes.printed : nodes.plain);
         }
         if (iScreen != screen::Race)
         {
@@ -923,7 +975,7 @@ namespace hover_racer
         {
             auto const count = static_cast<int>(std::ceil(iRace.countdown()));
             text(std::to_string(std::max(count, 1)), *iHugeFont, accent, w / 2.0, centreY, align::Centre);
-            text("Arrows/WASD: fly   Z/X: airbrakes   Space: turbo   C: camera   P: pause   R: restart   L: lighting   Esc: menu", *iSmallFont, hudColor, w / 2.0, centreY - smallHeight * 3.0, align::Centre);
+            text("Arrows/WASD: fly   Z/X: airbrakes   Space: turbo   C: camera   P: pause   R: restart   L: lighting   V: livery   Esc: menu", *iSmallFont, hudColor, w / 2.0, centreY - smallHeight * 3.0, align::Centre);
         }
         else if (iRace.race_time() < 1.0 && iRace.current_phase() == race::phase::Racing)
             text("GO!", *iHugeFont, ng::color{ 0x3C, 0xF0, 0x7A }, w / 2.0, centreY, align::Centre);

@@ -50,6 +50,9 @@ namespace hover_racer
             ng::scene_graph::index root;
             ng::scene_graph::index body;
             ng::scene_graph::index flame;
+            // the body's mesh with the livery's animal print and without it (the hull plain)
+            ng::scene_graph::index printed;
+            ng::scene_graph::index plain;
         };
         enum class camera_mode
         {
@@ -110,7 +113,8 @@ namespace hover_racer
         std::optional<std::chrono::steady_clock::time_point> iLastFrame;
         scalar iClock = 0.0;
         bool iPaused = false;
-        bool iPhysicallyBased = false;
+        bool iPhysicallyBased = true;
+        bool iShowLivery = true;
         camera_mode iCameraMode = camera_mode::Chase;
         std::optional<vec3> iCameraEye;
         vec3 iCameraTarget;
@@ -120,6 +124,7 @@ namespace hover_racer
         press iPauseKey;
         press iCameraKey;
         press iLightingKey;
+        press iLiveryKey;
         press iUpKey;
         press iDownKey;
         press iLeftKey;

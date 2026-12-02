@@ -1,5 +1,6 @@
 # hover_racer example
 add_executable(hover_racer
+    src/animal_print.cpp
     src/main.cpp
     src/neogfx_physics.cpp
     src/race.cpp
