@@ -28,7 +28,7 @@
 namespace neogfx::game
 {
     game_world::game_world(game::i_ecs& aEcs) :
-        game::system<>{ aEcs }, iUniversalGravitationEnabled{ false }
+        game::system<>{ aEcs }, iUniversalGravitationEnabled{ false }, iPhysicsPump{ game::physics_pump::Event }
     {
         ApplyingPhysics.set_trigger_type(neolib::trigger_type::SynchronousDontQueue);
         PhysicsApplied.set_trigger_type(neolib::trigger_type::SynchronousDontQueue);
@@ -73,6 +73,18 @@ namespace neogfx::game
     void game_world::disable_universal_gravitation()
     {
         iUniversalGravitationEnabled = false;
+    }
+
+    game::physics_pump game_world::physics_pump() const
+    {
+        return iPhysicsPump;
+    }
+
+    void game_world::set_physics_pump(game::physics_pump aPump)
+    {
+        // n.b. the world clock is not adjusted: when changing from Step to Event, physics will catch up to the
+        // system time
+        iPhysicsPump = aPump;
     }
 
 }

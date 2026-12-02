@@ -1,0 +1,9 @@
+{
+    namespace: hover_racer
+
+    resource: {
+        files: [
+            resources/Audiowide-Regular.ttf
+        ]
+    }
+}

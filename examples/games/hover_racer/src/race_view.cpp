@@ -1,0 +1,1032 @@
+/*
+neogfx C++ App/Game Engine - Examples - Games - Hover Racer
+Copyright(C) 2026 Leigh Johnston
+
+This program is free software: you can redistribute it and / or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#include <hover_racer/race_view.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <numbers>
+#include <random>
+#include <sstream>
+#include <iomanip>
+#include <array>
+
+#include <neogfx/app/i_app.hpp>
+#include <neogfx/gfx/i_graphics_context.hpp>
+#include <neogfx/hid/i_keyboard.hpp>
+#include <neogfx/hid/i_game_controllers.hpp>
+
+namespace hover_racer
+{
+    namespace sg = ng::scene_graph;
+
+    namespace
+    {
+        // flat shaded triangles (each with its own vertices and face normal) in world (or model) space
+        struct mesh_builder
+        {
+            std::vector<ng::vec3f> positions;
+            std::vector<ng::vec3f> normals;
+            std::vector<std::uint32_t> indices;
+
+            // wound counter-clockwise seen from aOutward (so it survives back face culling)
+            void triangle(vec3 a, vec3 b, vec3 c, vec3 const& aOutward)
+            {
+                auto normal = (b - a).cross(c - a);
+                if (normal.magnitude() < 1e-12)
+                    return;
+                if (normal.dot(aOutward) < 0.0)
+                {
+                    std::swap(b, c);
+                    normal = -normal;
+                }
+                normal = normal.normalized();
+                auto const base = static_cast<std::uint32_t>(positions.size());
+                for (auto const& v : { a, b, c })
+                {
+                    positions.push_back(v.as<float>());
+                    normals.push_back(normal.as<float>());
+                }
+                indices.insert(indices.end(), { base, base + 1u, base + 2u });
+            }
+            // a, b, c, d in order around the quad
+            void quad(vec3 const& a, vec3 const& b, vec3 const& c, vec3 const& d, vec3 const& aOutward)
+            {
+                triangle(a, b, c, aOutward);
+                triangle(a, c, d, aOutward);
+            }
+            // a box from its centre and three (orthogonal) half extent vectors
+            void box(vec3 const& aCentre, vec3 const& aX, vec3 const& aY, vec3 const& aZ)
+            {
+                auto face = [&](vec3 const& n, vec3 const& u, vec3 const& v)
+                {
+                    auto const c = aCentre + n;
+                    quad(c - u - v, c + u - v, c + u + v, c - u + v, n);
+                };
+                face(aX, aY, aZ);
+                face(-aX, aY, aZ);
+                face(aY, aX, aZ);
+                face(-aY, aX, aZ);
+                face(aZ, aX, aY);
+                face(-aZ, aX, aY);
+            }
+            // an axis aligned box standing on aBase
+            void column(vec3 const& aBase, scalar aHalfX, scalar aHalfZ, scalar aHeight)
+            {
+                box(aBase + vec3{ 0.0, aHeight / 2.0, 0.0 }, vec3{ aHalfX, 0.0, 0.0 }, vec3{ 0.0, aHeight / 2.0, 0.0 }, vec3{ 0.0, 0.0, aHalfZ });
+            }
+        };
+
+        sg::index add_material(ng::scene_graph_3d& aGraph, ng::color const& aColor, std::string const& aName, std::optional<vec3> const& aEmissive = {})
+        {
+            auto const material = aGraph.add_material(aColor, false, aName);
+            aGraph.material(material).pbr_metallic_roughness().set_metallic_factor(0.4);
+            aGraph.material(material).pbr_metallic_roughness().set_roughness_factor(0.45);
+            if (aEmissive)
+                aGraph.material(material).set_emissive_factor(*aEmissive);
+            return material;
+        }
+
+        sg::index add_mesh(ng::scene_graph_3d& aGraph, std::string const& aName)
+        {
+            sg::mesh newMesh;
+            newMesh.set_name(aName);
+            return aGraph.add(newMesh);
+        }
+
+        // as scene_graph_3d::add_box does for each face: positions, normals and indices
+        void add_primitive(ng::scene_graph_3d& aGraph, sg::index aMesh, mesh_builder const& aBuilder, sg::index aMaterial)
+        {
+            if (aBuilder.indices.empty())
+                return;
+            sg::mesh_primitive primitive;
+            primitive.attributes().set_attribute(sg::vertex_attribute::POSITION, aGraph.add_positions(aBuilder.positions));
+            primitive.attributes().set_attribute(sg::vertex_attribute::NORMAL, aGraph.add_normals(aBuilder.normals));
+            primitive.set_indices(aGraph.add_indices(aBuilder.indices));
+            primitive.set_material(aMaterial);
+            aGraph.mesh(aMesh).primitives().push_back(primitive);
+        }
+
+        // neon: lit by itself
+        vec3 glow(ng::color const& aColor, scalar aIntensity = 0.85)
+        {
+            return vec3{ aColor.red<scalar>(), aColor.green<scalar>(), aColor.blue<scalar>() } * aIntensity;
+        }
+
+        struct livery
+        {
+            ng::color hull;
+            ng::color trim;
+            ng::color engine;
+        };
+
+        std::array<livery, 8> const sLiveries =
+        { {
+            { ng::color{ 0x20, 0x9C, 0xFF }, ng::color{ 0x0C, 0x2A, 0x55 }, ng::color{ 0x7F, 0xF6, 0xFF } },   // YOU
+            { ng::color{ 0xFF, 0x2E, 0x88 }, ng::color{ 0x4A, 0x0B, 0x2A }, ng::color{ 0xFF, 0x9C, 0xD0 } },   // NOVA
+            { ng::color{ 0xFF, 0x8A, 0x1F }, ng::color{ 0x50, 0x25, 0x06 }, ng::color{ 0xFF, 0xD0, 0x60 } },   // VEGA
+            { ng::color{ 0x3C, 0xF0, 0x7A }, ng::color{ 0x0D, 0x45, 0x22 }, ng::color{ 0xA8, 0xFF, 0xC8 } },   // KESTREL
+            { ng::color{ 0x9A, 0x5C, 0xFF }, ng::color{ 0x2A, 0x14, 0x52 }, ng::color{ 0xD0, 0xB0, 0xFF } },   // ONYX
+            { ng::color{ 0xFF, 0xE0, 0x3A }, ng::color{ 0x4D, 0x42, 0x08 }, ng::color{ 0xFF, 0xF6, 0xB0 } },   // RAZOR
+            { ng::color{ 0xE8, 0xEC, 0xF4 }, ng::color{ 0x3A, 0x3E, 0x4A }, ng::color{ 0xC8, 0xE8, 0xFF } },   // HALO
+            { ng::color{ 0xFF, 0x3B, 0x30 }, ng::color{ 0x4A, 0x0E, 0x0B }, ng::color{ 0xFF, 0xB0, 0x80 } }    // ZENITH
+        } };
+
+        std::string format_time(scalar aSeconds)
+        {
+            auto const totalMs = static_cast<std::int64_t>(std::round(std::max(aSeconds, 0.0) * 1000.0));
+            std::ostringstream text;
+            text << totalMs / 60000 << ':' << std::setfill('0') << std::setw(2) << (totalMs / 1000) % 60 << '.' << std::setw(3) << totalMs % 1000;
+            return text.str();
+        }
+
+        std::string ordinal(std::size_t aPosition)
+        {
+            switch (aPosition)
+            {
+            case 1: return "1st";
+            case 2: return "2nd";
+            case 3: return "3rd";
+            default: return std::to_string(aPosition) + "th";
+            }
+        }
+    }
+
+    race_view::race_view(ng::i_layout& aLayout) :
+        ng::scene_graph_canvas{ aLayout },
+        iRace{ iTrack }
+    {
+        set_size_policy(ng::size_constraint::Expanding);
+        set_background_color(ng::color{ 0x05, 0x06, 0x14 });
+        set_mouse_camera_control(false);
+
+        // (Audiowide is loaded from the example's resources by main)
+        iSmallFont.emplace("Audiowide", "Regular", 11.0);
+        iFont.emplace("Audiowide", "Regular", 16.0);
+        iLargeFont.emplace("Audiowide", "Regular", 28.0);
+        iHugeFont.emplace("Audiowide", "Regular", 72.0);
+
+        build_scene();
+
+        iNeoGfxPhysics = std::make_unique<neogfx_physics>();
+        // the menu, over a demo race
+        start_demo();
+
+        // the scene is posed as each frame is rendered; the timer just requests frames
+        Animating([this]() { animate(); });
+        Painted([this](ng::i_graphics_context& aGc) { paint_hud(aGc); });
+        iFrameTimer.emplace(*this, [this](ng::widget_timer& aTimer)
+        {
+            if (iQuitRequested)
+            {
+                // (not while painting)
+                iQuitRequested = false;
+                ng::service<ng::i_app>().quit(0);
+                return;
+            }
+            aTimer.again();
+            update();
+        }, std::chrono::milliseconds{ 8 });
+    }
+
+    race_view::~race_view()
+    {
+        iFrameTimer.reset();
+    }
+
+    void race_view::build_scene()
+    {
+        iGraph = std::make_shared<ng::scene_graph_3d>();
+        build_track();
+        build_scenery();
+        build_crafts();
+        auto& g = *iGraph;
+        vec3 const eye{ 0.0, 30.0, 60.0 };
+        iCameraNode = g.add_node("camera", eye, ng::scene_graph_3d::look_at(eye, vec3{}));
+        g.node(iCameraNode).set_camera(g.add_perspective_camera(ng::to_rad(62.0), 0.3, 14000.0, "camera"));
+        std::vector<sg::index> roots;
+        for (sg::index n = 0u; n < g.node_count(); ++n)
+        {
+            // root nodes are those that are nobody's child
+            bool child = false;
+            for (sg::index p = 0u; p < g.node_count() && !child; ++p)
+                for (auto c : g.node(p).children())
+                    child = child || (c == n);
+            if (!child)
+                roots.push_back(n);
+        }
+        g.add_scene("race", roots);
+        g.touch();
+        set_graph(iGraph);
+        set_camera_node(iCameraNode);
+    }
+
+    void race_view::build_track()
+    {
+        auto& g = *iGraph;
+        auto const& samples = iTrack.samples();
+        auto const n = samples.size();
+        scalar const hw = iTrack.half_width();
+        scalar const wallHeight = 1.3;
+        scalar const wallThickness = 0.6;
+        scalar const deckThickness = 1.2;
+
+        auto const trackMesh = add_mesh(g, "circuit");
+        ng::color const cyan{ 0x00, 0xE5, 0xFF };
+        ng::color const magenta{ 0xFF, 0x2B, 0xD6 };
+        ng::color const amber{ 0xFF, 0xB0, 0x20 };
+        ng::color const line{ 0x40, 0x90, 0xC0 };
+        ng::color const dash{ 0x70, 0x78, 0x90 };
+        auto const deckMaterialA = add_material(g, ng::color{ 0x1B, 0x1F, 0x30 }, "deck");
+        auto const deckMaterialB = add_material(g, ng::color{ 0x22, 0x27, 0x3C }, "deck panel");
+        auto const undersideMaterial = add_material(g, ng::color{ 0x14, 0x16, 0x22 }, "deck underside");
+        auto const wallMaterial = add_material(g, ng::color{ 0x34, 0x3A, 0x55 }, "wall");
+        auto const railMaterialA = add_material(g, cyan, "rail (cyan)", glow(cyan));
+        auto const railMaterialB = add_material(g, magenta, "rail (magenta)", glow(magenta));
+        auto const edgeLineMaterial = add_material(g, line, "edge line", glow(line, 0.5));
+        auto const centreLineMaterial = add_material(g, dash, "centre line", glow(dash, 0.3));
+
+        auto edge = [](hover_racer::track::frame const& f, scalar aX, scalar aHeight) { return f.position + f.right * aX + f.up * aHeight; };
+        // the circuit is built in sections so that no one primitive (entity) is too large
+        std::size_t const sectionLength = 200;
+        for (std::size_t section = 0; section < n; section += sectionLength)
+        {
+            mesh_builder deckA, deckB, underside, walls, railA, railB, edgeLines, centreDashes;
+            for (std::size_t i = section; i < std::min(section + sectionLength, n); ++i)
+            {
+                auto const& a = samples[i];
+                auto const& b = samples[(i + 1) % n];
+                // deck, in 10m panels
+                ((i / 5) % 2 == 0 ? deckA : deckB).quad(edge(a, -hw, 0.0), edge(a, hw, 0.0), edge(b, hw, 0.0), edge(b, -hw, 0.0), a.up);
+                // underside (seen from the underpass and below the elevated sections)
+                scalar const outer = hw + wallThickness;
+                underside.quad(edge(a, -outer, -deckThickness), edge(a, outer, -deckThickness), edge(b, outer, -deckThickness), edge(b, -outer, -deckThickness), -a.up);
+                for (scalar side : { -1.0, 1.0 })
+                {
+                    auto const inward = a.right * -side;
+                    // inner face, top and outer face of the wall
+                    walls.quad(edge(a, side * hw, 0.0), edge(a, side * hw, wallHeight), edge(b, side * hw, wallHeight), edge(b, side * hw, 0.0), inward);
+                    walls.quad(edge(a, side * hw, wallHeight), edge(a, side * outer, wallHeight), edge(b, side * outer, wallHeight), edge(b, side * hw, wallHeight), a.up);
+                    walls.quad(edge(a, side * outer, -deckThickness), edge(a, side * outer, wallHeight), edge(b, side * outer, wallHeight), edge(b, side * outer, -deckThickness), -inward);
+                    // neon rail along the inner face, alternating colour every 40m
+                    scalar const railX = side * (hw - 0.03);
+                    ((i / 20) % 2 == 0 ? railA : railB).quad(edge(a, railX, 0.8), edge(a, railX, 1.15), edge(b, railX, 1.15), edge(b, railX, 0.8), inward);
+                    // edge line
+                    edgeLines.quad(edge(a, side * (hw - 1.0), 0.03), edge(a, side * (hw - 0.6), 0.03), edge(b, side * (hw - 0.6), 0.03), edge(b, side * (hw - 1.0), 0.03), a.up);
+                }
+                if (i % 7 < 3)
+                    centreDashes.quad(edge(a, -0.15, 0.03), edge(a, 0.15, 0.03), edge(b, 0.15, 0.03), edge(b, -0.15, 0.03), a.up);
+            }
+            add_primitive(g, trackMesh, deckA, deckMaterialA);
+            add_primitive(g, trackMesh, deckB, deckMaterialB);
+            add_primitive(g, trackMesh, underside, undersideMaterial);
+            add_primitive(g, trackMesh, walls, wallMaterial);
+            add_primitive(g, trackMesh, railA, railMaterialA);
+            add_primitive(g, trackMesh, railB, railMaterialB);
+            add_primitive(g, trackMesh, edgeLines, edgeLineMaterial);
+            add_primitive(g, trackMesh, centreDashes, centreLineMaterial);
+        }
+
+        // start/finish: chequered line and gantry
+        mesh_builder chequers, gantry, gantryNeon;
+        std::size_t const columns = 12;
+        for (std::size_t row = 0; row < 2; ++row)
+            for (std::size_t column = 0; column < columns; ++column)
+            {
+                if ((row + column) % 2 != 0)
+                    continue;
+                scalar const s0 = static_cast<scalar>(row) * 1.5;
+                scalar const s1 = s0 + 1.5;
+                scalar const x0 = -hw + 2.0 * hw * static_cast<scalar>(column) / static_cast<scalar>(columns);
+                scalar const x1 = x0 + 2.0 * hw / static_cast<scalar>(columns);
+                chequers.quad(iTrack.point(s0, x0, 0.04), iTrack.point(s0, x1, 0.04), iTrack.point(s1, x1, 0.04), iTrack.point(s1, x0, 0.04), iTrack.at(s0).up);
+            }
+        {
+            auto const f = iTrack.at(1.5);
+            for (scalar side : { -1.0, 1.0 })
+                gantry.box(edge(f, side * (hw + 1.6), 5.5), f.right * 0.6, f.up * 5.5, f.tangent * 0.6);
+            gantry.box(edge(f, 0.0, 11.0), f.right * (hw + 2.2), f.up * 0.7, f.tangent * 0.7);
+            gantryNeon.box(edge(f, 0.0, 10.15), f.right * (hw + 0.4), f.up * 0.15, f.tangent * 0.75);
+            for (scalar side : { -1.0, 1.0 })
+                gantryNeon.box(edge(f, side * (hw + 0.95), 5.0), f.right * 0.06, f.up * 5.0, f.tangent * 0.4);
+        }
+
+        // neon arches over the circuit
+        std::array<mesh_builder, 3> arches;
+        {
+            std::size_t archIndex = 0;
+            for (scalar s = 135.0; s < iTrack.length() - 60.0; s += 270.0, ++archIndex)
+            {
+                auto const f = iTrack.at(s);
+                auto& arch = arches[archIndex % arches.size()];
+                for (scalar side : { -1.0, 1.0 })
+                    arch.box(edge(f, side * (hw + 1.3), 4.3), f.right * 0.3, f.up * 4.3, f.tangent * 0.3);
+                arch.box(edge(f, 0.0, 8.6), f.right * (hw + 1.6), f.up * 0.3, f.tangent * 0.3);
+            }
+        }
+
+        // boost pads: a glowing plate with chevrons
+        mesh_builder padPlates, padChevrons;
+        for (auto const& pad : iTrack.boost_pads())
+        {
+            for (scalar s = 0.0; s < pad.length; s += 2.0)
+            {
+                auto const s0 = pad.s + s;
+                auto const s1 = pad.s + std::min(s + 2.0, pad.length);
+                padPlates.quad(iTrack.point(s0, pad.x - pad.halfWidth, 0.035), iTrack.point(s0, pad.x + pad.halfWidth, 0.035),
+                    iTrack.point(s1, pad.x + pad.halfWidth, 0.035), iTrack.point(s1, pad.x - pad.halfWidth, 0.035), iTrack.at(s0).up);
+            }
+            for (scalar c = 1.0; c < pad.length - 2.0; c += 3.0)
+            {
+                auto const s0 = pad.s + c;
+                padChevrons.triangle(iTrack.point(s0 + 2.2, pad.x, 0.06), iTrack.point(s0, pad.x - pad.halfWidth * 0.8, 0.06),
+                    iTrack.point(s0, pad.x + pad.halfWidth * 0.8, 0.06), iTrack.at(s0).up);
+            }
+        }
+
+        // pillars under the elevated sections
+        mesh_builder pillars;
+        scalar const ground = iTrack.ground_level();
+        for (std::size_t i = 0; i < n; i += 24)
+        {
+            auto const& f = samples[i];
+            auto const top = f.position.y - deckThickness;
+            if (top - ground < 1.5)
+                continue;
+            pillars.column(vec3{ f.position.x, ground, f.position.z }, 1.6, 1.6, top - ground + 0.2);
+        }
+
+        ng::color const white{ 0xF0, 0xF4, 0xFF };
+        add_primitive(g, trackMesh, chequers, add_material(g, white, "start line", glow(white, 0.6)));
+        add_primitive(g, trackMesh, gantry, add_material(g, ng::color{ 0x2A, 0x2E, 0x40 }, "gantry"));
+        add_primitive(g, trackMesh, gantryNeon, add_material(g, white, "gantry neon", glow(white)));
+        std::array<ng::color, 3> const archColors{ cyan, magenta, amber };
+        for (std::size_t a = 0; a < arches.size(); ++a)
+            add_primitive(g, trackMesh, arches[a], add_material(g, archColors[a], "arch " + std::to_string(a), glow(archColors[a])));
+        ng::color const padColor{ 0xFF, 0x7A, 0x10 };
+        add_primitive(g, trackMesh, padPlates, add_material(g, padColor, "boost pad", glow(padColor, 0.45)));
+        ng::color const chevronColor{ 0xFF, 0xF0, 0x60 };
+        add_primitive(g, trackMesh, padChevrons, add_material(g, chevronColor, "boost chevron", glow(chevronColor)));
+        add_primitive(g, trackMesh, pillars, add_material(g, ng::color{ 0x24, 0x28, 0x38 }, "pillar"));
+        g.add_node("circuit", vec3{}, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 }, sg::invalid_index, trackMesh);
+
+        // minimap extents
+        iMapMin = samples[0].position;
+        iMapMax = samples[0].position;
+        for (auto const& sample : samples)
+        {
+            iMapMin = vec3{ std::min(iMapMin.x, sample.position.x), 0.0, std::min(iMapMin.z, sample.position.z) };
+            iMapMax = vec3{ std::max(iMapMax.x, sample.position.x), 0.0, std::max(iMapMax.z, sample.position.z) };
+        }
+    }
+
+    void race_view::build_scenery()
+    {
+        auto& g = *iGraph;
+        scalar const ground = iTrack.ground_level();
+        std::mt19937 random{ 7u };
+
+        // the ground, with a glowing grid
+        mesh_builder plain, grid;
+        scalar const extent = 7000.0;
+        vec3 const up{ 0.0, 1.0, 0.0 };
+        plain.quad(vec3{ -extent, ground, -extent }, vec3{ extent, ground, -extent }, vec3{ extent, ground, extent }, vec3{ -extent, ground, extent }, up);
+        scalar const gridExtent = 3000.0;
+        for (scalar v = -gridExtent; v <= gridExtent; v += 100.0)
+        {
+            grid.quad(vec3{ -gridExtent, ground + 0.03, v - 0.4 }, vec3{ gridExtent, ground + 0.03, v - 0.4 }, vec3{ gridExtent, ground + 0.03, v + 0.4 }, vec3{ -gridExtent, ground + 0.03, v + 0.4 }, up);
+            grid.quad(vec3{ v - 0.4, ground + 0.03, -gridExtent }, vec3{ v + 0.4, ground + 0.03, -gridExtent }, vec3{ v + 0.4, ground + 0.03, gridExtent }, vec3{ v - 0.4, ground + 0.03, gridExtent }, up);
+        }
+
+        // a striped sun on the horizon
+        std::array<mesh_builder, 3> sun;
+        {
+            vec3 const centre{ 0.0, 380.0, -5200.0 };
+            scalar const radius = 1300.0;
+            vec3 const facing{ 0.0, 0.0, 1.0 };
+            scalar const band = 50.0;
+            for (scalar y0 = -radius; y0 < radius; y0 += band)
+            {
+                scalar const y1 = std::min(y0 + band, radius);
+                // gaps between the bands widen towards the bottom
+                scalar const gap = y0 < 0.0 ? 4.0 + (-y0 / radius) * 26.0 : 0.0;
+                scalar const bottom = y0 + gap;
+                if (bottom >= y1)
+                    continue;
+                auto halfWidth = [&](scalar y) { return std::sqrt(std::max(radius * radius - y * y, 0.0)); };
+                auto& part = sun[y0 > radius * 0.3 ? 0 : y0 > -radius * 0.25 ? 1 : 2];
+                part.quad(centre + vec3{ -halfWidth(bottom), bottom, 0.0 }, centre + vec3{ halfWidth(bottom), bottom, 0.0 },
+                    centre + vec3{ halfWidth(y1), y1, 0.0 }, centre + vec3{ -halfWidth(y1), y1, 0.0 }, facing);
+            }
+        }
+
+        // a city of towers around the circuit (clear of it)
+        std::array<mesh_builder, 3> towers;
+        std::array<mesh_builder, 3> towerTops;
+        mesh_builder windows;
+        {
+            auto const& samples = iTrack.samples();
+            std::uniform_real_distribution<scalar> px{ -1700.0, 1700.0 };
+            std::uniform_real_distribution<scalar> pz{ -1300.0, 1300.0 };
+            std::uniform_real_distribution<scalar> footprint{ 8.0, 22.0 };
+            std::uniform_real_distribution<scalar> height{ 25.0, 150.0 };
+            std::uniform_int_distribution<std::size_t> pick{ 0u, 2u };
+            std::uniform_real_distribution<scalar> chance{ 0.0, 1.0 };
+            std::size_t placed = 0;
+            for (std::size_t attempt = 0; attempt < 2000 && placed < 190; ++attempt)
+            {
+                vec3 const base{ px(random), ground, pz(random) };
+                auto const halfX = footprint(random);
+                auto const halfZ = footprint(random);
+                bool clear = true;
+                for (std::size_t i = 0; i < samples.size() && clear; i += 3)
+                {
+                    auto const d = samples[i].position - base;
+                    clear = std::sqrt(d.x * d.x + d.z * d.z) > 45.0 + std::max(halfX, halfZ) * 1.5;
+                }
+                if (!clear)
+                    continue;
+                ++placed;
+                auto const distance = std::sqrt(base.x * base.x + base.z * base.z);
+                auto const h = height(random) + distance * 0.06;
+                towers[pick(random)].column(base, halfX, halfZ, h);
+                towerTops[pick(random)].column(base + vec3{ 0.0, h - 2.5, 0.0 }, halfX + 0.25, halfZ + 0.25, 2.0);
+                if (h > 60.0 && chance(random) < 0.65)
+                    for (scalar y = 10.0; y < h - 10.0; y += 14.0)
+                        windows.column(base + vec3{ 0.0, y, 0.0 }, halfX + 0.12, halfZ + 0.12, 1.2);
+            }
+        }
+
+        auto const sceneryMesh = add_mesh(g, "scenery");
+        add_primitive(g, sceneryMesh, plain, add_material(g, ng::color{ 0x07, 0x08, 0x16 }, "ground"));
+        ng::color const gridColor{ 0x18, 0x3A, 0x80 };
+        add_primitive(g, sceneryMesh, grid, add_material(g, gridColor, "grid", glow(gridColor, 0.6)));
+        std::array<ng::color, 3> const sunColors{ ng::color{ 0xFF, 0xD8, 0x4A }, ng::color{ 0xFF, 0x7A, 0x45 }, ng::color{ 0xFF, 0x2E, 0x88 } };
+        for (std::size_t i = 0; i < sun.size(); ++i)
+            add_primitive(g, sceneryMesh, sun[i], add_material(g, sunColors[i], "sun " + std::to_string(i), glow(sunColors[i], 1.0)));
+        std::array<ng::color, 3> const towerColors{ ng::color{ 0x12, 0x15, 0x26 }, ng::color{ 0x1A, 0x1C, 0x30 }, ng::color{ 0x10, 0x18, 0x24 } };
+        for (std::size_t i = 0; i < towers.size(); ++i)
+            add_primitive(g, sceneryMesh, towers[i], add_material(g, towerColors[i], "tower " + std::to_string(i)));
+        std::array<ng::color, 3> const topColors{ ng::color{ 0x00, 0xE5, 0xFF }, ng::color{ 0xFF, 0x2B, 0xD6 }, ng::color{ 0xFF, 0xB0, 0x20 } };
+        for (std::size_t i = 0; i < towerTops.size(); ++i)
+            add_primitive(g, sceneryMesh, towerTops[i], add_material(g, topColors[i], "tower top " + std::to_string(i), glow(topColors[i])));
+        ng::color const windowColor{ 0x50, 0x60, 0x90 };
+        add_primitive(g, sceneryMesh, windows, add_material(g, windowColor, "windows", glow(windowColor, 0.5)));
+        g.add_node("scenery", vec3{}, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 }, sg::invalid_index, sceneryMesh);
+    }
+
+    void race_view::build_crafts()
+    {
+        auto& g = *iGraph;
+        // a wedge shaped craft, nose towards -z, +y up (as scene_graph_3d::look_at poses it)
+        vec3 const nose{ 0.0, 0.25, -2.7 };
+        vec3 const shoulderL{ -0.55, 0.22, -1.0 }, shoulderR{ 0.55, 0.22, -1.0 };
+        vec3 const wingL{ -1.45, 0.05, 1.3 }, wingR{ 1.45, 0.05, 1.3 };
+        vec3 const ridge{ 0.0, 0.75, 0.6 }, ridgeRear{ 0.0, 0.55, 2.0 };
+        vec3 const rearL{ -0.75, 0.1, 2.0 }, rearR{ 0.75, 0.1, 2.0 };
+        vec3 const belly{ 0.0, -0.25, 0.3 };
+        vec3 const centre{ 0.0, 0.2, 0.3 };
+        auto hullTriangle = [&](mesh_builder& b, vec3 const& p0, vec3 const& p1, vec3 const& p2)
+        {
+            b.triangle(p0, p1, p2, (p0 + p1 + p2) / 3.0 - centre);
+        };
+
+        for (std::size_t i = 0; i < iRace.crafts().size(); ++i)
+        {
+            auto const& colours = sLiveries[i % sLiveries.size()];
+            mesh_builder hull, canopy, trim, nozzles, flames;
+            // upper hull
+            hullTriangle(hull, nose, ridge, shoulderL);
+            hullTriangle(hull, shoulderL, ridge, wingL);
+            hullTriangle(hull, ridge, ridgeRear, wingL);
+            hullTriangle(hull, wingL, ridgeRear, rearL);
+            hullTriangle(hull, nose, shoulderR, ridge);
+            hullTriangle(hull, shoulderR, wingR, ridge);
+            hullTriangle(hull, ridge, wingR, ridgeRear);
+            hullTriangle(hull, wingR, rearR, ridgeRear);
+            // rear and lower hull
+            hullTriangle(trim, rearL, ridgeRear, rearR);
+            hullTriangle(trim, rearL, rearR, belly);
+            hullTriangle(trim, wingL, rearL, belly);
+            hullTriangle(trim, wingR, belly, rearR);
+            hullTriangle(trim, nose, shoulderL, belly);
+            hullTriangle(trim, shoulderL, wingL, belly);
+            hullTriangle(trim, nose, belly, shoulderR);
+            hullTriangle(trim, shoulderR, belly, wingR);
+            // canopy
+            {
+                vec3 const apex{ 0.0, 0.98, 0.15 }, front{ 0.0, 0.5, -1.15 }, left{ -0.38, 0.6, 0.45 }, right{ 0.38, 0.6, 0.45 };
+                vec3 const canopyCentre{ 0.0, 0.62, -0.1 };
+                canopy.triangle(apex, front, left, (apex + front + left) / 3.0 - canopyCentre);
+                canopy.triangle(apex, right, front, (apex + right + front) / 3.0 - canopyCentre);
+                canopy.triangle(apex, left, right, (apex + left + right) / 3.0 - canopyCentre);
+            }
+            // fins and engine pods
+            for (scalar side : { -1.0, 1.0 })
+            {
+                trim.box(vec3{ side * 1.05, 0.55, 1.55 }, vec3{ 0.05, 0.0, 0.0 }, vec3{ 0.0, 0.45, 0.0 }, vec3{ 0.0, 0.0, 0.45 });
+                trim.box(vec3{ side * 0.55, 0.15, 1.7 }, vec3{ 0.28, 0.0, 0.0 }, vec3{ 0.0, 0.2, 0.0 }, vec3{ 0.0, 0.0, 0.55 });
+                vec3 const nozzle{ side * 0.55, 0.15, 2.26 };
+                nozzles.quad(nozzle + vec3{ -0.22, -0.14, 0.0 }, nozzle + vec3{ 0.22, -0.14, 0.0 }, nozzle + vec3{ 0.22, 0.14, 0.0 }, nozzle + vec3{ -0.22, 0.14, 0.0 }, vec3{ 0.0, 0.0, 1.0 });
+                // exhaust flame (unit length along +z; scaled by the flame node)
+                vec3 const base{ side * 0.55, 0.0, 0.0 };
+                vec3 const tip{ side * 0.55, 0.0, 1.0 };
+                std::array<vec3, 4> const corners{ base + vec3{ -0.2, -0.12, 0.0 }, base + vec3{ 0.2, -0.12, 0.0 }, base + vec3{ 0.2, 0.12, 0.0 }, base + vec3{ -0.2, 0.12, 0.0 } };
+                for (std::size_t c = 0; c < corners.size(); ++c)
+                {
+                    auto const& c0 = corners[c];
+                    auto const& c1 = corners[(c + 1) % corners.size()];
+                    flames.triangle(c0, c1, tip, (c0 + c1) / 2.0 - base);
+                }
+            }
+            auto const craftMesh = add_mesh(g, iRace.crafts()[i].name);
+            add_primitive(g, craftMesh, hull, add_material(g, colours.hull, iRace.crafts()[i].name + " hull"));
+            add_primitive(g, craftMesh, trim, add_material(g, colours.trim, iRace.crafts()[i].name + " trim"));
+            ng::color const glass{ 0x10, 0x30, 0x40 };
+            add_primitive(g, craftMesh, canopy, add_material(g, glass, iRace.crafts()[i].name + " canopy", vec3{ 0.05, 0.22, 0.32 }));
+            add_primitive(g, craftMesh, nozzles, add_material(g, colours.engine, iRace.crafts()[i].name + " nozzle", glow(colours.engine, 1.0)));
+            auto const flameMesh = add_mesh(g, iRace.crafts()[i].name + " flame");
+            add_primitive(g, flameMesh, flames, add_material(g, colours.engine, iRace.crafts()[i].name + " flame", glow(colours.engine, 1.0)));
+
+            craft_nodes nodes;
+            nodes.root = g.add_node(iRace.crafts()[i].name, vec3{});
+            nodes.body = g.add_node(iRace.crafts()[i].name + " body", vec3{}, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 }, nodes.root, craftMesh);
+            nodes.flame = g.add_node(iRace.crafts()[i].name + " flame", vec3{ 0.0, 0.15, 2.27 }, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 0.5 }, nodes.body, flameMesh);
+            iCraftNodes.push_back(nodes);
+        }
+    }
+
+    void race_view::animate()
+    {
+        auto const now = std::chrono::steady_clock::now();
+        scalar dt = iLastFrame ? std::chrono::duration<scalar>(now - *iLastFrame).count() : 0.0;
+        iLastFrame = now;
+        dt = std::clamp(dt, 0.0, 0.1);
+        auto const input = read_controls();
+        if (iPaused)
+            dt = 0.0;
+        iClock += dt;
+        iRace.update(dt, input);
+        // the demo race behind the menu starts again when it's over
+        if (iScreen != screen::Race && iRace.current_phase() == race::phase::Results)
+            start_demo();
+        iShake = std::max(iShake, iRace.take_player_impact());
+        auto const lap = iRace.player().lap;
+        if (lap == iRace.laps() && iLastPlayerLap != lap && iRace.laps() > 1)
+            iFinalLapBanner = 2.5;
+        iLastPlayerLap = lap;
+        iFinalLapBanner = std::max(iFinalLapBanner - dt, 0.0);
+        pose_scene(dt);
+    }
+
+    controls race_view::read_controls()
+    {
+        auto const& keyboard = ng::service<ng::i_keyboard>();
+        auto key = [&](ng::scan_code_e aScanCode) { return keyboard.is_key_pressed(aScanCode); };
+
+        controls result;
+        result.throttle = (key(ng::ScanCode_UP) || key(ng::ScanCode_W)) ? 1.0 : 0.0;
+        result.brake = (key(ng::ScanCode_DOWN) || key(ng::ScanCode_S)) ? 1.0 : 0.0;
+        result.steer = ((key(ng::ScanCode_RIGHT) || key(ng::ScanCode_D)) ? 1.0 : 0.0) - ((key(ng::ScanCode_LEFT) || key(ng::ScanCode_A)) ? 1.0 : 0.0);
+        result.airbrakeLeft = key(ng::ScanCode_Z) || key(ng::ScanCode_Q);
+        result.airbrakeRight = key(ng::ScanCode_X) || key(ng::ScanCode_E);
+        result.turbo = key(ng::ScanCode_SPACE) || key(ng::ScanCode_LSHIFT) || key(ng::ScanCode_RSHIFT);
+
+        auto& controllers = ng::service<ng::i_game_controllers>();
+        if (controllers.have_controller_for(ng::game_player::One))
+        {
+            auto const& controller = controllers.controller_for(ng::game_player::One);
+            auto const stick = controller.left_thumb_position().x;
+            if (std::abs(stick) > 0.15)
+                result.steer = std::clamp(result.steer + stick, -1.0, 1.0);
+            result.throttle = std::max(result.throttle, controller.right_trigger_position());
+            result.brake = std::max(result.brake, controller.left_trigger_position());
+            result.airbrakeLeft = result.airbrakeLeft || controller.is_button_pressed(ng::game_controller_button::LeftShoulder);
+            result.airbrakeRight = result.airbrakeRight || controller.is_button_pressed(ng::game_controller_button::RightShoulder);
+            result.turbo = result.turbo || controller.is_button_pressed(ng::game_controller_button::A);
+            if (controller.is_button_pressed(ng::game_controller_button::DirectionalPadUp))
+                result.throttle = 1.0;
+        }
+
+        // keys (and buttons) acted on when pressed
+        bool up = key(ng::ScanCode_UP) || key(ng::ScanCode_W);
+        bool down = key(ng::ScanCode_DOWN) || key(ng::ScanCode_S);
+        bool left = key(ng::ScanCode_LEFT) || key(ng::ScanCode_A);
+        bool right = key(ng::ScanCode_RIGHT) || key(ng::ScanCode_D);
+        bool select = key(ng::ScanCode_RETURN) || key(ng::ScanCode_SPACE);
+        bool back = key(ng::ScanCode_ESCAPE);
+        if (controllers.have_controller_for(ng::game_player::One))
+        {
+            auto const& controller = controllers.controller_for(ng::game_player::One);
+            up = up || controller.is_button_pressed(ng::game_controller_button::DirectionalPadUp);
+            down = down || controller.is_button_pressed(ng::game_controller_button::DirectionalPadDown);
+            left = left || controller.is_button_pressed(ng::game_controller_button::DirectionalPadLeft);
+            right = right || controller.is_button_pressed(ng::game_controller_button::DirectionalPadRight);
+            select = select || controller.is_button_pressed(ng::game_controller_button::A) || controller.is_button_pressed(ng::game_controller_button::Start);
+            back = back || controller.is_button_pressed(ng::game_controller_button::B) || controller.is_button_pressed(ng::game_controller_button::Back);
+        }
+        bool const upPressed = iUpKey(up);
+        bool const downPressed = iDownKey(down);
+        bool const leftPressed = iLeftKey(left);
+        bool const rightPressed = iRightKey(right);
+        bool const selectPressed = iSelectKey(select);
+        bool const backPressed = iBackKey(back);
+        bool const restartPressed = iRestartKey(key(ng::ScanCode_R));
+        bool const pausePressed = iPauseKey(key(ng::ScanCode_P));
+        bool const cameraPressed = iCameraKey(key(ng::ScanCode_C));
+        if (iLightingKey(key(ng::ScanCode_L)))
+        {
+            iPhysicallyBased = !iPhysicallyBased;
+            set_lighting_model(iPhysicallyBased ? ng::scene_lighting::PhysicallyBased : ng::scene_lighting::PerVertex);
+        }
+        if (iScreen != screen::Race)
+        {
+            menu_input(upPressed, downPressed, leftPressed, rightPressed, selectPressed, backPressed);
+            return controls{};
+        }
+        if (backPressed)
+        {
+            // back to the menu: the race carries on as the demo
+            iScreen = screen::MainMenu;
+            iMenuSelection = 0;
+            iPaused = false;
+            iRace.set_autopilot(true);
+            return controls{};
+        }
+        if (restartPressed)
+            start_race();
+        if (pausePressed)
+            iPaused = !iPaused;
+        if (cameraPressed)
+            iCameraMode = static_cast<camera_mode>((static_cast<int>(iCameraMode) + 1) % static_cast<int>(camera_mode::COUNT));
+        return result;
+    }
+
+    void race_view::menu_input(bool aUp, bool aDown, bool aLeft, bool aRight, bool aSelect, bool aBack)
+    {
+        std::size_t const items = 3;
+        if (aUp)
+            iMenuSelection = (iMenuSelection + items - 1) % items;
+        if (aDown)
+            iMenuSelection = (iMenuSelection + 1) % items;
+        if (iScreen == screen::MainMenu)
+        {
+            if (!aSelect)
+                return;
+            switch (iMenuSelection)
+            {
+            case 0:
+                start_race();
+                break;
+            case 1:
+                iScreen = screen::Settings;
+                iMenuSelection = 0;
+                break;
+            case 2:
+                iQuitRequested = true;
+                break;
+            }
+            return;
+        }
+        // settings
+        if (aBack || (aSelect && iMenuSelection == 2))
+        {
+            iScreen = screen::MainMenu;
+            iMenuSelection = 1;
+            return;
+        }
+        if (iMenuSelection == 0 && (aLeft || aRight || aSelect))
+            set_physics_model(iPhysicsModel == physics_model::HoverRacer ? physics_model::NeoGfx : physics_model::HoverRacer);
+        else if (iMenuSelection == 1)
+        {
+            if (aLeft)
+                iRace.set_laps(std::max(iRace.laps() - 1, 1));
+            else if (aRight)
+                iRace.set_laps(std::min(iRace.laps() + 1, 9));
+            else if (aSelect)
+                iRace.set_laps(iRace.laps() % 9 + 1);
+        }
+    }
+
+    void race_view::start_race()
+    {
+        iScreen = screen::Race;
+        iRace.restart();
+        iRace.set_autopilot(false);
+        iCameraEye = std::nullopt;
+        iLastPlayerLap = 0;
+        iFinalLapBanner = 0.0;
+        iShake = 0.0;
+        iPaused = false;
+    }
+
+    void race_view::start_demo()
+    {
+        iRace.restart();
+        iRace.set_autopilot(true);
+        iLastPlayerLap = 0;
+        iFinalLapBanner = 0.0;
+        iShake = 0.0;
+        iPaused = false;
+    }
+
+    void race_view::set_physics_model(physics_model aModel)
+    {
+        iPhysicsModel = aModel;
+        iRace.set_integrator(aModel == physics_model::NeoGfx ? static_cast<race::i_integrator*>(iNeoGfxPhysics.get()) : nullptr);
+        // the demo starts again with the new physics
+        start_demo();
+    }
+
+    void race_view::pose_scene(scalar aDelta_s)
+    {
+        auto& g = *iGraph;
+        vec3 const zAxis{ 0.0, 0.0, 1.0 };
+        vec3 const xAxis{ 1.0, 0.0, 0.0 };
+        for (std::size_t i = 0; i < iCraftNodes.size(); ++i)
+        {
+            auto const pose = iRace.pose(i);
+            auto const& c = iRace.crafts()[i];
+            auto const& nodes = iCraftNodes[i];
+            g.set_transform(nodes.root, pose.position, ng::scene_graph_3d::look_at(pose.position, pose.position + pose.forward, pose.up));
+            // lean into turns (right wing down for a right turn), nose up when accelerating
+            g.set_transform(nodes.body, vec3{}, ng::scene_graph_3d::multiply(
+                ng::scene_graph_3d::axis_angle(zAxis, -pose.roll), ng::scene_graph_3d::axis_angle(xAxis, pose.pitch)));
+            scalar flame = 0.25 + 1.3 * c.input.throttle + ((c.boost > 0.0 || c.turboActive) ? 1.6 : 0.0);
+            if (iRace.current_phase() == race::phase::Countdown)
+                flame = 0.35;
+            flame *= 1.0 + 0.15 * std::sin(iClock * 57.0 + static_cast<scalar>(i) * 1.7);
+            g.set_transform(nodes.flame, vec3{ 0.0, 0.15, 2.27 }, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, flame });
+        }
+
+        // camera: following the player (in the menus, the leader of the demo race)
+        auto const subject = iScreen == screen::Race ? race::PlayerIndex : iRace.standings().front();
+        auto const player = iRace.pose(subject);
+        auto const& p = player.position;
+        auto const& f = player.forward;
+        auto const& u = player.up;
+        auto const& r = player.right;
+        scalar const boost = (iRace.crafts()[subject].boost > 0.0 || iRace.crafts()[subject].turboActive) ? 1.0 : 0.0;
+        vec3 eye, target;
+        scalar responsiveness = 9.0;
+        if (iScreen != screen::Race)
+        {
+            // a slow orbit
+            auto const theta = iClock * 0.2;
+            eye = p + (f * std::cos(theta) + r * std::sin(theta)) * 16.0 + u * 5.5;
+            target = p + u * 1.0;
+            responsiveness = 4.0;
+        }
+        else if (iRace.current_phase() == race::phase::Countdown)
+        {
+            // swing round from in front of the craft to behind it as the countdown ends
+            auto const theta = std::numbers::pi * std::clamp(iRace.countdown() / race::CountdownDuration, 0.0, 1.0);
+            eye = p + (f * -std::cos(theta) + r * std::sin(theta)) * 11.0 + u * 3.5;
+            target = p + u * 0.8;
+            responsiveness = 20.0;
+        }
+        else if (iRace.current_phase() == race::phase::Results)
+        {
+            auto const theta = iClock * 0.35;
+            eye = p + (f * std::cos(theta) + r * std::sin(theta)) * 14.0 + u * 5.0;
+            target = p + u * 1.0;
+            responsiveness = 3.0;
+        }
+        else
+        {
+            switch (iCameraMode)
+            {
+            case camera_mode::Chase:
+            default:
+                eye = p - f * (9.5 + boost * 1.5) + u * 3.4;
+                target = p + f * 12.0 + u * 1.0;
+                break;
+            case camera_mode::FarChase:
+                eye = p - f * (18.0 + boost * 2.0) + u * 7.0;
+                target = p + f * 10.0 + u * 1.0;
+                break;
+            case camera_mode::Nose:
+                eye = p + f * 0.6 + u * 1.25;
+                target = p + f * 30.0 + u * 0.9;
+                responsiveness = 60.0;
+                break;
+            }
+        }
+        if (!iCameraEye)
+        {
+            iCameraEye = eye;
+            iCameraTarget = target;
+            iCameraUp = u;
+        }
+        auto const blend = 1.0 - std::exp(-responsiveness * aDelta_s);
+        *iCameraEye = *iCameraEye + (eye - *iCameraEye) * blend;
+        iCameraTarget = iCameraTarget + (target - iCameraTarget) * std::min(blend * 1.5, 1.0);
+        iCameraUp = (iCameraUp + (u - iCameraUp) * blend).normalized();
+        // shake after impacts
+        iShake = std::max(iShake - aDelta_s * 1.8, 0.0);
+        auto const shake = (r * std::sin(iClock * 53.0) + u * std::sin(iClock * 61.0 + 1.0)) * (iShake * 0.35);
+        auto const cameraEye = *iCameraEye + shake;
+        g.set_transform(iCameraNode, cameraEye, ng::scene_graph_3d::look_at(cameraEye, iCameraTarget + shake, iCameraUp));
+    }
+
+    void race_view::paint_hud(ng::i_graphics_context& aGc) const
+    {
+        if (iScreen != screen::Race)
+        {
+            paint_menu(aGc);
+            return;
+        }
+        // n.b. a canvas's logical coordinates are game coordinates: y up, origin at the bottom left
+        auto const area = client_rect();
+        scalar const w = area.width();
+        scalar const h = area.height();
+        scalar const margin = 20.0;
+        auto const& craft = iRace.player();
+
+        enum class align { Left, Centre, Right };
+        auto text = [&](std::string const& aText, ng::font const& aFont, ng::color const& aColor, scalar aX, scalar aY, align aAlign = align::Left)
+        {
+            ng::string const label{ aText };
+            auto const extents = aGc.text_extent(label, aFont);
+            auto x = aX;
+            if (aAlign == align::Centre)
+                x -= extents.cx / 2.0;
+            else if (aAlign == align::Right)
+                x -= extents.cx;
+            aGc.draw_text(ng::point{ x, aY }, label, aFont, ng::text_format{ aColor, ng::text_effect{ ng::text_effect_type::Outline, ng::color::Black, 2.0 } });
+            return extents;
+        };
+        auto bar = [&](scalar aX, scalar aY, scalar aWidth, scalar aHeight, scalar aFraction, ng::color const& aColor)
+        {
+            aGc.fill_rect(ng::rect{ ng::point{ aX, aY }, ng::size{ aWidth, aHeight } }, ng::color{ 0x00, 0x00, 0x00, 0x90 });
+            aGc.fill_rect(ng::rect{ ng::point{ aX + 2.0, aY + 2.0 }, ng::size{ std::max((aWidth - 4.0) * std::clamp(aFraction, 0.0, 1.0), 0.0), aHeight - 4.0 } }, aColor);
+        };
+
+        ng::color const hudColor{ 0xE8, 0xF6, 0xFF };
+        ng::color const accent{ 0x00, 0xE5, 0xFF };
+        ng::color const warning{ 0xFF, 0x3B, 0x6B };
+        auto const fontHeight = aGc.text_extent(ng::string{ "0" }, *iLargeFont).cy;
+        auto const smallHeight = aGc.text_extent(ng::string{ "0" }, *iSmallFont).cy;
+
+        // top left: position and lap
+        auto const position = iRace.position_of(race::PlayerIndex);
+        scalar y = h - margin - fontHeight;
+        text("POS " + std::to_string(position) + "/" + std::to_string(iRace.crafts().size()), *iLargeFont, position == 1 ? accent : hudColor, margin, y);
+        y -= fontHeight;
+        text("LAP " + std::to_string(std::clamp(craft.lap, 1, iRace.laps())) + "/" + std::to_string(iRace.laps()), *iLargeFont, hudColor, margin, y);
+
+        // top right: times
+        y = h - margin - fontHeight;
+        text(format_time(craft.finishTime.value_or(iRace.race_time())), *iLargeFont, hudColor, w - margin, y, align::Right);
+        y -= smallHeight * 1.6;
+        if (!craft.lapTimes.empty())
+            text("LAST " + format_time(craft.lapTimes.back()), *iSmallFont, hudColor, w - margin, y, align::Right);
+        y -= smallHeight * 1.4;
+        if (craft.bestLap)
+            text("BEST " + format_time(*craft.bestLap), *iSmallFont, accent, w - margin, y, align::Right);
+
+        // bottom right: speed and energy
+        {
+            scalar const panelWidth = 240.0;
+            scalar const x = w - margin - panelWidth;
+            scalar const speed = std::abs(craft.forwardSpeed) * 3.6;
+            bar(x, margin, panelWidth, 14.0, craft.energy / 100.0, craft.turboActive ? ng::color{ 0xFF, 0xF0, 0x60 } : accent);
+            text("ENERGY", *iSmallFont, hudColor, x, margin + 18.0);
+            if (craft.boost > 0.0 || craft.turboActive)
+                text("BOOST", *iSmallFont, ng::color{ 0xFF, 0xD0, 0x40 }, x + panelWidth, margin + 18.0, align::Right);
+            bar(x, margin + 22.0 + smallHeight, panelWidth, 10.0, speed / 420.0, speed > 340.0 ? ng::color{ 0xFF, 0x7A, 0x10 } : hudColor);
+            text(std::to_string(static_cast<int>(std::round(speed))), *iHugeFont, hudColor, w - margin - 70.0, margin + 40.0 + smallHeight, align::Right);
+            text("KM/H", *iFont, hudColor, w - margin, margin + 48.0 + smallHeight, align::Right);
+        }
+
+        // bottom left: minimap
+        paint_minimap(aGc, ng::rect{ ng::point{ margin, margin }, ng::size{ 260.0, 150.0 } });
+
+        // centre messages
+        auto const centreY = h * 0.62;
+        if (iRace.current_phase() == race::phase::Countdown)
+        {
+            auto const count = static_cast<int>(std::ceil(iRace.countdown()));
+            text(std::to_string(std::max(count, 1)), *iHugeFont, accent, w / 2.0, centreY, align::Centre);
+            text("Arrows/WASD: fly   Z/X: airbrakes   Space: turbo   C: camera   P: pause   R: restart   L: lighting   Esc: menu", *iSmallFont, hudColor, w / 2.0, centreY - smallHeight * 3.0, align::Centre);
+        }
+        else if (iRace.race_time() < 1.0 && iRace.current_phase() == race::phase::Racing)
+            text("GO!", *iHugeFont, ng::color{ 0x3C, 0xF0, 0x7A }, w / 2.0, centreY, align::Centre);
+        if (iRace.current_phase() == race::phase::Racing && !craft.finished())
+        {
+            if (iRace.wrong_way() && std::fmod(iClock, 0.6) < 0.4)
+                text("WRONG WAY", *iLargeFont, warning, w / 2.0, centreY, align::Centre);
+            else if (iFinalLapBanner > 0.0)
+                text("FINAL LAP", *iLargeFont, ng::color{ 0xFF, 0xD0, 0x40 }, w / 2.0, centreY, align::Centre);
+        }
+        if (craft.finished() && iRace.current_phase() == race::phase::Racing)
+            text("FINISHED " + ordinal(position), *iLargeFont, accent, w / 2.0, centreY, align::Centre);
+        if (iRace.current_phase() == race::phase::Results)
+        {
+            scalar rowY = h * 0.72;
+            text("RESULTS", *iLargeFont, accent, w / 2.0, rowY, align::Centre);
+            rowY -= fontHeight * 1.2;
+            auto const standings = iRace.standings();
+            for (std::size_t i = 0; i < standings.size(); ++i)
+            {
+                auto const& c = iRace.crafts()[standings[i]];
+                auto const colour = standings[i] == race::PlayerIndex ? accent : hudColor;
+                text(ordinal(i + 1), *iFont, colour, w / 2.0 - 200.0, rowY);
+                text(c.name, *iFont, colour, w / 2.0 - 120.0, rowY);
+                text(c.finishTime ? format_time(*c.finishTime) : std::string{ "--:--.---" }, *iFont, colour, w / 2.0 + 60.0, rowY);
+                text(c.bestLap ? format_time(*c.bestLap) : std::string{}, *iSmallFont, colour, w / 2.0 + 200.0, rowY);
+                rowY -= aGc.text_extent(ng::string{ "0" }, *iFont).cy * 1.3;
+            }
+            text("R: race again   Esc: menu", *iFont, hudColor, w / 2.0, rowY - 10.0, align::Centre);
+        }
+        if (iPaused)
+            text("PAUSED", *iHugeFont, hudColor, w / 2.0, h * 0.45, align::Centre);
+        text(iPhysicsModel == physics_model::NeoGfx ? "NEOGFX PHYSICS" : "HOVER RACER PHYSICS", *iSmallFont, ng::color{ 0x80, 0x90, 0xB0 }, w / 2.0, margin, align::Centre);
+    }
+
+    void race_view::paint_menu(ng::i_graphics_context& aGc) const
+    {
+        // n.b. game coordinates: y up, origin at the bottom left
+        auto const area = client_rect();
+        scalar const w = area.width();
+        scalar const h = area.height();
+        ng::color const hudColor{ 0xE8, 0xF6, 0xFF };
+        ng::color const accent{ 0x00, 0xE5, 0xFF };
+        ng::color const dim{ 0x80, 0x90, 0xB0 };
+        auto text = [&](std::string const& aText, ng::font const& aFont, ng::color const& aColor, scalar aY)
+        {
+            ng::string const label{ aText };
+            auto const extents = aGc.text_extent(label, aFont);
+            aGc.draw_text(ng::point{ (w - extents.cx) / 2.0, aY }, label, aFont, ng::text_format{ aColor, ng::text_effect{ ng::text_effect_type::Outline, ng::color::Black, 2.0 } });
+            return extents;
+        };
+        aGc.fill_rect(ng::rect{ ng::point{}, ng::size{ w, h } }, ng::color{ 0x00, 0x00, 0x08, 0x70 });
+
+        auto const titleHeight = text("HOVER RACER", *iHugeFont, accent, h * 0.70).cy;
+        text(iScreen == screen::Settings ? "SETTINGS" : "a neoGFX example", *iFont, dim, h * 0.70 - titleHeight * 0.45);
+
+        auto const physicsName = std::string{ iPhysicsModel == physics_model::NeoGfx ? "NEOGFX" : "HOVER RACER" };
+        std::array<std::string, 3> const items = iScreen == screen::Settings ?
+            std::array<std::string, 3>{ "PHYSICS  <  " + physicsName + "  >", "LAPS  <  " + std::to_string(iRace.laps()) + "  >", "BACK" } :
+            std::array<std::string, 3>{ "RACE", "SETTINGS", "QUIT" };
+        auto const rowHeight = aGc.text_extent(ng::string{ "0" }, *iLargeFont).cy;
+        scalar y = h * 0.46;
+        for (std::size_t i = 0; i < items.size(); ++i)
+        {
+            bool const selected = (i == iMenuSelection);
+            if (selected)
+                aGc.fill_rect(ng::rect{ ng::point{ w / 2.0 - 260.0, y - rowHeight * 0.2 }, ng::size{ 520.0, rowHeight * 1.4 } }, ng::color{ 0x00, 0xE5, 0xFF, 0x38 });
+            text(items[i], *iLargeFont, selected ? accent : hudColor, y);
+            y -= rowHeight * 1.7;
+        }
+        if (iScreen == screen::Settings && iMenuSelection == 0)
+            text(iPhysicsModel == physics_model::NeoGfx ?
+                "crafts are neoGFX rigid bodies: simple_physics_3d, collision_detector_3d" :
+                "the race's own track relative integration", *iSmallFont, dim, y);
+        text("Up/Down: select   Left/Right: change   Enter: confirm   Esc: back", *iSmallFont, dim, 30.0);
+    }
+
+    void race_view::paint_minimap(ng::i_graphics_context& aGc, ng::rect const& aArea) const
+    {
+        aGc.fill_rect(aArea, ng::color{ 0x00, 0x00, 0x00, 0x70 });
+        scalar const inset = 10.0;
+        auto const spanX = std::max(iMapMax.x - iMapMin.x, 1.0);
+        auto const spanZ = std::max(iMapMax.z - iMapMin.z, 1.0);
+        auto const scale = std::min((aArea.width() - inset * 2.0) / spanX, (aArea.height() - inset * 2.0) / spanZ);
+        auto const offsetX = aArea.x + (aArea.width() - spanX * scale) / 2.0;
+        auto const offsetY = aArea.y + (aArea.height() - spanZ * scale) / 2.0;
+        // north (-z) up
+        auto to_map = [&](vec3 const& aPoint)
+        {
+            return ng::point{ offsetX + (aPoint.x - iMapMin.x) * scale, offsetY + (iMapMax.z - aPoint.z) * scale };
+        };
+        auto const& samples = iTrack.samples();
+        ng::pen const trackPen{ ng::color{ 0x60, 0xC8, 0xFF, 0xC0 }, 3.0 };
+        for (std::size_t i = 0; i < samples.size(); i += 8)
+            aGc.draw_line(to_map(samples[i].position), to_map(samples[(i + 8) % samples.size()].position), trackPen);
+        aGc.draw_circle(to_map(samples[0].position), 3.0, ng::pen{ ng::color::White }, ng::color::White);
+        // the player last, on top
+        for (std::size_t n = iRace.crafts().size(); n-- > 0;)
+        {
+            auto const i = (n + 1) % iRace.crafts().size();
+            auto const position = iRace.pose(i).position;
+            auto const& colour = sLiveries[i % sLiveries.size()].hull;
+            aGc.draw_circle(to_map(position), i == race::PlayerIndex ? 6.0 : 4.0, ng::pen{ ng::color::Black }, colour);
+        }
+    }
+}

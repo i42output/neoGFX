@@ -1,0 +1,139 @@
+/*
+neogfx C++ App/Game Engine - Examples - Games - Hover Racer
+Copyright(C) 2026 Leigh Johnston
+
+This program is free software: you can redistribute it and / or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License
+along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#pragma once
+
+#include <hover_racer/hover_racer.hpp>
+
+#include <chrono>
+#include <optional>
+#include <memory>
+#include <vector>
+
+#include <neogfx/gfx/scene_graph.hpp>
+#include <neogfx/game/scene_graph_canvas.hpp>
+#include <neogfx/gui/widget/timer.hpp>
+
+#include <hover_racer/track.hpp>
+#include <hover_racer/race.hpp>
+#include <hover_racer/neogfx_physics.hpp>
+
+namespace hover_racer
+{
+    // The race, drawn as a 3D scene graph: the circuit and scenery are static geometry (one mesh, its primitives
+    // baked in world space); each craft is a node posed (with the chase camera) from the simulation as each frame
+    // is rendered (scene_graph_canvas::Animating). The HUD (and the menus, over a demo race) is drawn over the
+    // scene when the canvas has painted.
+    class race_view : public ng::scene_graph_canvas
+    {
+    public:
+        race_view(ng::i_layout& aLayout);
+        ~race_view();
+    private:
+        struct craft_nodes
+        {
+            ng::scene_graph::index root;
+            ng::scene_graph::index body;
+            ng::scene_graph::index flame;
+        };
+        enum class camera_mode
+        {
+            Chase,
+            FarChase,
+            Nose,
+            COUNT
+        };
+        enum class screen
+        {
+            MainMenu,
+            Settings,
+            Race
+        };
+        enum class physics_model
+        {
+            HoverRacer, // the race's own (track relative) integration
+            NeoGfx      // neoGFX's simple_physics_3d and collision_detector_3d (see neogfx_physics)
+        };
+        // edge detection for keys and buttons acted on when pressed (rather than held)
+        struct press
+        {
+            bool down = false;
+            bool operator()(bool aDown)
+            {
+                bool const pressed = aDown && !down;
+                down = aDown;
+                return pressed;
+            }
+        };
+    private:
+        void build_scene();
+        void build_track();
+        void build_scenery();
+        void build_crafts();
+        void animate();
+        controls read_controls();
+        void menu_input(bool aUp, bool aDown, bool aLeft, bool aRight, bool aSelect, bool aBack);
+        void start_race();
+        void start_demo();
+        void set_physics_model(physics_model aModel);
+        void pose_scene(scalar aDelta_s);
+        void paint_hud(ng::i_graphics_context& aGc) const;
+        void paint_menu(ng::i_graphics_context& aGc) const;
+        void paint_minimap(ng::i_graphics_context& aGc, ng::rect const& aArea) const;
+    private:
+        hover_racer::track iTrack;
+        hover_racer::race iRace;
+        std::unique_ptr<neogfx_physics> iNeoGfxPhysics;
+        physics_model iPhysicsModel = physics_model::HoverRacer;
+        screen iScreen = screen::MainMenu;
+        std::size_t iMenuSelection = 0;
+        bool iQuitRequested = false;
+        std::shared_ptr<ng::scene_graph_3d> iGraph;
+        ng::scene_graph::index iCameraNode = ng::scene_graph::invalid_index;
+        std::vector<craft_nodes> iCraftNodes;
+        std::optional<ng::widget_timer> iFrameTimer;
+        std::optional<std::chrono::steady_clock::time_point> iLastFrame;
+        scalar iClock = 0.0;
+        bool iPaused = false;
+        bool iPhysicallyBased = false;
+        camera_mode iCameraMode = camera_mode::Chase;
+        std::optional<vec3> iCameraEye;
+        vec3 iCameraTarget;
+        vec3 iCameraUp;
+        scalar iShake = 0.0;
+        press iRestartKey;
+        press iPauseKey;
+        press iCameraKey;
+        press iLightingKey;
+        press iUpKey;
+        press iDownKey;
+        press iLeftKey;
+        press iRightKey;
+        press iSelectKey;
+        press iBackKey;
+        std::int32_t iLastPlayerLap = 0;
+        scalar iFinalLapBanner = 0.0;
+        // the circuit's extents on the ground (x, z) for the minimap
+        vec3 iMapMin;
+        vec3 iMapMax;
+        std::optional<ng::font> iSmallFont;
+        std::optional<ng::font> iFont;
+        std::optional<ng::font> iLargeFont;
+        std::optional<ng::font> iHugeFont;
+    };
+}

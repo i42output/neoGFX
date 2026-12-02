@@ -27,6 +27,14 @@
 
 namespace neogfx::game
 {
+    // what steps the physics: the ECS applying its systems (Event; the default), or the application calling
+    // simple_physics::step() (Step; e.g. once per frame for the steps that frame is owed)
+    enum class physics_pump
+    {
+        Event,
+        Step
+    };
+
     class game_world : public game::system<>
     {
     public:
@@ -45,6 +53,8 @@ namespace neogfx::game
         bool universal_gravitation_enabled() const;
         void enable_universal_gravitation();
         void disable_universal_gravitation();
+        game::physics_pump physics_pump() const;
+        void set_physics_pump(game::physics_pump aPump);
     public:
         struct meta
         {
@@ -61,5 +71,6 @@ namespace neogfx::game
         };
     private:
         bool iUniversalGravitationEnabled;
+        game::physics_pump iPhysicsPump;
     };
 }

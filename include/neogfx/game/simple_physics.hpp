@@ -54,13 +54,19 @@ namespace neogfx::game
         const system_id& id() const override;
         const i_string& name() const override;
     public:
+        // steps up to the system time (when game_world::physics_pump() is physics_pump::Event)
         bool apply() override;
+        // advances the world clock by aSteps time steps (when game_world::physics_pump() is physics_pump::Step);
+        // as with apply(), call from the system's thread (or any thread if the ECS has no threads)
+        bool step(std::uint32_t aSteps = 1u);
     public:
         bool universal_gravitation_enabled() const;
         void enable_universal_gravitation();
         void disable_universal_gravitation();
     public:
         void yield_after(std::chrono::duration<double, std::milli> aTime);
+    private:
+        bool step_until(step_time aTime);
     public:
         struct meta
         {

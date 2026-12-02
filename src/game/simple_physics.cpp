@@ -74,13 +74,34 @@ namespace neogfx::game
             throw cannot_apply();
         if (this->paused())
             return false;
+        if (iGameWorld.physics_pump() != physics_pump::Event)
+            return false;
 
+        return step_until(iTime.system_time());
+    }
+
+    template <typename ColliderType>
+    bool simple_physics<ColliderType>::step(std::uint32_t aSteps)
+    {
+        if (!this->can_apply())
+            throw cannot_apply();
+        if (this->paused())
+            return false;
+        if (iGameWorld.physics_pump() != physics_pump::Step || aSteps == 0u)
+            return false;
+
+        return step_until(iWorldClock.time.load() + iWorldClock.timestep * static_cast<step_time>(aSteps) - 1);
+    }
+
+    template <typename ColliderType>
+    bool simple_physics<ColliderType>::step_until(step_time aTime)
+    {
         this->start_update();
 
         std::optional<scoped_component_lock<decltype(iRigidBodies), decltype(iColliders)>> lock;
         lock.emplace(iRigidBodies, iColliders);
 
-        auto const now = iTime.system_time();
+        auto const now = aTime;
         auto const uniformGravity = iPhysicalConstants.uniformGravity != std::nullopt ?
             *iPhysicalConstants.uniformGravity : vec3f{};
         bool didWork = false;
