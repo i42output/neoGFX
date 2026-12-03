@@ -35,6 +35,7 @@ namespace hover_racer
             vec3 start;
             // boost pads (on straights): where (as a fraction of the lap) and lateral offset
             std::vector<std::pair<scalar, scalar>> boostPads;
+            std::vector<track::water_area> water;
         };
 
         // "Neon Eight": a figure of eight; the first crossing (the bridge) is 16m above the second (the underpass)
@@ -62,7 +63,7 @@ namespace hover_racer
             vec3{  365.0,  0.0,  250.0 }
         };
 
-        // "Docklands": flat and technical (clockwise): esses, and a hairpin at the end of a spur into the infield
+        // "Docklands": flat and technical (clockwise), round the docks: esses, and a hairpin at the end of a spur into the infield
         std::vector<vec3> const sDocklands =
         {
             vec3{  380.0,  0.0,  250.0 },
@@ -113,11 +114,22 @@ namespace hover_racer
             vec3{ -620.0,  6.0,  200.0 }
         };
 
+        // Docklands' docks: two basins in the infield joined by a cut, and a canal from the southern one under the start/finish
+        // straight to the river
+        std::vector<track::water_area> const sDocklandsWater =
+        {
+            { -230.0, -175.0,  290.0, -115.0 },  // north basin
+            { -250.0,   95.0,  300.0,  212.0 },  // south basin
+            { -150.0, -115.0, -110.0,   95.0 },  // cut
+            {  110.0,  212.0,  160.0,  330.0 },  // canal
+            { -7000.0, 330.0, 7000.0, 1100.0 }   // river
+        };
+
         std::vector<circuit> const sCircuits =
         {
-            { "NEON EIGHT", "a figure of eight, crossing itself on a bridge", sNeonEight, vec3{ 165.0, 0.0, 160.0 }, { { 0.07, 0.0 }, { 0.24, -5.0 }, { 0.47, 5.0 }, { 0.585, 0.0 }, { 0.86, -4.0 } } },
-            { "DOCKLANDS", "flat and technical: esses and an infield hairpin", sDocklands, vec3{ 200.0, 0.0, 260.0 }, { { 0.04, 0.0 }, { 0.12, -5.0 }, { 0.505, 4.0 }, { 0.77, 0.0 }, { 0.96, -4.0 } } },
-            { "SKYLINE", "fast and high: a long climb, an S-bend and a hairpin", sSkyline, vec3{ -330.0, 0.0, 268.0 }, { { 0.06, 0.0 }, { 0.2, -5.0 }, { 0.42, 5.0 }, { 0.73, 0.0 }, { 0.93, -4.0 } } }
+            { "NEON EIGHT", "a figure of eight, crossing itself on a bridge", sNeonEight, vec3{ 165.0, 0.0, 160.0 }, { { 0.07, 0.0 }, { 0.24, -5.0 }, { 0.47, 5.0 }, { 0.585, 0.0 }, { 0.86, -4.0 } }, {} },
+            { "DOCKLANDS", "flat and technical, round the docks: esses and a hairpin", sDocklands, vec3{ 200.0, 0.0, 260.0 }, { { 0.04, 0.0 }, { 0.12, -5.0 }, { 0.505, 4.0 }, { 0.77, 0.0 }, { 0.96, -4.0 } }, sDocklandsWater },
+            { "SKYLINE", "fast and high: a long climb, an S-bend and a hairpin", sSkyline, vec3{ -330.0, 0.0, 268.0 }, { { 0.06, 0.0 }, { 0.2, -5.0 }, { 0.42, 5.0 }, { 0.73, 0.0 }, { 0.93, -4.0 } }, {} }
         };
 
         vec3 catmull_rom(vec3 const& p0, vec3 const& p1, vec3 const& p2, vec3 const& p3, scalar t)
@@ -247,6 +259,11 @@ namespace hover_racer
     std::vector<track::boost_pad> const& track::boost_pads() const
     {
         return iBoostPads;
+    }
+
+    std::vector<track::water_area> const& track::water() const
+    {
+        return sCircuits[static_cast<std::size_t>(iLayout)].water;
     }
 
     scalar track::ground_level() const

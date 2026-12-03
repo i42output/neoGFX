@@ -280,6 +280,8 @@ namespace hover_racer
             // the directional light's (the sun's or the moon's) radiance
             vec3 light;
             std::string sky;
+            // (and any water's: see track::water)
+            ng::color water;
         };
 
         palette const sNight
@@ -292,7 +294,8 @@ namespace hover_racer
             ng::color{ 0x50, 0x60, 0x90 }, 0.5,
             1.0,
             vec3{ 1.0, 1.1, 1.3 },
-            ":/hover_racer/resources/neogfx_night.hdr"
+            ":/hover_racer/resources/neogfx_night.hdr",
+            ng::color{ 0x03, 0x08, 0x10 }
         };
 
         palette const sDay
@@ -305,7 +308,8 @@ namespace hover_racer
             ng::color{ 0x2A, 0x40, 0x60 }, 0.0,
             0.35,
             vec3{ 2.8, 2.8, 2.8 },
-            ":/hover_racer/resources/neogfx_outdoor.hdr"
+            ":/hover_racer/resources/neogfx_outdoor.hdr",
+            ng::color{ 0x14, 0x30, 0x3C }
         };
 
         std::string format_time(scalar aSeconds)
@@ -573,7 +577,8 @@ namespace hover_racer
             auto const top = f.position.y - deckThickness;
             if (top - ground < 1.5)
                 continue;
-            pillars.column(vec3{ f.position.x, ground - 2.0, f.position.z }, 1.6, 1.6, top - ground + 2.2);
+            // (down into any water below the plain)
+            pillars.column(vec3{ f.position.x, ground - 4.0, f.position.z }, 1.6, 1.6, top - ground + 4.2);
         }
 
         ng::color const white{ 0xF0, 0xF4, 0xFF };
@@ -616,12 +621,62 @@ namespace hover_racer
         // the plain is well below the grid lines (rather than just under them) so they don't fight in the depth buffer at
         // a distance
         scalar const plainLevel = ground - 2.0;
-        plain.quad(vec3{ -extent, plainLevel, -extent }, vec3{ extent, plainLevel, -extent }, vec3{ extent, plainLevel, extent }, vec3{ -extent, plainLevel, extent }, up);
+        // with holes for any water (see track::water: sunk below the plain)
+        auto const& waterAreas = iTrack.water();
+        // [aFrom, aTo] less the intervals aCovered
+        auto uncovered = [](scalar aFrom, scalar aTo, std::vector<std::pair<scalar, scalar>> aCovered)
+        {
+            std::sort(aCovered.begin(), aCovered.end());
+            std::vector<std::pair<scalar, scalar>> result;
+            for (auto const& [from, to] : aCovered)
+            {
+                if (from > aFrom)
+                    result.emplace_back(aFrom, std::min(from, aTo));
+                aFrom = std::max(aFrom, to);
+                if (aFrom >= aTo)
+                    break;
+            }
+            if (aFrom < aTo)
+                result.emplace_back(aFrom, aTo);
+            return result;
+        };
+        {
+            // in slabs between the water's edges (in x), each less the water spanning it (in z)
+            std::vector<scalar> slabs{ -extent, extent };
+            for (auto const& area : waterAreas)
+                for (auto const x : { area.minX, area.maxX })
+                    slabs.push_back(std::clamp(x, -extent, extent));
+            std::sort(slabs.begin(), slabs.end());
+            slabs.erase(std::unique(slabs.begin(), slabs.end()), slabs.end());
+            for (std::size_t i = 0; i + 1 < slabs.size(); ++i)
+            {
+                auto const x0 = slabs[i];
+                auto const x1 = slabs[i + 1];
+                std::vector<std::pair<scalar, scalar>> covered;
+                for (auto const& area : waterAreas)
+                    if (area.minX <= x0 && area.maxX >= x1)
+                        covered.emplace_back(area.minZ, area.maxZ);
+                for (auto const& [z0, z1] : uncovered(-extent, extent, covered))
+                    plain.quad(vec3{ x0, plainLevel, z0 }, vec3{ x1, plainLevel, z0 }, vec3{ x1, plainLevel, z1 }, vec3{ x0, plainLevel, z1 }, up);
+            }
+        }
         scalar const gridExtent = 3000.0;
         for (scalar v = -gridExtent; v <= gridExtent; v += 100.0)
         {
-            grid.quad(vec3{ -gridExtent, ground, v - 0.4 }, vec3{ gridExtent, ground, v - 0.4 }, vec3{ gridExtent, ground, v + 0.4 }, vec3{ -gridExtent, ground, v + 0.4 }, up);
-            grid.quad(vec3{ v - 0.4, ground, -gridExtent }, vec3{ v + 0.4, ground, -gridExtent }, vec3{ v + 0.4, ground, gridExtent }, vec3{ v - 0.4, ground, gridExtent }, up);
+            // (stopping at the water)
+            std::vector<std::pair<scalar, scalar>> acrossX;
+            std::vector<std::pair<scalar, scalar>> acrossZ;
+            for (auto const& area : waterAreas)
+            {
+                if (area.minZ < v + 0.4 && area.maxZ > v - 0.4)
+                    acrossX.emplace_back(area.minX, area.maxX);
+                if (area.minX < v + 0.4 && area.maxX > v - 0.4)
+                    acrossZ.emplace_back(area.minZ, area.maxZ);
+            }
+            for (auto const& [x0, x1] : uncovered(-gridExtent, gridExtent, acrossX))
+                grid.quad(vec3{ x0, ground, v - 0.4 }, vec3{ x1, ground, v - 0.4 }, vec3{ x1, ground, v + 0.4 }, vec3{ x0, ground, v + 0.4 }, up);
+            for (auto const& [z0, z1] : uncovered(-gridExtent, gridExtent, acrossZ))
+                grid.quad(vec3{ v - 0.4, ground, z0 }, vec3{ v + 0.4, ground, z0 }, vec3{ v + 0.4, ground, z1 }, vec3{ v - 0.4, ground, z1 }, up);
         }
 
         // a city of towers around the circuit (clear of it)
@@ -643,6 +698,9 @@ namespace hover_racer
                 auto const halfX = footprint(random);
                 auto const halfZ = footprint(random);
                 bool clear = true;
+                for (auto const& water : iTrack.water())
+                    clear = clear && !(base.x + halfX + 8.0 > water.minX && base.x - halfX - 8.0 < water.maxX &&
+                        base.z + halfZ + 8.0 > water.minZ && base.z - halfZ - 8.0 < water.maxZ);
                 for (std::size_t i = 0; i < samples.size() && clear; i += 3)
                 {
                     auto const d = samples[i].position - base;
@@ -671,6 +729,65 @@ namespace hover_racer
             }
         }
 
+        // water (if the circuit has any): sunk below the plain, in quays (their walls the holes' sides) with a neon strip along
+        // their edges
+        mesh_builder water, quays, quayNeon;
+        {
+            scalar const waterLevel = plainLevel - 1.2;
+            auto in_water = [&](scalar aX, scalar aZ)
+            {
+                for (auto const& area : waterAreas)
+                    if (aX > area.minX && aX < area.maxX && aZ > area.minZ && aZ < area.maxZ)
+                        return true;
+                return false;
+            };
+            for (auto const& area : waterAreas)
+            {
+                water.quad(vec3{ area.minX, waterLevel, area.minZ }, vec3{ area.maxX, waterLevel, area.minZ },
+                    vec3{ area.maxX, waterLevel, area.maxZ }, vec3{ area.minX, waterLevel, area.maxZ }, up);
+                // a quay along each edge, except where there is water beyond it (where areas join)
+                std::array<std::array<vec3, 3>, 4> const edges
+                { {
+                    { vec3{ area.minX, 0.0, area.minZ }, vec3{ area.maxX, 0.0, area.minZ }, vec3{ 0.0, 0.0, -1.0 } },
+                    { vec3{ area.maxX, 0.0, area.minZ }, vec3{ area.maxX, 0.0, area.maxZ }, vec3{ 1.0, 0.0, 0.0 } },
+                    { vec3{ area.maxX, 0.0, area.maxZ }, vec3{ area.minX, 0.0, area.maxZ }, vec3{ 0.0, 0.0, 1.0 } },
+                    { vec3{ area.minX, 0.0, area.maxZ }, vec3{ area.minX, 0.0, area.minZ }, vec3{ -1.0, 0.0, 0.0 } }
+                } };
+                for (auto const& edge : edges)
+                {
+                    auto const& from = edge[0];
+                    auto const& to = edge[1];
+                    auto const& outward = edge[2];
+                    auto const length = (to - from).magnitude();
+                    auto const along = (to - from) / length;
+                    auto add_quay = [&](scalar aStart, scalar aEnd)
+                    {
+                        auto const a = from + along * aStart;
+                        auto const b = from + along * aEnd;
+                        // the wall (from under the water up to the plain), facing the water
+                        quays.quad(a + up * (waterLevel - 0.5), b + up * (waterLevel - 0.5), b + up * plainLevel, a + up * plainLevel, -outward);
+                        quayNeon.box((a + b) / 2.0 + outward * 0.35 + up * (plainLevel + 0.075), along * ((aEnd - aStart) / 2.0), outward * 0.15, up * 0.075);
+                    };
+                    std::optional<scalar> start;
+                    scalar const step = 2.0;
+                    for (scalar d = 0.0; d < length; d += step)
+                    {
+                        auto const middle = from + along * std::min(d + step / 2.0, length);
+                        bool const quay = !in_water(middle.x + outward.x, middle.z + outward.z);
+                        if (quay && !start)
+                            start = d;
+                        else if (!quay && start)
+                        {
+                            add_quay(*start, d);
+                            start = std::nullopt;
+                        }
+                    }
+                    if (start)
+                        add_quay(*start, length);
+                }
+            }
+        }
+
         auto const sceneryMesh = add_mesh(g, "scenery");
         add_primitive(g, sceneryMesh, plain, add_material(g, p.ground, "ground"));
         add_primitive(g, sceneryMesh, grid, add_material(g, p.grid, "grid", maybe_glow(p.grid, p.gridGlow)));
@@ -681,6 +798,17 @@ namespace hover_racer
         for (std::size_t i = 0; i < towerTops.size(); ++i)
             add_primitive(g, sceneryMesh, towerTops[i], add_material(g, topColors[i], "tower top " + std::to_string(i), neon(topColors[i])));
         add_primitive(g, sceneryMesh, windows, add_material(g, p.windows, "windows", maybe_glow(p.windows, p.windowGlow)));
+        if (!water.indices.empty())
+        {
+            // calm (flat: ripples, seen at a low angle, reflect the dark ground below the horizon) and smooth, reflecting the sky
+            auto const waterMaterial = add_material(g, p.water, "water");
+            g.material(waterMaterial).pbr_metallic_roughness().set_metallic_factor(0.0);
+            g.material(waterMaterial).pbr_metallic_roughness().set_roughness_factor(0.08);
+            add_primitive(g, sceneryMesh, water, waterMaterial);
+            add_primitive(g, sceneryMesh, quays, add_material(g, p.pillar, "quay"));
+            ng::color const quayLight{ 0x00, 0xE5, 0xFF };
+            add_primitive(g, sceneryMesh, quayNeon, add_material(g, quayLight, "quay neon", neon(quayLight, 0.6)));
+        }
         g.add_node("scenery", vec3{}, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 }, sg::invalid_index, sceneryMesh);
     }
 

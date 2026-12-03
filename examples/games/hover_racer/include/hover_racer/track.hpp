@@ -47,6 +47,14 @@ namespace hover_racer
             scalar length;
             scalar halfWidth;
         };
+        // water (docks, a river) on the ground beside and under the circuit: an axis aligned rectangle (x, z)
+        struct water_area
+        {
+            scalar minX;
+            scalar minZ;
+            scalar maxX;
+            scalar maxZ;
+        };
         // the circuits
         enum class layout
         {
@@ -79,6 +87,7 @@ namespace hover_racer
         // linear interpolation of a per sample value at aS
         scalar sample_lerp(std::vector<scalar> const& aValues, scalar aS) const;
         std::vector<boost_pad> const& boost_pads() const;
+        std::vector<water_area> const& water() const;
         // height of the ground plane (the world below the circuit)
         scalar ground_level() const;
     private:
