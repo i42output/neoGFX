@@ -172,6 +172,9 @@ namespace neogfx
         virtual std::optional<vec3> const& pbr_light() const = 0;
         virtual vec3 const& pbr_camera() const = 0;
         virtual void set_pbr_light(std::optional<vec3> const& aDirection, vec3 const& aCameraPosition) = 0;
+        // the directional light's radiance (linear RGB, colour times intensity; 2.8 by default)
+        virtual vec3 const& pbr_light_radiance() const = 0;
+        virtual void set_pbr_light_radiance(vec3 const& aRadiance) = 0;
         // the point lights (see i_standard_vertex_shader::scene_point_lights) as the renderer put them in
         // i_standard_shader_program::scene_lights(): the first element (two per light) and count
         virtual void set_pbr_light_buffer(std::uint32_t aBase, std::uint32_t aCount) = 0;

@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <hover_racer/hover_racer.hpp>
 
+#include <string>
 #include <vector>
 
 namespace hover_racer
@@ -46,11 +47,22 @@ namespace hover_racer
             scalar length;
             scalar halfWidth;
         };
+        // the circuits
+        enum class layout
+        {
+            NeonEight,  // a figure of eight, crossing itself on a bridge
+            Docklands,  // flat and technical: hairpins and a chicane
+            Skyline,    // fast and hilly, looping over itself
+            COUNT
+        };
     public:
         static constexpr scalar SampleSpacing = 2.0;
     public:
-        track();
+        explicit track(layout aLayout = layout::NeonEight);
     public:
+        layout which() const;
+        std::string const& name() const;
+        std::string const& description() const;
         scalar length() const;
         scalar half_width() const;
         // the (interpolated) frame at distance aS along the centreline
@@ -70,8 +82,9 @@ namespace hover_racer
         // height of the ground plane (the world below the circuit)
         scalar ground_level() const;
     private:
-        void build(std::vector<vec3> const& aControlPoints);
+        void build(std::vector<vec3> const& aControlPoints, vec3 const& aStart, std::vector<std::pair<scalar, scalar>> const& aBoostPads);
     private:
+        layout iLayout;
         scalar iLength = 0.0;
         scalar iHalfWidth = 11.0;
         std::vector<frame> iSamples;

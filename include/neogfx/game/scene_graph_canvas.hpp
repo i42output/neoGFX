@@ -96,7 +96,7 @@ namespace neogfx::game
         scene_lighting lighting_model() const;
         void set_lighting_model(scene_lighting aLightingModel);
         // point lights (3D, lit) at nodes' positions, e.g. ones with emissive meshes: radiance (colour times intensity; the
-        // fixed directional light's is 2.8) falls off with the square of the distance and, if a range is given, smoothly to
+        // directional light's is 2.8 by default) falls off with the square of the distance and, if a range is given, smoothly to
         // zero at that range. Shadows are cast (if enabled, physically based shading only) by up to eight of them; aSize is the
         // radius of what emits the light (e.g. the node's own emissive mesh), which casts no shadow from it.
         void add_point_light(neogfx::scene_graph::index aNode, vec3 const& aRadiance, scalar aRange = 0.0, bool aCastsShadows = true, scalar aSize = 0.0);

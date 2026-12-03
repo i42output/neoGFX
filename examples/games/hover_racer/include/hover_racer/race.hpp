@@ -58,6 +58,7 @@ namespace hover_racer
         scalar boost = 0.0;          // seconds of (pad) boost left
         bool turboActive = false;
         scalar wallImpact = 0.0;     // recent wall impact (decays; for effects)
+        scalar impact = 0.0;         // the strongest wall impact or collision (0..1) since race::take_impact()
         scalar acceleration = 0.0;   // forward (this step)
         scalar grip = 0.0;           // side slip decay rate (this step; 1/s)
         // laps: lap is the number of times the start/finish line has been crossed (so 1 during the first lap)
@@ -137,6 +138,7 @@ namespace hover_racer
         hover_racer::track const& track() const;
         std::int32_t laps() const;
         void set_laps(std::int32_t aLaps);
+        // n.b. the track (referred to) may have been changed: the AI's racing line is made for it again
         void restart();
         // advance by (real) time aDelta_s using the player's controls
         void update(scalar aDelta_s, controls const& aPlayerControls);
@@ -161,8 +163,9 @@ namespace hover_racer
         // the player's craft is driven by the AI (after finishing, or demo)
         bool autopilot() const;
         void set_autopilot(bool aAutopilot);
-        // a wall impact or craft collision involving the player since the last call (strength 0..1)
-        scalar take_player_impact();
+        // the strongest wall impact or craft collision (0..1) the craft has had since the last call (which forgets
+        // every craft's: what matters is what happens to the craft being watched from now on)
+        scalar take_impact(std::size_t aCraft);
     public:
         // one fixed step (TimeStep) in parts, for an integrator: begin_step() applies the controls (false while the
         // countdown runs: nothing moves), end_step() applies the walls, boost pads and laps and resolves collisions
@@ -199,7 +202,6 @@ namespace hover_racer
         scalar iAccumulator = 0.0;
         std::optional<scalar> iResultsDelay;
         bool iAutopilot = false;
-        scalar iPlayerImpact = 0.0;
         controls iPlayerControls;
         scalar iInterpolation = 0.0;
         i_integrator* iIntegrator = nullptr;

@@ -4,6 +4,8 @@
     resource: {
         files: [
             resources/Audiowide-Regular.ttf
+            resources/neogfx_outdoor.hdr
+            resources/neogfx_night.hdr
         ]
     }
 }

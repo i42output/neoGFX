@@ -107,7 +107,6 @@ namespace hover_racer
         iLaps{ aLaps },
         iRandom{ 42u }
     {
-        build_ai_profile();
         restart();
     }
 
@@ -123,6 +122,8 @@ namespace hover_racer
 
     void race::restart()
     {
+        // (the track may have changed)
+        build_ai_profile();
         iCrafts.assign(iCraftCount, craft{});
         std::uniform_real_distribution<scalar> skill{ 0.935, 0.995 };
         std::uniform_real_distribution<scalar> offset{ -1.5, 1.5 };
@@ -146,7 +147,6 @@ namespace hover_racer
         iAccumulator = 0.0;
         iResultsDelay = std::nullopt;
         iAutopilot = false;
-        iPlayerImpact = 0.0;
         take_snapshots();
         iInterpolation = 0.0;
         if (iIntegrator)
@@ -288,10 +288,11 @@ namespace hover_racer
         iAutopilot = aAutopilot;
     }
 
-    scalar race::take_player_impact()
+    scalar race::take_impact(std::size_t aCraft)
     {
-        auto const result = iPlayerImpact;
-        iPlayerImpact = 0.0;
+        auto const result = iCrafts[aCraft].impact;
+        for (auto& c : iCrafts)
+            c.impact = 0.0;
         return result;
     }
 
@@ -614,8 +615,7 @@ namespace hover_racer
                 c.yawRate *= 0.3;
                 from_track(c, tangential, lateral);
                 c.wallImpact = std::max(c.wallImpact, std::clamp(impact / 25.0, 0.0, 1.0));
-                if (&c == &iCrafts[PlayerIndex])
-                    iPlayerImpact = std::max(iPlayerImpact, std::clamp(impact / 25.0, 0.0, 1.0));
+                c.impact = std::max(c.impact, std::clamp(impact / 25.0, 0.0, 1.0));
             }
         }
         c.wallImpact = std::max(c.wallImpact - dt * 2.0, 0.0);
@@ -686,8 +686,11 @@ namespace hover_racer
         }
         from_track(a, at, al);
         from_track(b, bt, bl);
-        if (impact > 0.0 && (aFirst == PlayerIndex || aSecond == PlayerIndex))
-            iPlayerImpact = std::max(iPlayerImpact, std::clamp(impact / 20.0, 0.0, 1.0));
+        if (impact > 0.0)
+        {
+            a.impact = std::max(a.impact, std::clamp(impact / 20.0, 0.0, 1.0));
+            b.impact = std::max(b.impact, std::clamp(impact / 20.0, 0.0, 1.0));
+        }
     }
 
     void race::cross_line(craft& aCraft, std::int32_t aDirection)

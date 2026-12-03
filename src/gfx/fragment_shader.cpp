@@ -641,6 +641,7 @@ namespace neogfx
         set_uniform("uPbrShadowAtlas"_s, sampler2D{ static_cast<std::uint32_t>(reserved_texture_unit::PbrShadow) });
         uPbrEnabled = false;
         uPbrLightDirection = vec3f{ 0.0f, 1.0f, 0.0f };
+        uPbrLightRadiance = iLightRadiance.as<float>();
         uPbrViewPosition = vec3f{};
         uPbrLightBase = 0u;
         uPbrLightCount = 0u;
@@ -687,6 +688,16 @@ namespace neogfx
         iCamera = aCameraPosition;
     }
 
+    vec3 const& standard_pbr_shader::pbr_light_radiance() const
+    {
+        return iLightRadiance;
+    }
+
+    void standard_pbr_shader::set_pbr_light_radiance(vec3 const& aRadiance)
+    {
+        iLightRadiance = aRadiance;
+    }
+
     void standard_pbr_shader::set_pbr_light_buffer(std::uint32_t aBase, std::uint32_t aCount)
     {
         uPbrLightBase = aBase;
@@ -722,6 +733,7 @@ namespace neogfx
         enable();
         uPbrEnabled = true;
         uPbrLightDirection = (iLight ? *iLight : vec3{ 0.0, 1.0, 0.0 }).as<float>();
+        uPbrLightRadiance = iLightRadiance.as<float>();
         uPbrViewPosition = aMaterial.viewPosition.as<float>();
         uPbrFactors = vec4{ aMaterial.metallic, aMaterial.roughness, aMaterial.normalScale, aMaterial.occlusionStrength }.as<float>();
         uPbrEmissive = aMaterial.emissive.as<float>();

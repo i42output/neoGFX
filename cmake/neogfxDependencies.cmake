@@ -6,6 +6,18 @@
 include_guard(DIRECTORY)
 include(CMakeFindDependencyMacro)
 
+# Packages provide Debug plus Release or RelWithDebInfo: never let a release configuration
+# fall back to a Debug library (unless the build has its own mapping)
+if(NOT DEFINED CMAKE_MAP_IMPORTED_CONFIG_RELEASE)
+    set(CMAKE_MAP_IMPORTED_CONFIG_RELEASE "Release;RelWithDebInfo;")
+endif()
+if(NOT DEFINED CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL)
+    set(CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL "MinSizeRel;Release;RelWithDebInfo;")
+endif()
+if(NOT DEFINED CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO)
+    set(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO "RelWithDebInfo;Release;")
+endif()
+
 macro(_neogfx_find_dependency)
     if(CMAKE_FIND_PACKAGE_NAME STREQUAL "neogfx")
         find_dependency(${ARGN})
@@ -54,6 +66,7 @@ endif()
 if(NOT TARGET Freetype::Freetype)
     find_path(NEOGFX_FREETYPE_INCLUDE_DIR ft2build.h PATH_SUFFIXES freetype2)
     find_library(NEOGFX_FREETYPE_LIBRARY NAMES freetype)
+    find_library(NEOGFX_FREETYPE_LIBRARY_DEBUG NAMES freetyped)
     if(NOT NEOGFX_FREETYPE_INCLUDE_DIR OR NOT NEOGFX_FREETYPE_LIBRARY)
         message(FATAL_ERROR "neoGFX: FreeType not found (set freetype_DIR, or NEOGFX_FREETYPE_INCLUDE_DIR and NEOGFX_FREETYPE_LIBRARY)")
     endif()
@@ -61,6 +74,10 @@ if(NOT TARGET Freetype::Freetype)
     set_target_properties(Freetype::Freetype PROPERTIES
         IMPORTED_LOCATION "${NEOGFX_FREETYPE_LIBRARY}"
         INTERFACE_INCLUDE_DIRECTORIES "${NEOGFX_FREETYPE_INCLUDE_DIR}")
+    if(NEOGFX_FREETYPE_LIBRARY_DEBUG)
+        set_target_properties(Freetype::Freetype PROPERTIES
+            IMPORTED_LOCATION_DEBUG "${NEOGFX_FREETYPE_LIBRARY_DEBUG}")
+    endif()
 endif()
 
 # HarfBuzz: its CMake package if installed, else found by header and library

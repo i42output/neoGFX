@@ -187,6 +187,8 @@ namespace neogfx
         std::optional<vec3> const& pbr_light() const final;
         vec3 const& pbr_camera() const final;
         void set_pbr_light(std::optional<vec3> const& aDirection, vec3 const& aCameraPosition) final;
+        vec3 const& pbr_light_radiance() const final;
+        void set_pbr_light_radiance(vec3 const& aRadiance) final;
         void set_pbr_light_buffer(std::uint32_t aBase, std::uint32_t aCount) final;
         std::optional<std::pair<vec3, scalar>> const& pbr_shadows() const final;
         void set_pbr_shadows(std::optional<std::pair<vec3, scalar>> const& aSceneBounds) final;
@@ -204,6 +206,7 @@ namespace neogfx
         i_texture const* background_texture() const final;
     private:
         std::optional<vec3> iLight;
+        vec3 iLightRadiance = vec3{ 2.8, 2.8, 2.8 };
         vec3 iCamera;
         std::optional<std::pair<vec3, scalar>> iShadows;
         mutable std::optional<texture> iEnvironment;
@@ -213,6 +216,7 @@ namespace neogfx
     private:
         cache_uniform(uPbrEnabled)
         cache_uniform(uPbrLightDirection)
+        cache_uniform(uPbrLightRadiance)
         cache_uniform(uPbrViewPosition)
         cache_uniform(uPbrLightBase)
         cache_uniform(uPbrLightCount)

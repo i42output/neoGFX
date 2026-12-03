@@ -25,8 +25,19 @@ namespace hover_racer
 {
     namespace
     {
+        struct circuit
+        {
+            std::string name;
+            std::string description;
+            // (x, y, z): +y up, -z "north"
+            std::vector<vec3> controlPoints;
+            // the start line is at the spline point nearest this
+            vec3 start;
+            // boost pads (on straights): where (as a fraction of the lap) and lateral offset
+            std::vector<std::pair<scalar, scalar>> boostPads;
+        };
+
         // "Neon Eight": a figure of eight; the first crossing (the bridge) is 16m above the second (the underpass)
-        // (x, y, z): +y up, -z "north"
         std::vector<vec3> const sNeonEight =
         {
             vec3{  300.0,  0.0,  230.0 },
@@ -51,7 +62,63 @@ namespace hover_racer
             vec3{  365.0,  0.0,  250.0 }
         };
 
-        vec3 const sStart{ 165.0, 0.0, 160.0 };
+        // "Docklands": flat and technical (clockwise): esses, and a hairpin at the end of a spur into the infield
+        std::vector<vec3> const sDocklands =
+        {
+            vec3{  380.0,  0.0,  250.0 },
+            vec3{  150.0,  0.0,  262.0 },  // start/finish straight
+            vec3{ -120.0,  0.0,  255.0 },
+            vec3{ -290.0,  0.0,  225.0 },  // right hander
+            vec3{ -345.0,  0.0,  140.0 },
+            vec3{ -320.0,  1.0,   40.0 },  // esses
+            vec3{ -370.0,  2.0,  -50.0 },
+            vec3{ -340.0,  3.0, -150.0 },
+            vec3{ -270.0,  4.0, -225.0 },
+            vec3{ -140.0,  5.0, -255.0 },
+            vec3{   10.0,  5.0, -215.0 },  // kink
+            vec3{  130.0,  4.0, -255.0 },
+            vec3{  280.0,  3.0, -245.0 },
+            vec3{  360.0,  2.0, -175.0 },  // right hander
+            vec3{  350.0,  1.0, -100.0 },
+            vec3{  250.0,  0.0,  -75.0 },
+            vec3{  130.0,  0.0,  -70.0 },  // spur into the infield
+            vec3{   50.0,  0.0,  -40.0 },  // hairpin
+            vec3{   60.0,  0.0,   20.0 },
+            vec3{  150.0,  0.0,   40.0 },
+            vec3{  300.0,  0.0,   55.0 },
+            vec3{  420.0,  0.0,  120.0 },
+            vec3{  440.0,  0.0,  200.0 }
+        };
+
+        // "Skyline": fast and high (anticlockwise): a long climbing sweep to 36m, an S-bend and a hairpin on the way back down
+        std::vector<vec3> const sSkyline =
+        {
+            vec3{ -500.0,  2.0,  250.0 },
+            vec3{ -200.0,  0.0,  282.0 },
+            vec3{  100.0,  6.0,  272.0 },  // start/finish straight, climbing
+            vec3{  350.0, 15.0,  230.0 },
+            vec3{  560.0, 23.0,  120.0 },
+            vec3{  625.0, 29.0,  -40.0 },  // left hand sweeper
+            vec3{  560.0, 34.0, -200.0 },
+            vec3{  380.0, 36.0, -290.0 },
+            vec3{  170.0, 35.0, -285.0 },
+            vec3{   60.0, 32.0, -160.0 },
+            vec3{  -80.0, 29.0, -110.0 },  // S-bend
+            vec3{ -230.0, 29.0, -200.0 },
+            vec3{ -400.0, 26.0, -200.0 },
+            vec3{ -580.0, 21.0, -110.0 },
+            vec3{ -720.0, 16.0,  -10.0 },
+            vec3{ -770.0, 14.0,   70.0 },  // hairpin
+            vec3{ -720.0, 11.0,  140.0 },
+            vec3{ -620.0,  6.0,  200.0 }
+        };
+
+        std::vector<circuit> const sCircuits =
+        {
+            { "NEON EIGHT", "a figure of eight, crossing itself on a bridge", sNeonEight, vec3{ 165.0, 0.0, 160.0 }, { { 0.07, 0.0 }, { 0.24, -5.0 }, { 0.47, 5.0 }, { 0.585, 0.0 }, { 0.86, -4.0 } } },
+            { "DOCKLANDS", "flat and technical: esses and an infield hairpin", sDocklands, vec3{ 200.0, 0.0, 260.0 }, { { 0.04, 0.0 }, { 0.12, -5.0 }, { 0.505, 4.0 }, { 0.77, 0.0 }, { 0.96, -4.0 } } },
+            { "SKYLINE", "fast and high: a long climb, an S-bend and a hairpin", sSkyline, vec3{ -330.0, 0.0, 268.0 }, { { 0.06, 0.0 }, { 0.2, -5.0 }, { 0.42, 5.0 }, { 0.73, 0.0 }, { 0.93, -4.0 } } }
+        };
 
         vec3 catmull_rom(vec3 const& p0, vec3 const& p1, vec3 const& p2, vec3 const& p3, scalar t)
         {
@@ -85,9 +152,26 @@ namespace hover_racer
         }
     }
 
-    track::track()
+    track::track(layout aLayout) :
+        iLayout{ aLayout }
     {
-        build(sNeonEight);
+        auto const& c = sCircuits[static_cast<std::size_t>(aLayout)];
+        build(c.controlPoints, c.start, c.boostPads);
+    }
+
+    track::layout track::which() const
+    {
+        return iLayout;
+    }
+
+    std::string const& track::name() const
+    {
+        return sCircuits[static_cast<std::size_t>(iLayout)].name;
+    }
+
+    std::string const& track::description() const
+    {
+        return sCircuits[static_cast<std::size_t>(iLayout)].description;
     }
 
     scalar track::length() const
@@ -173,7 +257,7 @@ namespace hover_racer
         return lowest - 3.0;
     }
 
-    void track::build(std::vector<vec3> const& aControlPoints)
+    void track::build(std::vector<vec3> const& aControlPoints, vec3 const& aStart, std::vector<std::pair<scalar, scalar>> const& aBoostPads)
     {
         // densely sample the spline...
         std::size_t const n = aControlPoints.size();
@@ -191,7 +275,7 @@ namespace hover_racer
         }
         // start at the dense point nearest the start line...
         auto const startIter = std::min_element(dense.begin(), dense.end(),
-            [](vec3 const& a, vec3 const& b) { return (a - sStart).magnitude() < (b - sStart).magnitude(); });
+            [&](vec3 const& a, vec3 const& b) { return (a - aStart).magnitude() < (b - aStart).magnitude(); });
         std::rotate(dense.begin(), startIter, dense.end());
         dense.push_back(dense.front());
         // ...and resample at equal arc length
@@ -253,7 +337,7 @@ namespace hover_racer
 
         // boost pads, on straights
         iBoostPads.clear();
-        for (auto const& [fraction, x] : std::vector<std::pair<scalar, scalar>>{ { 0.07, 0.0 }, { 0.24, -5.0 }, { 0.47, 5.0 }, { 0.585, 0.0 }, { 0.86, -4.0 } })
+        for (auto const& [fraction, x] : aBoostPads)
             iBoostPads.push_back(boost_pad{ std::round(fraction * iLength / SampleSpacing) * SampleSpacing, x, 10.0, 2.75 });
     }
 }

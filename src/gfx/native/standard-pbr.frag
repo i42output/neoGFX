@@ -1,7 +1,7 @@
 // physically based shading (glTF metallic-roughness BRDF) of model transformed meshes: Coord is the vertex's world
 // position, WorldNormal its world normal; lit by a directional light (uPbrLightDirection: towards the light) and image
-// based lighting (uPbrEnvironment); linear throughout: sRGB inputs are decoded and the result tone mapped and sRGB encoded
-#define PBR_LIGHT_RADIANCE vec3(2.8)
+// based lighting (uPbrEnvironment); linear throughout: sRGB inputs are decoded and the result tone mapped and sRGB encoded;
+// the directional light's radiance is uPbrLightRadiance (2.8 by default)
 // the environment texture (see standard_pbr_shader): equirectangular bands one above the other; 0 to 5 the environment
 // prefiltered for roughness 0 to 1, 6 the irradiance (divided by pi), 7 the split sum BRDF (by n.v and roughness)
 #define PBR_ENVIRONMENT_WIDTH 256.0
@@ -222,7 +222,7 @@ void standard_pbr_shader(inout vec4 color, inout vec4 function0, inout vec4 func
     float directionalLight = 1.0;
     if (uPbrDirectionalShadow >= 0)
         directionalLight = pbr_shadow(uPbrDirectionalShadow, Coord + surfaceNormal * (uPbrDirectionalShadowTexel * 1.5));
-    vec3 direct = directionalLight * pbr_direct(n, v, uPbrLightDirection, PBR_LIGHT_RADIANCE, f0, diffuseColor, alpha2, nDotV);
+    vec3 direct = directionalLight * pbr_direct(n, v, uPbrLightDirection, uPbrLightRadiance, f0, diffuseColor, alpha2, nDotV);
     // the point lights (see i_standard_shader_program::scene_lights); those casting shadows have six (cube face) shadow views
     for (uint i = 0u; i < uPbrLightCount; ++i)
     {

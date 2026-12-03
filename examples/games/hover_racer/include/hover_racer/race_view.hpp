@@ -84,6 +84,11 @@ namespace hover_racer
             }
         };
     private:
+        // the sky, the sun or moon and the background (by day or night)
+        void apply_time_of_day();
+        // settings that change the scene (it is built again, and the demo race restarted)
+        void set_night(bool aNight);
+        void set_track(hover_racer::track::layout aLayout);
         void build_scene();
         void build_track();
         void build_scenery();
@@ -94,6 +99,8 @@ namespace hover_racer
         void start_race();
         void start_demo();
         void set_physics_model(physics_model aModel);
+        // the craft the camera follows: the player's (in the menus, the leader of the demo race)
+        std::size_t camera_subject() const;
         void pose_scene(scalar aDelta_s);
         void paint_hud(ng::i_graphics_context& aGc) const;
         void paint_menu(ng::i_graphics_context& aGc) const;
@@ -114,6 +121,8 @@ namespace hover_racer
         scalar iClock = 0.0;
         bool iPaused = false;
         bool iPhysicallyBased = true;
+        // day or night (a setting): the sky and the scene's palette
+        bool iNight = true;
         bool iShowLivery = true;
         camera_mode iCameraMode = camera_mode::Chase;
         std::optional<vec3> iCameraEye;
