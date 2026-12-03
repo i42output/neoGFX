@@ -322,7 +322,9 @@ namespace neogfx
 
         // a top-level window's title bar buttons are handled by the native window's non-client hit testing; a nested 
         // window has no native non-client area so its title bar buttons are ordinary button clicks
-        auto nested = [this]() { return root().has_native_window() && root().native_window().is_nested(); };
+        // (clicked is delivered asynchronously so the title bar may have been removed from its window by then: e.g. the
+        // close box closed a top-level window (see window::close))
+        auto nested = [this]() { return has_root() && root().has_native_window() && root().native_window().is_nested(); };
         iMinimizeButton.clicked([this, nested]()
         {
             if (nested())
