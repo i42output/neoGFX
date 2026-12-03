@@ -3545,7 +3545,8 @@ namespace neogfx
                     graphics_backend().set_texture_filter(texture, sampling);
                 program.texture_shader().set_texture(texture);
                 if (material.pbr)
-                    program.texture_shader().set_wrap(scene_textures::wrap_transform(texture, materialTexture.subTexture), material.pbr->wrapS, material.pbr->wrapT);
+                    program.texture_shader().set_wrap(scene_textures::wrap_transform(texture, materialTexture.subTexture), material.pbr->wrapS, material.pbr->wrapT,
+                        material.pbr->baseColorCoordinateTransform);
                 program.texture_shader().set_effect(material.shaderEffect != std::nullopt ? *material.shaderEffect : shader_effect::None);
                 program.texture_shader().set_effect_gain(material.shaderEffectGain != std::nullopt ? *material.shaderEffectGain : vec4{ 1.0, 1.0, 1.0, 1.0 });
                 if (texture.sampling() == texture_sampling::Multisample && render_target().target_texture().sampling() == texture_sampling::Multisample)
@@ -3588,6 +3589,9 @@ namespace neogfx
                 if (material.pbr)
                 {
                     auto const& pbrMaterial = *material.pbr;
+                    pbr.baseColorCoordinateTransform = pbrMaterial.baseColorCoordinateTransform;
+                    pbr.textureCoordinateTransforms = { pbrMaterial.metallicRoughnessCoordinateTransform, pbrMaterial.normalCoordinateTransform,
+                        pbrMaterial.occlusionCoordinateTransform, pbrMaterial.emissiveCoordinateTransform };
                     pbr.metallic = pbrMaterial.metallic;
                     pbr.roughness = pbrMaterial.roughness;
                     pbr.normalScale = pbrMaterial.normalScale;

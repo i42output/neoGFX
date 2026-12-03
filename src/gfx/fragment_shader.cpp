@@ -175,6 +175,7 @@ namespace neogfx
         uEffectGain = gain{}.as<float>();
         uTextureWrap = vec4i32{ 0, 0, 0, 0 };
         uTextureWrapTransform = vec4f{ 1.0f, 1.0f, 0.0f, 0.0f };
+        uTextureCoordinateTransform = vec4f{ 1.0f, 1.0f, 0.0f, 0.0f };
     }
 
     bool standard_texture_shader::supports(vertex_buffer_type aBufferType) const
@@ -230,11 +231,12 @@ namespace neogfx
         uTexturePassThrough = aPassThrough;
     }
 
-    void standard_texture_shader::set_wrap(vec4 const& aTransform, texture_wrap aWrapS, texture_wrap aWrapT)
+    void standard_texture_shader::set_wrap(vec4 const& aTransform, texture_wrap aWrapS, texture_wrap aWrapT, vec4 const& aCoordinateTransform)
     {
         // x: wrap s, y: wrap t, z: 1 if wrapped
         uTextureWrap = vec4i32{ static_cast<std::int32_t>(aWrapS), static_cast<std::int32_t>(aWrapT), 1, 0 };
         uTextureWrapTransform = aTransform.as<float>();
+        uTextureCoordinateTransform = aCoordinateTransform.as<float>();
     }
 
     namespace pbr_environment
@@ -654,6 +656,7 @@ namespace neogfx
         uPbrDoubleSided = false;
         uPbrBaseColorTextured = false;
         uPbrBaseTextureTransform = vec4f{ 1.0f, 1.0f, 0.0f, 0.0f };
+        uPbrBaseCoordinateTransform = vec4f{ 1.0f, 1.0f, 0.0f, 0.0f };
         uPbrTextureWrap = vec4i32{ 1, 1, 0, 0 };
         uPbrEnvironmentIntensity = 1.0f;
         uPbrTextureSources = vec4i32{ pbr_shader_material::NoTexture, pbr_shader_material::NoTexture, pbr_shader_material::NoTexture, pbr_shader_material::NoTexture };
@@ -661,6 +664,10 @@ namespace neogfx
         uPbrTextureTransform1 = vec4f{ 1.0f, 1.0f, 0.0f, 0.0f };
         uPbrTextureTransform2 = vec4f{ 1.0f, 1.0f, 0.0f, 0.0f };
         uPbrTextureTransform3 = vec4f{ 1.0f, 1.0f, 0.0f, 0.0f };
+        uPbrCoordinateTransform0 = vec4f{ 1.0f, 1.0f, 0.0f, 0.0f };
+        uPbrCoordinateTransform1 = vec4f{ 1.0f, 1.0f, 0.0f, 0.0f };
+        uPbrCoordinateTransform2 = vec4f{ 1.0f, 1.0f, 0.0f, 0.0f };
+        uPbrCoordinateTransform3 = vec4f{ 1.0f, 1.0f, 0.0f, 0.0f };
     }
 
     void standard_pbr_shader::generate_code(i_shader_program const& aProgram, shader_language aLanguage, i_string& aOutput) const
@@ -741,6 +748,7 @@ namespace neogfx
         uPbrDoubleSided = aMaterial.doubleSided;
         uPbrBaseColorTextured = aMaterial.baseColorTextured;
         uPbrBaseTextureTransform = aMaterial.baseColorTransform.as<float>();
+        uPbrBaseCoordinateTransform = aMaterial.baseColorCoordinateTransform.as<float>();
         uPbrTextureWrap = vec4i32{ static_cast<std::int32_t>(aMaterial.wrapS), static_cast<std::int32_t>(aMaterial.wrapT), 0, 0 };
         uPbrEnvironmentIntensity = static_cast<float>(iEnvironmentIntensity);
         uPbrTextureSources = aMaterial.textureSources;
@@ -748,6 +756,10 @@ namespace neogfx
         uPbrTextureTransform1 = aMaterial.textureTransforms[1].as<float>();
         uPbrTextureTransform2 = aMaterial.textureTransforms[2].as<float>();
         uPbrTextureTransform3 = aMaterial.textureTransforms[3].as<float>();
+        uPbrCoordinateTransform0 = aMaterial.textureCoordinateTransforms[0].as<float>();
+        uPbrCoordinateTransform1 = aMaterial.textureCoordinateTransforms[1].as<float>();
+        uPbrCoordinateTransform2 = aMaterial.textureCoordinateTransforms[2].as<float>();
+        uPbrCoordinateTransform3 = aMaterial.textureCoordinateTransforms[3].as<float>();
     }
 
     void standard_pbr_shader::set_environment(size_u32 const& aExtents, float const* aRgbaPixels, scalar aIntensity)

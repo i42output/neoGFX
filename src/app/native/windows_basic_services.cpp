@@ -171,7 +171,7 @@ namespace neogfx
             i_string const& text() const override
             {
                 thread_local string result;
-                result = {};
+                result.clear();
                 if (::IsClipboardFormatAvailable(CF_UNICODETEXT))
                 {
                     if (::OpenClipboard(NULL))

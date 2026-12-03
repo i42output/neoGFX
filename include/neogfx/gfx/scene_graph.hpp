@@ -266,11 +266,14 @@ namespace neogfx
             bool has_texture() const final { return iTexture != invalid_index; }
             index texture() const final { return iTexture; }
             scene_graph::tex_coord tex_coord() const final { return iTexCoord; }
+            vec4 const& transform() const final { return iTransform; }
         public:
             void set_texture(index aTexture, scene_graph::tex_coord aTexCoord = scene_graph::tex_coord::TEXCOORD_0) { iTexture = aTexture; iTexCoord = aTexCoord; }
+            void set_transform(vec4 const& aTransform) { iTransform = aTransform; }
         private:
             index iTexture = invalid_index;
             scene_graph::tex_coord iTexCoord = scene_graph::tex_coord::TEXCOORD_0;
+            vec4 iTransform = vec4{ 1.0, 1.0, 0.0, 0.0 };
         };
 
         using texture_reference = basic_texture_reference<i_texture_reference>;

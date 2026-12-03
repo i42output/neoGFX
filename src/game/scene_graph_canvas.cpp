@@ -667,6 +667,11 @@ namespace neogfx::game
                     pbr.normalTexture = pbr_texture(material.normal_texture());
                     pbr.occlusionTexture = pbr_texture(material.occlusion_texture());
                     pbr.emissiveTexture = pbr_texture(material.emissive_texture());
+                    pbr.baseColorCoordinateTransform = material.pbr_metallic_roughness().base_color_texture().transform();
+                    pbr.metallicRoughnessCoordinateTransform = material.pbr_metallic_roughness().metallic_roughness_texture().transform();
+                    pbr.normalCoordinateTransform = material.normal_texture().transform();
+                    pbr.occlusionCoordinateTransform = material.occlusion_texture().transform();
+                    pbr.emissiveCoordinateTransform = material.emissive_texture().transform();
                 }
                 newEntity.node = n;
                 newEntity.color = sg::base_color(g, primitive);

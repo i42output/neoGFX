@@ -66,9 +66,10 @@ namespace neogfx
         virtual void set_effect(shader_effect aEffect) = 0;
         virtual void set_effect_gain(vec4 const& aGain) = 0;
         virtual void set_pass_through(bool aPassThrough) = 0;
-        // texture coordinates wrapped (in 0 to 1) and then transformed (scale xy, offset zw) to the texture's (e.g. by its
-        // uv_calculator); until the next set_texture() or clear_texture()
-        virtual void set_wrap(vec4 const& aTransform, texture_wrap aWrapS, texture_wrap aWrapT) = 0;
+        // texture coordinates transformed (aCoordinateTransform: scale xy, offset zw; e.g. a glTF texture transform), wrapped
+        // (in 0 to 1) and then transformed (aTransform) to the texture's (e.g. by its uv_calculator); until the next
+        // set_texture() or clear_texture()
+        virtual void set_wrap(vec4 const& aTransform, texture_wrap aWrapS, texture_wrap aWrapT, vec4 const& aCoordinateTransform) = 0;
     };
 
     class i_filter_shader : public i_fragment_shader
@@ -131,13 +132,16 @@ namespace neogfx
         // whether the base colour texture (reserved_texture_unit::Tex) is sampled (as sRGB) for the base colour, along with
         // the vertex colour (the sRGB base colour factor)
         bool baseColorTextured = false;
-        // the vertices' texture coordinates (glTF's) are wrapped and then transformed (scale xy, offset zw) to each texture's
+        // the vertices' texture coordinates (glTF's) are transformed by each texture's coordinate transform (scale xy, offset
+        // zw; e.g. a glTF texture transform), wrapped and then transformed (scale xy, offset zw) to each texture's
         texture_wrap wrapS = texture_wrap::Repeat;
         texture_wrap wrapT = texture_wrap::Repeat;
+        vec4 baseColorCoordinateTransform = vec4{ 1.0, 1.0, 0.0, 0.0 };
         vec4 baseColorTransform = vec4{ 1.0, 1.0, 0.0, 0.0 };
         // the textures (metallic-roughness, normal, occlusion and emissive) ...
         vec4i32 textureSources = vec4i32{ NoTexture, NoTexture, NoTexture, NoTexture };
         // ... and their coordinates' transforms
+        std::array<vec4, 4> textureCoordinateTransforms = { vec4{ 1.0, 1.0, 0.0, 0.0 }, vec4{ 1.0, 1.0, 0.0, 0.0 }, vec4{ 1.0, 1.0, 0.0, 0.0 }, vec4{ 1.0, 1.0, 0.0, 0.0 } };
         std::array<vec4, 4> textureTransforms = { vec4{ 1.0, 1.0, 0.0, 0.0 }, vec4{ 1.0, 1.0, 0.0, 0.0 }, vec4{ 1.0, 1.0, 0.0, 0.0 }, vec4{ 1.0, 1.0, 0.0, 0.0 } };
     };
 

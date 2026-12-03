@@ -162,7 +162,7 @@ namespace neogfx
         void set_effect(shader_effect aEffect) final;
         void set_effect_gain(vec4 const& aGain) final;
         void set_pass_through(bool aPassThrough) final;
-        void set_wrap(vec4 const& aTransform, texture_wrap aWrapS, texture_wrap aWrapT) final;
+        void set_wrap(vec4 const& aTransform, texture_wrap aWrapS, texture_wrap aWrapT, vec4 const& aCoordinateTransform) final;
     private:
         cache_uniform(uTextureEnabled)
         cache_uniform(uTextureDataFormat)
@@ -172,6 +172,7 @@ namespace neogfx
         cache_uniform(uTexturePassThrough)
         cache_uniform(uTextureWrap)
         cache_uniform(uTextureWrapTransform)
+        cache_uniform(uTextureCoordinateTransform)
         cache_uniform(uEffectGain)
         texture iDummyTexture;
         texture iDummyTextureMS;
@@ -229,6 +230,7 @@ namespace neogfx
         cache_uniform(uPbrDoubleSided)
         cache_uniform(uPbrBaseColorTextured)
         cache_uniform(uPbrBaseTextureTransform)
+        cache_uniform(uPbrBaseCoordinateTransform)
         cache_uniform(uPbrTextureWrap)
         cache_uniform(uPbrEnvironmentIntensity)
         cache_uniform(uPbrTextureSources)
@@ -236,6 +238,10 @@ namespace neogfx
         cache_uniform(uPbrTextureTransform1)
         cache_uniform(uPbrTextureTransform2)
         cache_uniform(uPbrTextureTransform3)
+        cache_uniform(uPbrCoordinateTransform0)
+        cache_uniform(uPbrCoordinateTransform1)
+        cache_uniform(uPbrCoordinateTransform2)
+        cache_uniform(uPbrCoordinateTransform3)
     };
 
     class standard_filter_shader : public standard_fragment_shader<i_filter_shader>

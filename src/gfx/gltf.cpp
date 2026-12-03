@@ -50,6 +50,9 @@ namespace neogfx::file
         static_assert(std::size(sAttributeNames) == static_cast<std::size_t>(vertex_attribute::COUNT));
 
         char const* const sAnimationPathNames[] = { "translation", "rotation", "scale", "weights" };
+
+        // texture coordinate transforms (offset and scale; not rotation): see i_texture_reference::transform
+        char const* const sTextureTransformExtension = "KHR_texture_transform";
         char const* const sInterpolationNames[] = { "LINEAR", "STEP", "CUBICSPLINE" };
 
         char const* const sAccessorTypeNames[] =
@@ -209,6 +212,16 @@ namespace neogfx::file
                 aWriter.value("texCoord", static_cast<std::uint32_t>(aReference.tex_coord()));
             if (aExtra && aExtra->second != 1.0)
                 aWriter.value(aExtra->first, aExtra->second);
+            auto const& transform = aReference.transform();
+            if (transform != vec4{ 1.0, 1.0, 0.0, 0.0 })
+            {
+                aWriter.begin_object("extensions").begin_object(sTextureTransformExtension);
+                if (transform[2] != 0.0 || transform[3] != 0.0)
+                    aWriter.numbers("offset", std::array<scalar, 2>{ transform[2], transform[3] });
+                if (transform[0] != 1.0 || transform[1] != 1.0)
+                    aWriter.numbers("scale", std::array<scalar, 2>{ transform[0], transform[1] });
+                aWriter.end_object().end_object();
+            }
             aWriter.end_object();
         }
 
@@ -239,11 +252,27 @@ namespace neogfx::file
                 w.value("copyright", aGraph.asset().copyright().value());
             w.end_object();
 
-            if (aGraph.dimension() == scene_graph::dimension::Two)
+            bool const twoD = (aGraph.dimension() == scene_graph::dimension::Two);
+            bool textureTransforms = false;
+            for (index m = 0u; m < aGraph.material_count() && !textureTransforms; ++m)
             {
-                w.begin_array("extensionsUsed").value({}, gltf::extension_2d).end_array();
-                w.begin_object("extensions").begin_object(gltf::extension_2d).end_object().end_object();
+                auto const& material = aGraph.material(m);
+                for (auto const* reference : std::initializer_list<i_texture_reference const*>{
+                    &material.pbr_metallic_roughness().base_color_texture(), &material.pbr_metallic_roughness().metallic_roughness_texture(),
+                    &material.normal_texture(), &material.occlusion_texture(), &material.emissive_texture() })
+                    textureTransforms = textureTransforms || (reference->has_texture() && reference->transform() != vec4{ 1.0, 1.0, 0.0, 0.0 });
             }
+            if (twoD || textureTransforms)
+            {
+                w.begin_array("extensionsUsed");
+                if (twoD)
+                    w.value({}, gltf::extension_2d);
+                if (textureTransforms)
+                    w.value({}, sTextureTransformExtension);
+                w.end_array();
+            }
+            if (twoD)
+                w.begin_object("extensions").begin_object(gltf::extension_2d).end_object().end_object();
 
             if (aGraph.has_default_scene())
                 w.value("scene", aGraph.default_scene());
@@ -714,12 +743,28 @@ namespace neogfx::file
         }
 
         template <typename Target>
-        void read_texture_reference(json_value const& aObject, char const* aKey, Target& aTarget)
+        void read_texture_reference(json_value const& aObject, char const* aKey, Target& aTarget, std::vector<std::string>& aWarnings)
         {
             auto const reference = member(aObject, aKey);
             if (!reference)
                 return;
-            aTarget.set_texture(index_of(*reference, "index"), static_cast<tex_coord>(static_cast<std::uint32_t>(number(*reference, "texCoord", 0.0))));
+            auto texCoord = number(*reference, "texCoord", 0.0);
+            vec4 transform{ 1.0, 1.0, 0.0, 0.0 };
+            if (auto const extensions = member(*reference, "extensions"))
+                if (auto const textureTransform = member(*extensions, sTextureTransformExtension))
+                {
+                    auto const scale = numbers(*textureTransform, "scale");
+                    if (scale.size() == 2u)
+                        transform = vec4{ scale[0], scale[1], transform[2], transform[3] };
+                    auto const offset = numbers(*textureTransform, "offset");
+                    if (offset.size() == 2u)
+                        transform = vec4{ transform[0], transform[1], offset[0], offset[1] };
+                    if (number(*textureTransform, "rotation", 0.0) != 0.0)
+                        aWarnings.push_back(std::string{ sTextureTransformExtension } + ": " + aKey + "'s rotation not supported (ignored)");
+                    texCoord = number(*textureTransform, "texCoord", texCoord);
+                }
+            aTarget.set_texture(index_of(*reference, "index"), static_cast<tex_coord>(static_cast<std::uint32_t>(texCoord)));
+            aTarget.set_transform(transform);
         }
 
         void read_attributes(json_value const* aObject, attributes& aAttributes, std::vector<std::string>& aWarnings)
@@ -942,6 +987,10 @@ namespace neogfx::file
             auto const extension = e->text().to_std_string();
             if (extension == extension_2d)
                 m.set_dimension(scene_graph::dimension::Two);
+            else if (extension == sTextureTransformExtension)
+            {
+                // (see read_texture_reference)
+            }
             else
                 iWarnings.push_back("extension '" + extension + "' not supported (ignored)");
         }
@@ -1070,18 +1119,18 @@ namespace neogfx::file
                 auto const factor = numbers(*pbr, "baseColorFactor");
                 if (factor.size() == 4u)
                     newMaterial.pbr_metallic_roughness().set_base_color_factor(vec4{ factor[0], factor[1], factor[2], factor[3] });
-                read_texture_reference(*pbr, "baseColorTexture", newMaterial.pbr_metallic_roughness().base_color_texture());
+                read_texture_reference(*pbr, "baseColorTexture", newMaterial.pbr_metallic_roughness().base_color_texture(), iWarnings);
                 newMaterial.pbr_metallic_roughness().set_metallic_factor(number(*pbr, "metallicFactor", 1.0));
                 newMaterial.pbr_metallic_roughness().set_roughness_factor(number(*pbr, "roughnessFactor", 1.0));
-                read_texture_reference(*pbr, "metallicRoughnessTexture", newMaterial.pbr_metallic_roughness().metallic_roughness_texture());
+                read_texture_reference(*pbr, "metallicRoughnessTexture", newMaterial.pbr_metallic_roughness().metallic_roughness_texture(), iWarnings);
             }
-            read_texture_reference(*e, "normalTexture", newMaterial.normal_texture());
+            read_texture_reference(*e, "normalTexture", newMaterial.normal_texture(), iWarnings);
             if (auto const normalTexture = member(*e, "normalTexture"))
                 newMaterial.normal_texture().set_scale(number(*normalTexture, "scale", 1.0));
-            read_texture_reference(*e, "occlusionTexture", newMaterial.occlusion_texture());
+            read_texture_reference(*e, "occlusionTexture", newMaterial.occlusion_texture(), iWarnings);
             if (auto const occlusionTexture = member(*e, "occlusionTexture"))
                 newMaterial.occlusion_texture().set_strength(number(*occlusionTexture, "strength", 1.0));
-            read_texture_reference(*e, "emissiveTexture", newMaterial.emissive_texture());
+            read_texture_reference(*e, "emissiveTexture", newMaterial.emissive_texture(), iWarnings);
             auto const emissive = numbers(*e, "emissiveFactor");
             if (emissive.size() == 3u)
                 newMaterial.set_emissive_factor(vec3{ emissive[0], emissive[1], emissive[2] });

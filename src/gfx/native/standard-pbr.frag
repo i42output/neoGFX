@@ -15,8 +15,9 @@
 #define PBR_SHADOW_ATLAS_SIZE 4096.0
 #define PBR_SHADOW_BIAS 0.0005
 
-// the vertices' texture coordinates (TexCoord) are glTF's (v flipped): wrapped (uPbrTextureWrap: 0 clamp to edge, 1 repeat,
-// 2 mirrored repeat) then transformed (scale xy, offset zw) to each texture's
+// the vertices' texture coordinates (TexCoord) are glTF's (v flipped): transformed by each texture's coordinate transform (scale
+// xy, offset zw; e.g. a glTF texture transform), wrapped (uPbrTextureWrap: 0 clamp to edge, 1 repeat, 2 mirrored repeat) then
+// transformed (scale xy, offset zw) to each texture's
 float pbr_wrap(float c, int mode)
 {
     if (mode == 1)
@@ -29,12 +30,13 @@ float pbr_wrap(float c, int mode)
     return clamp(c, 0.0, 1.0);
 }
 
-vec4 pbr_texture(int source, vec4 transform)
+vec4 pbr_texture(int source, vec4 coordinateTransform, vec4 transform)
 {
-    vec2 coord = vec2(pbr_wrap(TexCoord.x, uPbrTextureWrap.x), pbr_wrap(TexCoord.y, uPbrTextureWrap.y)) * transform.xy + transform.zw;
+    vec2 texCoord = TexCoord * coordinateTransform.xy + coordinateTransform.zw;
+    vec2 coord = vec2(pbr_wrap(texCoord.x, uPbrTextureWrap.x), pbr_wrap(texCoord.y, uPbrTextureWrap.y)) * transform.xy + transform.zw;
     // n.b. derivatives of the unwrapped coordinates (no seams where they wrap)
-    vec2 dx = dFdx(TexCoord * transform.xy);
-    vec2 dy = dFdy(TexCoord * transform.xy);
+    vec2 dx = dFdx(texCoord * transform.xy);
+    vec2 dy = dFdy(texCoord * transform.xy);
     switch(source)
     {
     case 0:
@@ -160,13 +162,13 @@ void standard_pbr_shader(inout vec4 color, inout vec4 function0, inout vec4 func
     // n.b. all texture sampling (and derivatives) before any discard
     vec3 baseColor = pbr_to_linear(Color.rgb);
     if (uPbrBaseColorTextured)
-        baseColor *= pbr_to_linear(pbr_texture(4, uPbrBaseTextureTransform).rgb);
+        baseColor *= pbr_to_linear(pbr_texture(4, uPbrBaseCoordinateTransform, uPbrBaseTextureTransform).rgb);
     // the normal map's (unwrapped, for the tangent frame) coordinates
-    vec2 texCoord1 = TexCoord * uPbrTextureTransform1.xy + uPbrTextureTransform1.zw;
-    vec4 metallicRoughnessTexel = uPbrTextureSources.x != -1 ? pbr_texture(uPbrTextureSources.x, uPbrTextureTransform0) : vec4(1.0);
-    vec4 normalTexel = uPbrTextureSources.y != -1 ? pbr_texture(uPbrTextureSources.y, uPbrTextureTransform1) : vec4(0.5, 0.5, 1.0, 1.0);
-    vec4 occlusionTexel = uPbrTextureSources.z != -1 ? pbr_texture(uPbrTextureSources.z, uPbrTextureTransform2) : vec4(1.0);
-    vec4 emissiveTexel = uPbrTextureSources.w != -1 ? pbr_texture(uPbrTextureSources.w, uPbrTextureTransform3) : vec4(1.0);
+    vec2 texCoord1 = (TexCoord * uPbrCoordinateTransform1.xy + uPbrCoordinateTransform1.zw) * uPbrTextureTransform1.xy + uPbrTextureTransform1.zw;
+    vec4 metallicRoughnessTexel = uPbrTextureSources.x != -1 ? pbr_texture(uPbrTextureSources.x, uPbrCoordinateTransform0, uPbrTextureTransform0) : vec4(1.0);
+    vec4 normalTexel = uPbrTextureSources.y != -1 ? pbr_texture(uPbrTextureSources.y, uPbrCoordinateTransform1, uPbrTextureTransform1) : vec4(0.5, 0.5, 1.0, 1.0);
+    vec4 occlusionTexel = uPbrTextureSources.z != -1 ? pbr_texture(uPbrTextureSources.z, uPbrCoordinateTransform2, uPbrTextureTransform2) : vec4(1.0);
+    vec4 emissiveTexel = uPbrTextureSources.w != -1 ? pbr_texture(uPbrTextureSources.w, uPbrCoordinateTransform3, uPbrTextureTransform3) : vec4(1.0);
     vec3 dp1 = dFdx(Coord);
     vec3 dp2 = dFdy(Coord);
     vec2 duv1 = dFdx(texCoord1);

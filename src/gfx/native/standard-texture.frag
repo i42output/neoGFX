@@ -71,6 +71,8 @@ float wrap_texture_coordinate(float c, int mode)
 }
 vec4 wrapped_texel_at(vec2 texCoord)
 {
+    // (first, the coordinates' own transform: e.g. a glTF texture transform)
+    texCoord = texCoord * uTextureCoordinateTransform.xy + uTextureCoordinateTransform.zw;
     vec2 wrapped = vec2(wrap_texture_coordinate(texCoord.x, uTextureWrap.x), wrap_texture_coordinate(texCoord.y, uTextureWrap.y));
     // n.b. derivatives of the unwrapped coordinates (no seams where they wrap)
     vec2 unwrapped = texCoord * uTextureWrapTransform.xy;

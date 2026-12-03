@@ -49,7 +49,9 @@ namespace hover_racer
             std::vector<ng::vec2f> texCoords;
             std::vector<std::uint32_t> indices;
             // texture coordinates (box mapped: projected along each face's dominant axis) repeating every so many metres
+            // from an origin
             std::optional<scalar> textureRepeat;
+            vec3 textureOrigin;
 
             // wound counter-clockwise seen from aOutward (so it survives back face culling)
             void triangle(vec3 a, vec3 b, vec3 c, vec3 const& aOutward)
@@ -73,7 +75,8 @@ namespace hover_racer
                         auto const nx = std::abs(normal.x);
                         auto const ny = std::abs(normal.y);
                         auto const nz = std::abs(normal.z);
-                        auto const uv = (ny >= nx && ny >= nz) ? ng::vec2{ v.x, v.z } : (nx >= nz) ? ng::vec2{ v.z, v.y } : ng::vec2{ v.x, v.y };
+                        auto const o = v - textureOrigin;
+                        auto const uv = (ny >= nx && ny >= nz) ? ng::vec2{ o.x, o.z } : (nx >= nz) ? ng::vec2{ o.z, o.y } : ng::vec2{ o.x, o.y };
                         texCoords.push_back((uv / *textureRepeat).as<float>());
                     }
                 }
@@ -143,6 +146,137 @@ namespace hover_racer
         vec3 glow(ng::color const& aColor, scalar aIntensity = 0.85)
         {
             return vec3{ aColor.red<scalar>(), aColor.green<scalar>(), aColor.blue<scalar>() } * aIntensity;
+        }
+
+        // building facades, in window modules (each FacadeModule metres square: a window's width and a storey's height): a
+        // module's base colour and metallic (blue) and roughness (green), and a map of LitModules x LitModules modules' lit
+        // windows at night (emissive; its own scale: see i_texture_reference::transform), at least as wide and tall as any
+        // tower, so that no pattern of lit windows repeats on a tower. RGBA, the first module at the bottom left (as box
+        // mapped from a tower's corner, see mesh_builder).
+        constexpr scalar FacadeModule = 3.0;
+        constexpr std::uint32_t LitModules = 192u;
+
+        enum class facade_style
+        {
+            CurtainWall,    // glass between slim mullions and the floor slabs
+            Ribbon,         // bands of glass above concrete spandrels
+            Punched         // windows set in stone
+        };
+
+        struct facade_rgb
+        {
+            scalar r;
+            scalar g;
+            scalar b;
+        };
+
+        // a point (aU, aV: 0 to 1 across the module) of a module: its base colour (grained by aGrain) and material ((unused),
+        // roughness, metallic); whether it is glass
+        bool facade_at(facade_style aStyle, scalar aU, scalar aV, scalar aGrain, facade_rgb& aColor, facade_rgb& aMaterial)
+        {
+            switch (aStyle)
+            {
+            case facade_style::CurtainWall:
+            default:
+            {
+                bool const glass = aU > 0.05 && aU < 0.95 && aV > 0.14 && aV < 0.97;
+                aColor = glass ? facade_rgb{ 0x6A, 0x88, 0xA2 } : facade_rgb{ 0x3A + aGrain, 0x3F + aGrain, 0x46 + aGrain };
+                aMaterial = glass ? facade_rgb{ 0.0, 0.05, 0.95 } : facade_rgb{ 0.0, 0.45, 0.7 };
+                return glass;
+            }
+            case facade_style::Ribbon:
+            {
+                bool const band = aV > 0.42 && aV < 0.96;
+                bool const mullion = aU < 0.03 || aU > 0.97;
+                bool const glass = band && !mullion;
+                aColor = glass ? facade_rgb{ 0x5A, 0x6E, 0x70 } : band ? facade_rgb{ 0x50, 0x55, 0x5A } : facade_rgb{ 0xB4 + aGrain, 0xB2 + aGrain, 0xAC + aGrain };
+                aMaterial = glass ? facade_rgb{ 0.0, 0.07, 0.85 } : band ? facade_rgb{ 0.0, 0.4, 0.8 } : facade_rgb{ 0.0, 0.85, 0.0 };
+                return glass;
+            }
+            case facade_style::Punched:
+            {
+                bool const opening = aU > 0.24 && aU < 0.76 && aV > 0.28 && aV < 0.86;
+                bool const frame = opening && (aU < 0.28 || aU > 0.72 || aV < 0.32 || aV > 0.82 || std::abs(aU - 0.5) < 0.015);
+                bool const glass = opening && !frame;
+                aColor = glass ? facade_rgb{ 0x40, 0x4C, 0x56 } : frame ? facade_rgb{ 0x3C, 0x3C, 0x3E } : facade_rgb{ 0xC2 + aGrain, 0xB6 + aGrain, 0xA4 + aGrain };
+                aMaterial = glass ? facade_rgb{ 0.0, 0.08, 0.7 } : frame ? facade_rgb{ 0.0, 0.5, 0.5 } : facade_rgb{ 0.0, 0.9, 0.0 };
+                return glass;
+            }
+            }
+        }
+
+        void put_texel(std::vector<std::uint8_t>& aImage, std::uint32_t aSize, std::uint32_t x, std::uint32_t y, facade_rgb const& aColor)
+        {
+            // (y up: row 0 of the image is at the top)
+            auto* pixel = &aImage[(static_cast<std::size_t>(aSize - 1u - y) * aSize + x) * 4u];
+            pixel[0] = static_cast<std::uint8_t>(std::clamp(aColor.r, 0.0, 255.0));
+            pixel[1] = static_cast<std::uint8_t>(std::clamp(aColor.g, 0.0, 255.0));
+            pixel[2] = static_cast<std::uint8_t>(std::clamp(aColor.b, 0.0, 255.0));
+            pixel[3] = 0xFFu;
+        }
+
+        // one module (aSize x aSize): its base colour and metallic-roughness
+        std::pair<std::vector<std::uint8_t>, std::vector<std::uint8_t>> generate_facade(facade_style aStyle, std::uint32_t aSize, std::uint32_t aSeed)
+        {
+            std::mt19937 random{ aSeed };
+            std::uniform_real_distribution<scalar> grain{ -5.0, 5.0 };
+            std::pair<std::vector<std::uint8_t>, std::vector<std::uint8_t>> result;
+            result.first.assign(static_cast<std::size_t>(aSize) * aSize * 4u, 0u);
+            result.second.assign(static_cast<std::size_t>(aSize) * aSize * 4u, 0u);
+            for (std::uint32_t y = 0u; y < aSize; ++y)
+                for (std::uint32_t x = 0u; x < aSize; ++x)
+                {
+                    facade_rgb color{};
+                    facade_rgb material{};
+                    facade_at(aStyle, (x + 0.5) / aSize, (y + 0.5) / aSize, grain(random), color, material);
+                    put_texel(result.first, aSize, x, y, color);
+                    put_texel(result.second, aSize, x, y, facade_rgb{ 0.0, material.g * 255.0, material.b * 255.0 });
+                }
+            return result;
+        }
+
+        // LitModules x LitModules modules (each aCell x aCell): the lit windows' glass (emissive)
+        std::vector<std::uint8_t> generate_lit_windows(facade_style aStyle, std::uint32_t aCell, std::uint32_t aSeed)
+        {
+            std::mt19937 random{ aSeed };
+            std::uniform_real_distribution<scalar> uniform{ 0.0, 1.0 };
+            auto const size = aCell * LitModules;
+            // the window's light (if lit): offices are lit by the floor, homes by the window
+            std::vector<std::optional<facade_rgb>> lights(static_cast<std::size_t>(LitModules) * LitModules);
+            for (std::uint32_t floor = 0u; floor < LitModules; ++floor)
+            {
+                bool const floorLit = uniform(random) < 0.45;
+                for (std::uint32_t column = 0u; column < LitModules; ++column)
+                {
+                    bool const lit = aStyle == facade_style::Punched ? uniform(random) < 0.35 : floorLit && uniform(random) < 0.85;
+                    if (!lit)
+                        continue;
+                    auto const kind = uniform(random);
+                    auto const brightness = 160.0 + 95.0 * uniform(random);
+                    facade_rgb const warm{ 1.0, 0.82, 0.55 };
+                    facade_rgb const cool{ 0.82, 0.92, 1.0 };
+                    facade_rgb const white{ 1.0, 0.97, 0.9 };
+                    auto const& light = kind < 0.45 ? warm : kind < 0.75 ? white : cool;
+                    lights[floor * LitModules + column] = facade_rgb{ light.r * brightness, light.g * brightness, light.b * brightness };
+                }
+            }
+            // where in a module is glass
+            std::vector<bool> glass(static_cast<std::size_t>(aCell) * aCell);
+            for (std::uint32_t y = 0u; y < aCell; ++y)
+                for (std::uint32_t x = 0u; x < aCell; ++x)
+                {
+                    facade_rgb color{};
+                    facade_rgb material{};
+                    glass[y * aCell + x] = facade_at(aStyle, (x + 0.5) / aCell, (y + 0.5) / aCell, 0.0, color, material);
+                }
+            std::vector<std::uint8_t> result(static_cast<std::size_t>(size) * size * 4u, 0u);
+            for (std::uint32_t y = 0u; y < size; ++y)
+                for (std::uint32_t x = 0u; x < size; ++x)
+                {
+                    auto const& light = lights[(y / aCell) * LitModules + x / aCell];
+                    put_texel(result, size, x, y, light && glass[(y % aCell) * aCell + x % aCell] ? *light : facade_rgb{ 0.0, 0.0, 0.0 });
+                }
+            return result;
         }
 
         struct livery
@@ -272,8 +406,9 @@ namespace hover_racer
             ng::color ground;
             ng::color grid;
             scalar gridGlow;
+            // the facades' tints (see facade_style)
             std::array<ng::color, 3> towers;
-            ng::color windows;
+            // how brightly the lit windows glow
             scalar windowGlow;
             // how brightly the neon (rails, lines, arches, pads, tower tops) glows
             scalar neon;
@@ -290,8 +425,8 @@ namespace hover_racer
             ng::color{ 0x1B, 0x1F, 0x30 }, ng::color{ 0x22, 0x27, 0x3C }, ng::color{ 0x14, 0x16, 0x22 }, ng::color{ 0x34, 0x3A, 0x55 },
             ng::color{ 0x2A, 0x2E, 0x40 }, ng::color{ 0x24, 0x28, 0x38 }, ng::color{ 0x07, 0x08, 0x16 },
             ng::color{ 0x18, 0x3A, 0x80 }, 0.6,
-            { ng::color{ 0x12, 0x15, 0x26 }, ng::color{ 0x1A, 0x1C, 0x30 }, ng::color{ 0x10, 0x18, 0x24 } },
-            ng::color{ 0x50, 0x60, 0x90 }, 0.5,
+            { ng::color{ 0x70, 0x78, 0x90 }, ng::color{ 0x74, 0x78, 0x88 }, ng::color{ 0x7C, 0x76, 0x74 } },
+            1.0,
             1.0,
             vec3{ 1.0, 1.1, 1.3 },
             ":/hover_racer/resources/neogfx_night.hdr",
@@ -304,8 +439,8 @@ namespace hover_racer
             ng::color{ 0x3C, 0x40, 0x48 }, ng::color{ 0x45, 0x4A, 0x54 }, ng::color{ 0x2E, 0x31, 0x38 }, ng::color{ 0xB8, 0xBE, 0xC8 },
             ng::color{ 0x6A, 0x70, 0x80 }, ng::color{ 0x9A, 0xA0, 0xAA }, ng::color{ 0x5A, 0x5C, 0x50 },
             ng::color{ 0x74, 0x78, 0x6C }, 0.0,
-            { ng::color{ 0x8A, 0x9A, 0xB0 }, ng::color{ 0xA8, 0xB4, 0xC4 }, ng::color{ 0x6E, 0x80, 0x98 } },
-            ng::color{ 0x2A, 0x40, 0x60 }, 0.0,
+            { ng::color{ 0xF0, 0xF4, 0xFF }, ng::color{ 0xFF, 0xFF, 0xFF }, ng::color{ 0xF8, 0xF4, 0xF0 } },
+            0.0,
             0.35,
             vec3{ 2.8, 2.8, 2.8 },
             ":/hover_racer/resources/neogfx_outdoor.hdr",
@@ -680,9 +815,11 @@ namespace hover_racer
         }
 
         // a city of towers around the circuit (clear of it)
+        // (one per facade_style)
         std::array<mesh_builder, 3> towers;
+        for (auto& body : towers)
+            body.textureRepeat = FacadeModule;
         std::array<mesh_builder, 3> towerTops;
-        mesh_builder windows;
         {
             auto const& samples = iTrack.samples();
             std::uniform_real_distribution<scalar> px{ -1700.0, 1700.0 };
@@ -690,13 +827,14 @@ namespace hover_racer
             std::uniform_real_distribution<scalar> footprint{ 8.0, 22.0 };
             std::uniform_real_distribution<scalar> height{ 25.0, 150.0 };
             std::uniform_int_distribution<std::size_t> pick{ 0u, 2u };
-            std::uniform_real_distribution<scalar> chance{ 0.0, 1.0 };
+            std::uniform_int_distribution<int> litOffset{ 0, static_cast<int>(LitModules) - 1 };
             std::size_t placed = 0;
             for (std::size_t attempt = 0; attempt < 2000 && placed < 190; ++attempt)
             {
                 vec3 const base{ px(random), plainLevel, pz(random) };
-                auto const halfX = footprint(random);
-                auto const halfZ = footprint(random);
+                // whole numbers of windows across
+                auto const halfX = std::max(std::round(footprint(random) * 2.0 / FacadeModule), 2.0) * FacadeModule / 2.0;
+                auto const halfZ = std::max(std::round(footprint(random) * 2.0 / FacadeModule), 2.0) * FacadeModule / 2.0;
                 bool clear = true;
                 for (auto const& water : iTrack.water())
                     clear = clear && !(base.x + halfX + 8.0 > water.minX && base.x - halfX - 8.0 < water.maxX &&
@@ -713,19 +851,13 @@ namespace hover_racer
                 auto const h = height(random) + distance * 0.06 + 2.0;
                 auto& body = towers[pick(random)];
                 auto& top = towerTops[pick(random)];
-                bool const lit = h > 60.0 && chance(random) < 0.65;
-                // stacked: the body in segments between the window bands, then the glowing top (none overlapping: coincident
-                // faces fight in the depth buffer at a distance)
-                scalar y = 0.0;
-                if (lit)
-                    for (scalar band = 12.0; band < h - 10.0; band += 14.0)
-                    {
-                        body.column(base + vec3{ 0.0, y, 0.0 }, halfX, halfZ, band - y);
-                        windows.column(base + vec3{ 0.0, band, 0.0 }, halfX + 0.12, halfZ + 0.12, 1.2);
-                        y = band + 1.2;
-                    }
-                body.column(base + vec3{ 0.0, y, 0.0 }, halfX, halfZ, h - 2.5 - y);
-                top.column(base + vec3{ 0.0, h - 2.5, 0.0 }, halfX + 0.25, halfZ + 0.25, 2.5);
+                // the body (whole storeys, its facade's windows from its corner, which is somewhere (at random, on each axis) in
+                // the lit windows' map), then the glowing top on it (not overlapping: coincident faces fight in the depth buffer
+                // at a distance)
+                auto const bodyHeight = std::max(std::round((h - 2.5) / FacadeModule), 4.0) * FacadeModule;
+                body.textureOrigin = base - vec3{ halfX + litOffset(random) * FacadeModule, litOffset(random) * FacadeModule, halfZ + litOffset(random) * FacadeModule };
+                body.column(base, halfX, halfZ, bodyHeight);
+                top.column(base + vec3{ 0.0, bodyHeight, 0.0 }, halfX + 0.25, halfZ + 0.25, 2.5);
             }
         }
 
@@ -791,13 +923,38 @@ namespace hover_racer
         auto const sceneryMesh = add_mesh(g, "scenery");
         add_primitive(g, sceneryMesh, plain, add_material(g, p.ground, "ground"));
         add_primitive(g, sceneryMesh, grid, add_material(g, p.grid, "grid", maybe_glow(p.grid, p.gridGlow)));
-        auto const& towerColors = p.towers;
         for (std::size_t i = 0; i < towers.size(); ++i)
-            add_primitive(g, sceneryMesh, towers[i], add_material(g, towerColors[i], "tower " + std::to_string(i)));
+        {
+            // textured facades: glass (smooth and metallic, its colour how much of the sky it reflects) in a frame or a wall; by
+            // night, some windows lit
+            auto const style = static_cast<facade_style>(i);
+            auto texture = [&](std::vector<std::uint8_t> const& aPixels, std::uint32_t aSize, std::string const& aName)
+            {
+                auto const png = encode_png(aPixels, aSize, aSize);
+                return g.add_texture(g.add_image(png.data(), png.size(), "image/png", aName));
+            };
+            auto const name = "tower " + std::to_string(i);
+            auto const towerMaterial = add_material(g, p.towers[i], name);
+            auto& material = g.material(towerMaterial);
+            material.pbr_metallic_roughness().set_metallic_factor(1.0);
+            material.pbr_metallic_roughness().set_roughness_factor(1.0);
+            auto const moduleSize = 64u;
+            auto const [baseColor, metallicRoughness] = generate_facade(style, moduleSize, 23u + static_cast<std::uint32_t>(i));
+            material.pbr_metallic_roughness().base_color_texture().set_texture(texture(baseColor, moduleSize, name + " facade"));
+            material.pbr_metallic_roughness().metallic_roughness_texture().set_texture(texture(metallicRoughness, moduleSize, name + " facade (metallic, roughness)"));
+            if (p.windowGlow > 0.0)
+            {
+                // the lit windows' map spans LitModules modules
+                auto const litCell = 8u;
+                material.emissive_texture().set_texture(texture(generate_lit_windows(style, litCell, 31u + static_cast<std::uint32_t>(i)), litCell * LitModules, name + " facade (lit windows)"));
+                material.emissive_texture().set_transform(vec4{ 1.0 / LitModules, 1.0 / LitModules, 0.0, 0.0 });
+                material.set_emissive_factor(vec3{ 1.0, 1.0, 1.0 } * p.windowGlow);
+            }
+            add_primitive(g, sceneryMesh, towers[i], towerMaterial);
+        }
         std::array<ng::color, 3> const topColors{ ng::color{ 0x00, 0xE5, 0xFF }, ng::color{ 0xFF, 0x2B, 0xD6 }, ng::color{ 0xFF, 0xB0, 0x20 } };
         for (std::size_t i = 0; i < towerTops.size(); ++i)
             add_primitive(g, sceneryMesh, towerTops[i], add_material(g, topColors[i], "tower top " + std::to_string(i), neon(topColors[i])));
-        add_primitive(g, sceneryMesh, windows, add_material(g, p.windows, "windows", maybe_glow(p.windows, p.windowGlow)));
         if (!water.indices.empty())
         {
             // calm (flat: ripples, seen at a low angle, reflect the dark ground below the horizon) and smooth, reflecting the sky

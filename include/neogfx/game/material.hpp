@@ -53,6 +53,13 @@ namespace neogfx::game
         // how all of the textures (including the base colour texture) wrap
         texture_wrap wrapS = texture_wrap::Repeat;
         texture_wrap wrapT = texture_wrap::Repeat;
+        // the textures' (including the base colour texture's) coordinates' transforms (scale xy, offset zw; before they
+        // wrap): see scene_graph::i_texture_reference::transform
+        vec4 baseColorCoordinateTransform = vec4{ 1.0, 1.0, 0.0, 0.0 };
+        vec4 metallicRoughnessCoordinateTransform = vec4{ 1.0, 1.0, 0.0, 0.0 };
+        vec4 normalCoordinateTransform = vec4{ 1.0, 1.0, 0.0, 0.0 };
+        vec4 occlusionCoordinateTransform = vec4{ 1.0, 1.0, 0.0, 0.0 };
+        vec4 emissiveCoordinateTransform = vec4{ 1.0, 1.0, 0.0, 0.0 };
 
         auto operator<=>(pbr_material const&) const = default;
 
@@ -70,7 +77,7 @@ namespace neogfx::game
             }
             static std::uint32_t field_count()
             {
-                return 13;
+                return 18;
             }
             static component_data_field_type field_type(std::uint32_t aFieldIndex)
             {
@@ -95,6 +102,12 @@ namespace neogfx::game
                 case 11:
                 case 12:
                     return component_data_field_type::Enum | component_data_field_type::Uint32;
+                case 13:
+                case 14:
+                case 15:
+                case 16:
+                case 17:
+                    return component_data_field_type::Vec4;
                 default:
                     throw invalid_field_index();
                 }
@@ -118,6 +131,11 @@ namespace neogfx::game
                     return texture::meta::id();
                 case 11:
                 case 12:
+                case 13:
+                case 14:
+                case 15:
+                case 16:
+                case 17:
                     return neolib::uuid{};
                 default:
                     throw invalid_field_index();
@@ -139,7 +157,12 @@ namespace neogfx::game
                     "Occlusion Texture",
                     "Emissive Texture",
                     "Wrap S",
-                    "Wrap T"
+                    "Wrap T",
+                    "Base Color Coordinate Transform",
+                    "Metallic Roughness Coordinate Transform",
+                    "Normal Coordinate Transform",
+                    "Occlusion Coordinate Transform",
+                    "Emissive Coordinate Transform"
                 };
                 return sFieldNames[aFieldIndex];
             }

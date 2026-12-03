@@ -358,6 +358,9 @@ namespace neogfx
             virtual bool has_texture() const = 0;
             virtual index texture() const = 0;
             virtual scene_graph::tex_coord tex_coord() const = 0;
+            // the texture coordinates' transform (glTF's KHR_texture_transform without rotation): scale xy, offset zw (uv * scale +
+            // offset, before the texture's sampler wraps them)
+            virtual vec4 const& transform() const = 0;
         };
 
         class i_normal_texture : public i_texture_reference
