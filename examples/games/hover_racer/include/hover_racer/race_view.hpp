@@ -75,6 +75,14 @@ namespace hover_racer
             Camera,     // one shadow map following the camera (see ShadowDistance)
             COUNT
         };
+        enum class time_of_day
+        {
+            Morning,    // a low sun (from the east)
+            Noon,       // a high sun
+            Evening,    // a low sun (from the west), the first windows lit
+            Night,      // the moon, the windows lit
+            COUNT
+        };
         enum class physics_model
         {
             HoverRacer, // the race's own (track relative) integration
@@ -92,10 +100,10 @@ namespace hover_racer
             }
         };
     private:
-        // the sky, the sun or moon and the background (by day or night)
+        // the sky, the sun or moon and the background (by the time of day)
         void apply_time_of_day();
         // settings that change the scene (it is built again; a new track also ends a race and restarts the demo)
-        void set_night(bool aNight);
+        void set_time_of_day(time_of_day aTime);
         void set_track(hover_racer::track::layout aLayout);
         void build_scene();
         void build_track();
@@ -133,8 +141,8 @@ namespace hover_racer
         // a race (the player's) paused while in the menus
         bool iSuspended = false;
         bool iPhysicallyBased = true;
-        // day or night (a setting): the sky and the scene's palette
-        bool iNight = true;
+        // the time of day (a setting): the sky, the sun or moon and the scene's palette
+        time_of_day iTimeOfDay = time_of_day::Night;
         bool iShowLivery = true;
         camera_mode iCameraMode = camera_mode::Chase;
         std::optional<vec3> iCameraEye;

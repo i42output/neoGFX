@@ -428,7 +428,7 @@ namespace hover_racer
             return aPixels;
         }
 
-        // the scenery's colours by day and by night
+        // the scenery's colours by the time of day (see race_view::time_of_day)
         struct palette
         {
             ng::color background;   // (behind the sky, if it isn't drawn)
@@ -447,8 +447,9 @@ namespace hover_racer
             scalar windowGlow;
             // how brightly the neon (rails, lines, arches, pads, tower tops) glows
             scalar neon;
-            // the directional light's (the sun's or the moon's) radiance
+            // the directional light's (the sun's or the moon's) radiance and direction (towards it; as in the sky)
             vec3 light;
+            vec3 sun;
             std::string sky;
             // (and any water's: see track::water)
             ng::color water;
@@ -464,6 +465,7 @@ namespace hover_racer
             1.0,
             1.0,
             vec3{ 1.0, 1.1, 1.3 },
+            vec3{ -0.4, 0.8, 0.45 },
             ":/hover_racer/resources/neogfx_night.hdr",
             ng::color{ 0x03, 0x08, 0x10 }
         };
@@ -478,9 +480,46 @@ namespace hover_racer
             0.0,
             0.35,
             vec3{ 2.8, 2.8, 2.8 },
+            vec3{ -0.4, 0.8, 0.45 },
             ":/hover_racer/resources/neogfx_outdoor.hdr",
             ng::color{ 0x14, 0x30, 0x3C }
         };
+
+        // the sun low (15 and 12 degrees up): its light (as by day) through more air, so dimmer and warmer; low enough to be
+        // reflected, from the track, by glass facing it
+        palette const sMorning
+        {
+            ng::color{ 0x9C, 0xB4, 0xCC },
+            ng::color{ 0x3C, 0x40, 0x48 }, ng::color{ 0x45, 0x4A, 0x54 }, ng::color{ 0x2E, 0x31, 0x38 }, ng::color{ 0xB8, 0xBE, 0xC8 },
+            ng::color{ 0x6A, 0x70, 0x80 }, ng::color{ 0x9A, 0xA0, 0xAA }, ng::color{ 0x5A, 0x5C, 0x50 },
+            ng::color{ 0x74, 0x78, 0x6C }, 0.0,
+            { ng::color{ 0xF0, 0xF4, 0xFF }, ng::color{ 0xFF, 0xFF, 0xFF }, ng::color{ 0xF8, 0xF4, 0xF0 } },
+            0.0,
+            0.35,
+            vec3{ 2.25, 1.92, 1.29 },
+            vec3{ 0.823, 0.259, 0.506 },
+            ":/hover_racer/resources/neogfx_morning.hdr",
+            ng::color{ 0x14, 0x30, 0x3C }
+        };
+
+        palette const sEvening
+        {
+            ng::color{ 0xA8, 0xA8, 0xB0 },
+            ng::color{ 0x3C, 0x40, 0x48 }, ng::color{ 0x45, 0x4A, 0x54 }, ng::color{ 0x2E, 0x31, 0x38 }, ng::color{ 0xB8, 0xBE, 0xC8 },
+            ng::color{ 0x6A, 0x70, 0x80 }, ng::color{ 0x9A, 0xA0, 0xAA }, ng::color{ 0x5A, 0x5C, 0x50 },
+            ng::color{ 0x74, 0x78, 0x6C }, 0.0,
+            { ng::color{ 0xF0, 0xF4, 0xFF }, ng::color{ 0xFF, 0xFF, 0xFF }, ng::color{ 0xF8, 0xF4, 0xF0 } },
+            0.35,
+            0.6,
+            vec3{ 1.86, 1.50, 0.88 },
+            vec3{ -0.608, 0.208, -0.767 },
+            ":/hover_racer/resources/neogfx_evening.hdr",
+            ng::color{ 0x14, 0x30, 0x3C }
+        };
+
+        // by race_view::time_of_day
+        std::array<palette const*, 4> const sPalettes{ &sMorning, &sDay, &sEvening, &sNight };
+        std::array<char const*, 4> const sTimeNames{ "MORNING", "NOON", "EVENING", "NIGHT" };
 
         std::string format_time(scalar aSeconds)
         {
@@ -549,13 +588,14 @@ namespace hover_racer
 
     void race_view::apply_time_of_day()
     {
-        auto const& p = iNight ? sNight : sDay;
+        auto const& p = *sPalettes[static_cast<std::size_t>(iTimeOfDay)];
         set_background_color(p.background);
         // the sun or moon and the sky: the PBR shader's directional light and environment (image based lighting), the
         // sky also drawn as the background
         // n.b. the PBR shader is the default shader program's (shared by all PBR drawing)
         auto& pbr = ng::service<ng::i_rendering_engine>().default_shader_program().pbr_shader();
         pbr.set_pbr_light_radiance(p.light);
+        set_light_direction(p.sun);
         auto const sky = ng::service<ng::i_resource_manager>().load_resource(p.sky);
         ng::size_u32 skyExtents;
         std::vector<float> skyPixels;
@@ -567,9 +607,9 @@ namespace hover_racer
         }
     }
 
-    void race_view::set_night(bool aNight)
+    void race_view::set_time_of_day(time_of_day aTime)
     {
-        iNight = aNight;
+        iTimeOfDay = aTime;
         apply_time_of_day();
         // (the race, or the demo, carries on)
         build_scene();
@@ -617,7 +657,7 @@ namespace hover_racer
     void race_view::build_track()
     {
         auto& g = *iGraph;
-        auto const& p = iNight ? sNight : sDay;
+        auto const& p = *sPalettes[static_cast<std::size_t>(iTimeOfDay)];
         auto neon = [&](ng::color const& aColor, scalar aIntensity = 0.85) { return glow(aColor, aIntensity * p.neon); };
         auto const& samples = iTrack.samples();
         auto const n = samples.size();
@@ -782,7 +822,7 @@ namespace hover_racer
     void race_view::build_scenery()
     {
         auto& g = *iGraph;
-        auto const& p = iNight ? sNight : sDay;
+        auto const& p = *sPalettes[static_cast<std::size_t>(iTimeOfDay)];
         auto neon = [&](ng::color const& aColor, scalar aIntensity = 0.85) { return glow(aColor, aIntensity * p.neon); };
         auto maybe_glow = [&](ng::color const& aColor, scalar aIntensity) { return aIntensity > 0.0 ? std::optional<vec3>{ glow(aColor, aIntensity) } : std::nullopt; };
         scalar const ground = iTrack.ground_level();
@@ -867,8 +907,10 @@ namespace hover_racer
             std::uniform_real_distribution<scalar> height{ 25.0, 150.0 };
             std::uniform_int_distribution<std::size_t> pick{ 0u, 2u };
             std::uniform_int_distribution<int> litOffset{ 0, static_cast<int>(LitModules) - 1 };
-            std::size_t placed = 0;
-            for (std::size_t attempt = 0; attempt < 2000 && placed < 190; ++attempt)
+            // the towers placed (their footprints: centre x, z and half extents): towers mustn't overlap (one tower's faces
+            // would show through another's)
+            std::vector<std::array<scalar, 4>> placed;
+            for (std::size_t attempt = 0; attempt < 2000 && placed.size() < 190; ++attempt)
             {
                 vec3 const base{ px(random), plainLevel, pz(random) };
                 // whole numbers of windows across
@@ -883,9 +925,11 @@ namespace hover_racer
                     auto const d = samples[i].position - base;
                     clear = std::sqrt(d.x * d.x + d.z * d.z) > 45.0 + std::max(halfX, halfZ) * 1.5;
                 }
+                for (auto const& other : placed)
+                    clear = clear && (std::abs(base.x - other[0]) > halfX + other[2] + 6.0 || std::abs(base.z - other[1]) > halfZ + other[3] + 6.0);
                 if (!clear)
                     continue;
-                ++placed;
+                placed.push_back(std::array<scalar, 4>{ base.x, base.z, halfX, halfZ });
                 auto const distance = std::sqrt(base.x * base.x + base.z * base.z);
                 auto const h = height(random) + distance * 0.06 + 2.0;
                 auto& body = towers[pick(random)];
@@ -1265,7 +1309,7 @@ namespace hover_racer
             }
             return;
         }
-        // settings: track, day or night, shadows, physics, laps, back
+        // settings: track, time of day, shadows, physics, laps, back
         if (aBack || (aSelect && iMenuSelection == 5))
         {
             iScreen = screen::MainMenu;
@@ -1279,7 +1323,11 @@ namespace hover_racer
             set_track(static_cast<hover_racer::track::layout>(aLeft ? (current + count - 1) % count : (current + 1) % count));
         }
         else if (iMenuSelection == 1 && (aLeft || aRight || aSelect))
-            set_night(!iNight);
+        {
+            auto const count = static_cast<std::size_t>(time_of_day::COUNT);
+            auto const current = static_cast<std::size_t>(iTimeOfDay);
+            set_time_of_day(static_cast<time_of_day>(aLeft ? (current + count - 1) % count : (current + 1) % count));
+        }
         else if (iMenuSelection == 2 && (aLeft || aRight || aSelect))
         {
             auto const count = static_cast<std::size_t>(shadow_mode::COUNT);
@@ -1525,6 +1573,10 @@ namespace hover_racer
                 text("WRONG WAY", *iLargeFont, warning, w / 2.0, centreY, align::Centre);
             else if (iFinalLapBanner > 0.0)
                 text("FINAL LAP", *iLargeFont, ng::color{ 0xFF, 0xD0, 0x40 }, w / 2.0, centreY, align::Centre);
+            // the winner has finished: the time left to
+            if (auto const timeLeft = iRace.finish_time_left())
+                text("FINISH WITHIN " + std::to_string(static_cast<int>(std::ceil(*timeLeft))) + "s", *iFont, warning, w / 2.0,
+                    centreY - fontHeight * 1.4, align::Centre);
         }
         if (craft.finished() && iRace.current_phase() == race::phase::Racing)
             text("FINISHED " + ordinal(position), *iLargeFont, accent, w / 2.0, centreY, align::Centre);
@@ -1539,7 +1591,8 @@ namespace hover_racer
             for (std::size_t i = 0; i < standings.size(); ++i)
             {
                 auto const& c = iRace.crafts()[standings[i]];
-                rows.push_back({ ordinal(i + 1), c.name, c.finishTime ? format_time(*c.finishTime) : std::string{ "--:--.---" },
+                // (whoever hadn't finished when the race ended didn't)
+                rows.push_back({ c.finishTime ? ordinal(i + 1) : std::string{ "DNF" }, c.name, c.finishTime ? format_time(*c.finishTime) : std::string{},
                     c.bestLap ? "BEST " + format_time(*c.bestLap) : std::string{} });
             }
             std::array<ng::font const*, 4> const columnFonts{ &*iFont, &*iFont, &*iFont, &*iSmallFont };
@@ -1597,7 +1650,7 @@ namespace hover_racer
         auto const shadowsName = std::string{ iShadowMode == shadow_mode::Off ? "OFF" : iShadowMode == shadow_mode::Scene ? "SCENE" :
             iShadowMode == shadow_mode::Cascaded ? "CASCADED" : "CAMERA" };
         std::vector<std::string> const items = iScreen == screen::Settings ?
-            std::vector<std::string>{ "TRACK  <  " + iTrack.name() + "  >", std::string{ "TIME  <  " } + (iNight ? "NIGHT" : "DAY") + "  >",
+            std::vector<std::string>{ "TRACK  <  " + iTrack.name() + "  >", std::string{ "TIME  <  " } + sTimeNames[static_cast<std::size_t>(iTimeOfDay)] + "  >",
                 "SHADOWS  <  " + shadowsName + "  >", "PHYSICS  <  " + physicsName + "  >", "LAPS  <  " + std::to_string(iRace.laps()) + "  >", "BACK" } :
             iSuspended ? std::vector<std::string>{ "RESUME", "NEW RACE", "SETTINGS", "QUIT" } : std::vector<std::string>{ "RACE", "SETTINGS", "QUIT" };
         // the rows: from below the subtitle down to above the help and the selected setting's description (in the smaller
@@ -1637,6 +1690,10 @@ namespace hover_racer
             description << iTrack.description() << " (" << std::fixed << std::setprecision(1) << iTrack.length() / 1000.0 << " km)";
             text(description.str(), *iSmallFont, dim, descriptionY);
         }
+        else if (iScreen == screen::Settings && iMenuSelection == 1)
+            text(iTimeOfDay == time_of_day::Morning ? "a low sun in the east, glinting off the glass" : iTimeOfDay == time_of_day::Noon ?
+                "a high sun" : iTimeOfDay == time_of_day::Evening ? "a low sun in the west, the first windows lit" :
+                "the moon and the city's lights", *iSmallFont, dim, descriptionY);
         else if (iScreen == screen::Settings && iMenuSelection == 2)
             text(iShadowMode == shadow_mode::Off ? "no shadows" : iShadowMode == shadow_mode::Scene ?
                 "one shadow map covering the whole scene" : iShadowMode == shadow_mode::Cascaded ?

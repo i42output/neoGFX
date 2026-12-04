@@ -216,6 +216,17 @@ namespace hover_racer
         return iRaceTime;
     }
 
+    std::optional<scalar> race::finish_time_left() const
+    {
+        std::optional<scalar> winner;
+        for (auto const& c : iCrafts)
+            if (c.finishTime && (!winner || *c.finishTime < *winner))
+                winner = c.finishTime;
+        if (!winner)
+            return std::nullopt;
+        return std::max(*winner + FinishTimeLimit - iRaceTime, 0.0);
+    }
+
     std::optional<scalar> race::player_finish_time() const
     {
         return player().finishTime;
@@ -350,13 +361,22 @@ namespace hover_racer
                 for (std::size_t j = i + 1; j < iCrafts.size(); ++j)
                     collide(i, j);
         }
-        if (iPhase == phase::Racing && player().finished())
+        if (iPhase == phase::Racing)
         {
-            if (!iResultsDelay)
-                iResultsDelay = 0.0;
-            *iResultsDelay += TimeStep;
             bool const allFinished = std::all_of(iCrafts.begin(), iCrafts.end(), [](craft const& c) { return c.finished(); });
-            if (allFinished || *iResultsDelay > 4.0)
+            bool over = allFinished;
+            // the results a little after the player finishes ...
+            if (player().finished())
+            {
+                if (!iResultsDelay)
+                    iResultsDelay = 0.0;
+                *iResultsDelay += TimeStep;
+                over = over || *iResultsDelay > 4.0;
+            }
+            // ... or when the time to finish (after the winner) is up
+            auto const timeLeft = finish_time_left();
+            over = over || (timeLeft && *timeLeft <= 0.0);
+            if (over)
                 iPhase = phase::Results;
         }
     }
@@ -469,15 +489,19 @@ namespace hover_racer
         scalar const v = c.forwardSpeed;
         scalar const lookAhead = 16.0 + 0.5 * std::max(v, 0.0);
         scalar const limit = iTrack.half_width() - handling::HalfWidth - 0.5;
-        scalar targetX = iTrack.sample_lerp(iRacingLine, c.s + lookAhead) + c.lineOffset;
-        // avoid whoever is just ahead
+        // finished: a cool down lap, cruising by the edge of the track (the side it is on), out of the way of those still
+        // racing
+        bool const coolingDown = c.finished();
+        scalar targetX = coolingDown ? (c.x < 0.0 ? -limit : limit) : iTrack.sample_lerp(iRacingLine, c.s + lookAhead) + c.lineOffset;
+        // avoid whoever is ahead (the faster we're closing on them, the further ahead we look)
         for (std::size_t i = 0; i < iCrafts.size(); ++i)
         {
             if (i == aCraft)
                 continue;
             auto const& other = iCrafts[i];
             auto const ds = iTrack.delta(c.s, other.s);
-            if (ds > 0.0 && ds < 28.0 && std::abs(other.x - targetX) < 3.6)
+            auto const range = 28.0 + std::max(v - other.forwardSpeed, 0.0) * 1.2;
+            if (ds > 0.0 && ds < range && std::abs(other.x - targetX) < 3.6)
                 targetX = other.x + (other.x > c.x ? -4.2 : 4.2);
         }
         targetX = std::clamp(targetX, -limit, limit);
@@ -494,11 +518,13 @@ namespace hover_racer
         }
         // speed
         auto targetSpeed = iTrack.sample_lerp(iTargetSpeed, c.s + std::max(v, 0.0) * 0.2) * c.skill;
+        if (coolingDown)
+            targetSpeed = std::min(targetSpeed, CoolDownSpeed);
         if (std::abs(c.yaw) > 1.2)
             targetSpeed = 25.0; // recovering (e.g. after being turned round)
         result.throttle = v < targetSpeed ? 1.0 : (v < targetSpeed + 3.0 ? 0.3 : 0.0);
         result.brake = v > targetSpeed + 5.0 ? 1.0 : 0.0;
-        result.turbo = c.energy > 45.0 && targetSpeed >= handling::TopSpeed * c.skill && std::abs(error) < 0.06;
+        result.turbo = !coolingDown && c.energy > 45.0 && targetSpeed >= handling::TopSpeed * c.skill && std::abs(error) < 0.06;
         return result;
     }
 

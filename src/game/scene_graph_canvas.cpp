@@ -70,12 +70,6 @@ namespace neogfx::game
             return sArchetype;
         }
 
-        // the fixed directional light: world space, towards the light
-        vec3 scene_light()
-        {
-            return vec3{ -0.4, 0.8, 0.45 }.normalized();
-        }
-
         mat44 translation_matrix(vec3 const& aTranslation)
         {
             auto result = mat44::identity();
@@ -426,6 +420,17 @@ namespace neogfx::game
             rebuild(); // physically based shading's textures are only loaded if it is used
         else
             update();
+    }
+
+    vec3 const& scene_graph_canvas::light_direction() const
+    {
+        return iLightDirection;
+    }
+
+    void scene_graph_canvas::set_light_direction(vec3 const& aDirection)
+    {
+        iLightDirection = aDirection.normalized();
+        update();
     }
 
     void scene_graph_canvas::add_point_light(sg::index aNode, vec3 const& aRadiance, scalar aRange, bool aCastsShadows, scalar aSize)
@@ -905,7 +910,7 @@ namespace neogfx::game
             auto& renderers = ecs().component<mesh_renderer>();
             auto& cache = ecs().component<mesh_render_cache>();
             auto& models = ecs().component<model_transformation>();
-            vec3 const light = scene_light();
+            vec3 const light = iLightDirection;
             bool const lit = iLighting && !twoD && iLightingModel != scene_lighting::None;
             service<i_rendering_engine>().default_shader_program().standard_vertex_shader().set_scene_light(
                 lit ? std::optional<vec3>{ light } : std::nullopt, lit ? iLightingModel : scene_lighting::None);
@@ -1074,7 +1079,7 @@ namespace neogfx::game
                 pbr_background{ *iEnvironmentBackground, iEnvironmentBackgroundBlur, inverse(projection * inverse(cameraWorld)) });
         if (iLighting && iLightingModel == scene_lighting::PhysicallyBased)
             service<i_rendering_engine>().default_shader_program().pbr_shader().set_pbr_light(
-                scene_light(), vec3{ cameraWorld[3][0], cameraWorld[3][1], cameraWorld[3][2] });
+                iLightDirection, vec3{ cameraWorld[3][0], cameraWorld[3][1], cameraWorld[3][2] });
         // NDC to canvas coordinates (y up, nearer is greater z): affine, so it composes with the projection
         // ahead of the GPU's perspective divide
         scalar const depthScale = 0.45 * std::max(width, height);

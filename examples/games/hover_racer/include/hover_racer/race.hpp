@@ -132,6 +132,10 @@ namespace hover_racer
     public:
         static constexpr std::size_t PlayerIndex = 0u;
         static constexpr scalar TimeStep = 1.0 / 120.0;
+        // a finished craft's cool down lap's speed (m/s)
+        static constexpr scalar CoolDownSpeed = 30.0;
+        // once the winner has finished, how long (s) the others have to: then the race is over (whoever hasn't, didn't finish)
+        static constexpr scalar FinishTimeLimit = 30.0;
         static constexpr scalar CountdownDuration = 3.0;
     public:
         race(hover_racer::track const& aTrack, std::size_t aCraftCount = 6u, std::int32_t aLaps = 3);
@@ -152,6 +156,8 @@ namespace hover_racer
         scalar race_time() const;
         // the time (race time) the player finished, if they have
         std::optional<scalar> player_finish_time() const;
+        // the time (s) left to finish (see FinishTimeLimit), once the winner has
+        std::optional<scalar> finish_time_left() const;
         std::vector<craft> const& crafts() const;
         craft const& player() const;
         // craft indices in race order

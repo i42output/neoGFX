@@ -103,6 +103,9 @@ namespace neogfx::game
         // scene_lighting::PerVertex (the default) or scene_lighting::PhysicallyBased (scene_lighting::None is the same as set_lighting(false))
         scene_lighting lighting_model() const;
         void set_lighting_model(scene_lighting aLightingModel);
+        // the directional light (e.g. the sun): world space, towards the light ((-0.4, 0.8, 0.45) normalized by default)
+        vec3 const& light_direction() const;
+        void set_light_direction(vec3 const& aDirection);
         // point lights (3D, lit) at nodes' positions, e.g. ones with emissive meshes: radiance (colour times intensity; the
         // directional light's is 2.8 by default) falls off with the square of the distance and, if a range is given, smoothly to
         // zero at that range. Shadows are cast (if enabled, physically based shading only) by up to eight of them; aSize is the
@@ -187,6 +190,7 @@ namespace neogfx::game
         std::optional<scalar> iViewScale;
         bool iLighting;
         scene_lighting iLightingModel;
+        vec3 iLightDirection = vec3{ -0.4, 0.8, 0.45 }.normalized();
         std::vector<point_light> iPointLights;
         bool iShadows = false;
         scene_shadow_algorithm iShadowAlgorithm = scene_shadow_algorithm::Scene;
