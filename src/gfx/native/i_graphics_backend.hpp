@@ -88,20 +88,28 @@ namespace neogfx
     // texture's wrap transform, the alpha cutoff and the wrapping
     using scene_shadow_alpha_test = std::tuple<i_texture const*, vec4f, float, texture_wrap, texture_wrap>;
 
-    // the shadow map atlas (see standard-pbr.frag): view 0 (the directional light's) is the bottom left quarter; views 1 to 48
-    // (six cube faces for each of up to eight point lights) are 512 square tiles in the other quarters
+    // the shadow map atlas (see standard-pbr.frag): views 0 to 3 (the directional light's cascades, nearest the camera first)
+    // are 1024 square tiles in the bottom left quarter (or, if there is just one, all of it); views 4 to 51 (six cube faces
+    // for each of up to eight point lights) are 512 square tiles in the other quarters
     namespace scene_shadow_atlas
     {
         constexpr std::int32_t AtlasSize = 4096;
         constexpr std::int32_t DirectionalSize = 2048;
+        constexpr std::uint32_t Cascades = 4u;
+        constexpr std::int32_t CascadeSize = 1024;
         constexpr std::int32_t FaceSize = 512;
         constexpr std::uint32_t MaxShadowCastingPointLights = 8u;
 
-        inline std::array<std::int32_t, 4> tile(std::uint32_t aView)
+        inline std::array<std::int32_t, 4> tile(std::uint32_t aView, std::uint32_t aDirectionalViews)
         {
-            if (aView == 0u)
+            if (aView == 0u && aDirectionalViews == 1u)
                 return { 0, 0, DirectionalSize, DirectionalSize };
-            auto const face = aView - 1u;
+            if (aView < Cascades)
+                return {
+                    static_cast<std::int32_t>(aView % 2u) * CascadeSize,
+                    static_cast<std::int32_t>(aView / 2u) * CascadeSize,
+                    CascadeSize, CascadeSize };
+            auto const face = aView - Cascades;
             auto const quadrant = 1u + face / 16u;
             auto const local = face % 16u;
             return {
@@ -200,10 +208,11 @@ namespace neogfx
         // scene meshes (see native_rendering_context::draw_scene_meshes)
     public:
         virtual bool scene_shadows_available(i_standard_shader_program& aProgram) = 0;
-        // depth only, into the shadow map atlas (see scene_shadow_atlas), which is then bound to reserved_texture_unit::PbrShadow;
-        // n.b. the state is unchanged
+        // depth only, into the shadow map atlas (see scene_shadow_atlas), which is then bound to reserved_texture_unit::PbrShadow:
+        // the first aDirectionalViews of the cascade views (the others unused) and any point lights' views; n.b. the state is
+        // unchanged
         virtual void draw_scene_shadow_maps(i_standard_shader_program& aProgram, native_scene_buffer& aSceneBuffer,
-            std::vector<mat44> const& aViews, std::int32_t aDirectionalView,
+            std::vector<mat44> const& aViews, std::uint32_t aDirectionalViews,
             std::vector<std::optional<gpu_mesh_range>> const& aMeshes, std::vector<std::optional<scene_shadow_alpha_test>> const& aAlphaTests,
             std::uint32_t aModelTableBase) = 0;
         // the scene's background (see i_pbr_shader::set_background), from the background texture if there is one, otherwise

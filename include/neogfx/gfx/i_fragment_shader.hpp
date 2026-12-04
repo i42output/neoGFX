@@ -167,6 +167,23 @@ namespace neogfx
     // based lighting (an environment: prefiltered specular, irradiance and the split sum BRDF); linear throughout (sRGB
     // colours and textures are decoded; the result is tone mapped and sRGB encoded). Enabled by the first set_pbr(), so
     // programs that never use it don't compile it.
+    // shadows (shadow mapping): the scene's bounds (world space centre and radius: whatever in it may cast a shadow) and the
+    // directional light's cascades, nearest the camera first: each a world space sphere which its shadow map covers (e.g. a
+    // slice of the camera's view; a single cascade can be the scene's bounds)
+    struct pbr_shadow_cascade
+    {
+        vec3 centre;
+        scalar radius;
+    };
+    constexpr std::uint32_t PbrShadowCascades = 4u;
+    struct pbr_shadow_bounds
+    {
+        vec3 sceneCentre;
+        scalar sceneRadius;
+        std::array<pbr_shadow_cascade, PbrShadowCascades> cascades;
+        std::uint32_t cascadeCount;
+    };
+
     class i_pbr_shader : public i_fragment_shader
     {
     public:
@@ -182,13 +199,14 @@ namespace neogfx
         // the point lights (see i_standard_vertex_shader::scene_point_lights) as the renderer put them in
         // i_standard_shader_program::scene_lights(): the first element (two per light) and count
         virtual void set_pbr_light_buffer(std::uint32_t aBase, std::uint32_t aCount) = 0;
-        // shadows (shadow mapping) cast from the directional light and the point lights that cast them; the scene's bounds
-        // (world space centre and radius, which the directional light's shadow map covers) or std::nullopt for no shadows
-        virtual std::optional<std::pair<vec3, scalar>> const& pbr_shadows() const = 0;
-        virtual void set_pbr_shadows(std::optional<std::pair<vec3, scalar>> const& aSceneBounds) = 0;
-        // the renderer's shadow maps: the first view matrix in i_standard_shader_program::shadow_matrices(), the directional
-        // light's view (-1 for none) and the size of its shadow map texels; the atlas is bound to reserved_texture_unit::PbrShadow
-        virtual void set_pbr_shadow_buffer(std::uint32_t aMatrixBase, std::int32_t aDirectionalView, scalar aDirectionalTexelSize) = 0;
+        // shadows (shadow mapping) cast from the directional light and the point lights that cast them (see pbr_shadow_bounds)
+        // or std::nullopt for no shadows
+        virtual std::optional<pbr_shadow_bounds> const& pbr_shadows() const = 0;
+        virtual void set_pbr_shadows(std::optional<pbr_shadow_bounds> const& aShadows) = 0;
+        // the renderer's shadow maps: the first view matrix in i_standard_shader_program::shadow_matrices(), how many of the
+        // directional light's cascades (views 0 to 3) there are (0 for none) and the size of each's shadow map texels; the
+        // atlas is bound to reserved_texture_unit::PbrShadow
+        virtual void set_pbr_shadow_buffer(std::uint32_t aMatrixBase, std::uint32_t aDirectionalViews, vec4 const& aDirectionalTexelSizes) = 0;
         // per mesh
         virtual void clear_pbr() = 0;
         virtual void set_pbr(pbr_shader_material const& aMaterial) = 0;

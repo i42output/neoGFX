@@ -989,7 +989,7 @@ namespace neogfx
     }
 
     void opengl_graphics_backend::draw_scene_shadow_maps(i_standard_shader_program& aProgram, native_scene_buffer& aSceneBuffer,
-        std::vector<mat44> const& aViews, std::int32_t aDirectionalView,
+        std::vector<mat44> const& aViews, std::uint32_t aDirectionalViews,
         std::vector<std::optional<gpu_mesh_range>> const& aMeshes, std::vector<std::optional<scene_shadow_alpha_test>> const& aAlphaTests,
         std::uint32_t aModelTableBase)
     {
@@ -1030,9 +1030,10 @@ namespace neogfx
         glCheck(glPolygonOffset(1.5f, 2.0f));
         for (std::uint32_t view = 0u; view < aViews.size(); ++view)
         {
-            if (view == 0u && aDirectionalView != 0)
+            // (unused cascades)
+            if (view < scene_shadow_atlas::Cascades && view >= aDirectionalViews)
                 continue;
-            auto const tile = scene_shadow_atlas::tile(view);
+            auto const tile = scene_shadow_atlas::tile(view, aDirectionalViews);
             glCheck(glViewport(tile[0], tile[1], tile[2], tile[3]));
             glCheck(glScissor(tile[0], tile[1], tile[2], tile[3]));
             glCheck(glClear(GL_DEPTH_BUFFER_BIT));

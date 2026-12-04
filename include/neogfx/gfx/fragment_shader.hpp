@@ -191,9 +191,9 @@ namespace neogfx
         vec3 const& pbr_light_radiance() const final;
         void set_pbr_light_radiance(vec3 const& aRadiance) final;
         void set_pbr_light_buffer(std::uint32_t aBase, std::uint32_t aCount) final;
-        std::optional<std::pair<vec3, scalar>> const& pbr_shadows() const final;
-        void set_pbr_shadows(std::optional<std::pair<vec3, scalar>> const& aSceneBounds) final;
-        void set_pbr_shadow_buffer(std::uint32_t aMatrixBase, std::int32_t aDirectionalView, scalar aDirectionalTexelSize) final;
+        std::optional<pbr_shadow_bounds> const& pbr_shadows() const final;
+        void set_pbr_shadows(std::optional<pbr_shadow_bounds> const& aShadows) final;
+        void set_pbr_shadow_buffer(std::uint32_t aMatrixBase, std::uint32_t aDirectionalViews, vec4 const& aDirectionalTexelSizes) final;
         void clear_pbr() final;
         void set_pbr(pbr_shader_material const& aMaterial) final;
         void set_environment(size_u32 const& aExtents, float const* aRgbaPixels, scalar aIntensity = 1.0) final;
@@ -209,7 +209,7 @@ namespace neogfx
         std::optional<vec3> iLight;
         vec3 iLightRadiance = vec3{ 2.8, 2.8, 2.8 };
         vec3 iCamera;
-        std::optional<std::pair<vec3, scalar>> iShadows;
+        std::optional<pbr_shadow_bounds> iShadows;
         mutable std::optional<texture> iEnvironment;
         scalar iEnvironmentIntensity = 1.0;
         std::optional<pbr_background> iBackground;
@@ -222,8 +222,8 @@ namespace neogfx
         cache_uniform(uPbrLightBase)
         cache_uniform(uPbrLightCount)
         cache_uniform(uPbrShadowMatrixBase)
-        cache_uniform(uPbrDirectionalShadow)
-        cache_uniform(uPbrDirectionalShadowTexel)
+        cache_uniform(uPbrDirectionalShadows)
+        cache_uniform(uPbrDirectionalShadowTexels)
         cache_uniform(uPbrFactors)
         cache_uniform(uPbrEmissive)
         cache_uniform(uPbrAlphaCutoff)

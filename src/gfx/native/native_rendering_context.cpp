@@ -3269,6 +3269,8 @@ namespace neogfx
 
     namespace scene_shadows
     {
+        using scene_shadow_atlas::Cascades;
+        using scene_shadow_atlas::CascadeSize;
         using scene_shadow_atlas::DirectionalSize;
         using scene_shadow_atlas::MaxShadowCastingPointLights;
 
@@ -3688,24 +3690,46 @@ namespace neogfx
         vec3 const originOffset = origin().to_vec3();
         bool const shadows = pbrShader.pbr_light().has_value() && pbrShader.pbr_shadows().has_value() && graphics_backend().scene_shadows_available(aProgram);
 
-        // shadow views: 0 the directional light's, then six (cube faces) for each point light casting shadows
+        // shadow views: 0 to 3 the directional light's cascades (those not used unused), then six (cube faces) for each point
+        // light casting shadows; and each view's depth bias (in its lookup matrix, see below)
         thread_local std::vector<mat44> tViews;
-        tViews.clear();
-        std::int32_t directionalView = -1;
-        scalar directionalTexel = 0.0;
+        thread_local std::vector<scalar> tDepthBiases;
+        tViews.assign(scene_shadows::Cascades, mat44::identity());
+        tDepthBiases.assign(scene_shadows::Cascades, 0.0);
+        std::uint32_t directionalViews = 0u;
+        vec4 directionalTexels;
         vec3 sceneCentre;
         scalar sceneRadius = 1.0;
         if (shadows)
         {
-            sceneCentre = pbrShader.pbr_shadows()->first + originOffset;
-            sceneRadius = std::max(pbrShader.pbr_shadows()->second, 1e-3);
+            auto const& bounds = *pbrShader.pbr_shadows();
+            sceneCentre = bounds.sceneCentre + originOffset;
+            sceneRadius = std::max(bounds.sceneRadius, 1e-3);
             auto const towardsLight = *pbrShader.pbr_light();
-            auto const eye = sceneCentre + towardsLight * (sceneRadius * 2.0);
             auto const up = std::abs(towardsLight.y) < 0.99 ? vec3{ 0.0, 1.0, 0.0 } : vec3{ 0.0, 0.0, 1.0 };
-            tViews.push_back(scene_shadows::orthographic(sceneRadius, sceneRadius * 0.5, sceneRadius * 3.5) *
-                scene_shadows::look_at(eye, sceneCentre, up));
-            directionalView = 0;
-            directionalTexel = 2.0 * sceneRadius / static_cast<scalar>(scene_shadows::DirectionalSize);
+            // the light's view's axes (as scene_shadows::look_at's)
+            auto const lightSide = (-towardsLight).cross(up).normalized();
+            auto const lightUp = lightSide.cross(-towardsLight);
+            directionalViews = std::min<std::uint32_t>(bounds.cascadeCount, scene_shadows::Cascades);
+            for (std::uint32_t cascade = 0u; cascade < directionalViews; ++cascade)
+            {
+                auto centre = bounds.cascades[cascade].centre + originOffset;
+                auto const radius = std::max(bounds.cascades[cascade].radius, 1e-3);
+                // (a single cascade has the whole of the directional light's quarter of the atlas)
+                auto const texel = 2.0 * radius / static_cast<scalar>(directionalViews == 1u ? scene_shadows::DirectionalSize : scene_shadows::CascadeSize);
+                // stable (no shimmering as the camera moves): the centre moved to a whole number of the cascade's texels
+                // across the light's view
+                auto const acrossSide = centre.dot(lightSide);
+                auto const acrossUp = centre.dot(lightUp);
+                centre += lightSide * (std::round(acrossSide / texel) * texel - acrossSide) + lightUp * (std::round(acrossUp / texel) * texel - acrossUp);
+                // reaching back towards the light for whatever in the scene may cast a shadow into the cascade
+                auto const reach = std::max(radius, (sceneCentre - centre).dot(towardsLight) + sceneRadius) * 1.01;
+                auto const eye = centre + towardsLight * reach;
+                tViews[cascade] = scene_shadows::orthographic(radius, 0.0, reach + radius) * scene_shadows::look_at(eye, centre, up);
+                // about one and a half texels (in the view's 0 to 1 depth)
+                tDepthBiases[cascade] = 1.5 * texel / (reach + radius);
+                directionalTexels[cascade] = texel;
+            }
         }
 
         if (!pointLights.empty())
@@ -3719,9 +3743,10 @@ namespace neogfx
                 float firstView = -1.0f;
                 if (shadows && light.castsShadows && shadowCasters < scene_shadows::MaxShadowCastingPointLights)
                 {
-                    firstView = static_cast<float>(1u + shadowCasters * 6u);
+                    firstView = static_cast<float>(scene_shadows::Cascades + shadowCasters * 6u);
                     ++shadowCasters;
-                    tViews.resize(1u + shadowCasters * 6u);
+                    tViews.resize(scene_shadows::Cascades + shadowCasters * 6u);
+                    tDepthBiases.resize(tViews.size(), 0.0005);
                     // n.b. what emits the light (inside its size) is in front of the near plane so casts no shadow
                     scalar const zNear = std::max({ light.size * 1.25, sceneRadius * 0.002, 0.01 });
                     scalar const zFar = light.range > 0.0 ? light.range : ((position - sceneCentre).magnitude() + sceneRadius) * 1.05;
@@ -3743,9 +3768,9 @@ namespace neogfx
             pbrShader.set_pbr_light_buffer(0u, 0u);
         }
 
-        if (tViews.empty())
+        if (directionalViews == 0u && tViews.size() == scene_shadows::Cascades)
         {
-            pbrShader.set_pbr_shadow_buffer(0u, -1, 0.0);
+            pbrShader.set_pbr_shadow_buffer(0u, 0u, vec4{});
             return;
         }
 
@@ -3768,13 +3793,18 @@ namespace neogfx
         }
 
         // the shadow maps: depth only, drawn with their own program into the atlas
-        graphics_backend().draw_scene_shadow_maps(aProgram, aSceneBuffer, tViews, directionalView, aMeshes, tAlphaTests, aModelTableBase);
+        graphics_backend().draw_scene_shadow_maps(aProgram, aSceneBuffer, tViews, directionalViews, aMeshes, tAlphaTests, aModelTableBase);
 
+        // the lookup matrices: clip space to [0, 1], less the view's depth bias
         scoped_lock_ssbo<mat4f> matrices{ aProgram.shadow_matrices(), static_cast<std::uint32_t>(tViews.size()) };
         auto const bias = scene_shadows::bias();
         for (std::size_t view = 0u; view < tViews.size(); ++view)
-            matrices.data()[view] = (bias * tViews[view]).as<float>();
-        pbrShader.set_pbr_shadow_buffer(matrices.range().first, directionalView, directionalTexel);
+        {
+            auto depthBias = mat44::identity();
+            depthBias[3][2] = -tDepthBiases[view];
+            matrices.data()[view] = (depthBias * bias * tViews[view]).as<float>();
+        }
+        pbrShader.set_pbr_shadow_buffer(matrices.range().first, directionalViews, directionalTexels);
     }
 
     void native_rendering_context::draw_scene_background(i_standard_shader_program& aProgram, optional_mat44 const& aTransformation)

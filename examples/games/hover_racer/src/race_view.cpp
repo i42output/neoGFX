@@ -509,6 +509,8 @@ namespace hover_racer
         set_size_policy(ng::size_constraint::Expanding);
         set_mouse_camera_control(false);
         set_lighting_model(ng::scene_lighting::PhysicallyBased);
+        // shadows from the sun or moon (a setting; physically based shading only)
+        set_shadow_mode(iShadowMode);
         apply_time_of_day();
 
         // (Audiowide is loaded from the example's resources by main)
@@ -1226,7 +1228,7 @@ namespace hover_racer
     void race_view::menu_input(bool aUp, bool aDown, bool aLeft, bool aRight, bool aSelect, bool aBack)
     {
         // (the main menu with a race paused: resume, new race, settings, quit; otherwise: race, settings, quit)
-        std::size_t const items = iScreen == screen::Settings ? 5 : iSuspended ? 4 : 3;
+        std::size_t const items = iScreen == screen::Settings ? 6 : iSuspended ? 4 : 3;
         if (aUp)
             iMenuSelection = (iMenuSelection + items - 1) % items;
         if (aDown)
@@ -1263,8 +1265,8 @@ namespace hover_racer
             }
             return;
         }
-        // settings: track, day or night, physics, laps, back
-        if (aBack || (aSelect && iMenuSelection == 4))
+        // settings: track, day or night, shadows, physics, laps, back
+        if (aBack || (aSelect && iMenuSelection == 5))
         {
             iScreen = screen::MainMenu;
             iMenuSelection = iSuspended ? 2 : 1;
@@ -1279,8 +1281,14 @@ namespace hover_racer
         else if (iMenuSelection == 1 && (aLeft || aRight || aSelect))
             set_night(!iNight);
         else if (iMenuSelection == 2 && (aLeft || aRight || aSelect))
+        {
+            auto const count = static_cast<std::size_t>(shadow_mode::COUNT);
+            auto const current = static_cast<std::size_t>(iShadowMode);
+            set_shadow_mode(static_cast<shadow_mode>(aLeft ? (current + count - 1) % count : (current + 1) % count));
+        }
+        else if (iMenuSelection == 3 && (aLeft || aRight || aSelect))
             set_physics_model(iPhysicsModel == physics_model::HoverRacer ? physics_model::NeoGfx : physics_model::HoverRacer);
-        else if (iMenuSelection == 3)
+        else if (iMenuSelection == 4)
         {
             if (aLeft)
                 iRace.set_laps(std::max(iRace.laps() - 1, 1));
@@ -1319,6 +1327,17 @@ namespace hover_racer
         iPhysicsModel = aModel;
         // (the race, or the demo, carries on with the new physics)
         iRace.set_integrator(aModel == physics_model::NeoGfx ? static_cast<race::i_integrator*>(iNeoGfxPhysics.get()) : nullptr);
+    }
+
+    void race_view::set_shadow_mode(shadow_mode aMode)
+    {
+        // (the Camera shadow map covering the camera's view to this far)
+        scalar const ShadowDistance = 120.0;
+        iShadowMode = aMode;
+        set_shadows(aMode != shadow_mode::Off);
+        set_shadow_algorithm(aMode == shadow_mode::Cascaded ? ng::game::scene_shadow_algorithm::Cascaded :
+            aMode == shadow_mode::Camera ? ng::game::scene_shadow_algorithm::Camera : ng::game::scene_shadow_algorithm::Scene);
+        set_shadow_distance(ShadowDistance);
     }
 
     std::size_t race_view::camera_subject() const
@@ -1575,9 +1594,11 @@ namespace hover_racer
         text(iScreen == screen::Settings ? "SETTINGS" : iSuspended ? "PAUSED" : "a neoGFX example", *iFont, dim, subtitleY);
 
         auto const physicsName = std::string{ iPhysicsModel == physics_model::NeoGfx ? "NEOGFX" : "HOVER RACER" };
+        auto const shadowsName = std::string{ iShadowMode == shadow_mode::Off ? "OFF" : iShadowMode == shadow_mode::Scene ? "SCENE" :
+            iShadowMode == shadow_mode::Cascaded ? "CASCADED" : "CAMERA" };
         std::vector<std::string> const items = iScreen == screen::Settings ?
             std::vector<std::string>{ "TRACK  <  " + iTrack.name() + "  >", std::string{ "TIME  <  " } + (iNight ? "NIGHT" : "DAY") + "  >",
-                "PHYSICS  <  " + physicsName + "  >", "LAPS  <  " + std::to_string(iRace.laps()) + "  >", "BACK" } :
+                "SHADOWS  <  " + shadowsName + "  >", "PHYSICS  <  " + physicsName + "  >", "LAPS  <  " + std::to_string(iRace.laps()) + "  >", "BACK" } :
             iSuspended ? std::vector<std::string>{ "RESUME", "NEW RACE", "SETTINGS", "QUIT" } : std::vector<std::string>{ "RACE", "SETTINGS", "QUIT" };
         // the rows: from below the subtitle down to above the help and the selected setting's description (in the smaller
         // font if the window is too short for the large one)
@@ -1617,6 +1638,11 @@ namespace hover_racer
             text(description.str(), *iSmallFont, dim, descriptionY);
         }
         else if (iScreen == screen::Settings && iMenuSelection == 2)
+            text(iShadowMode == shadow_mode::Off ? "no shadows" : iShadowMode == shadow_mode::Scene ?
+                "one shadow map covering the whole scene" : iShadowMode == shadow_mode::Cascaded ?
+                "cascaded shadow maps: the nearest to the camera the sharpest" :
+                "one shadow map following the camera (to 120m)", *iSmallFont, dim, descriptionY);
+        else if (iScreen == screen::Settings && iMenuSelection == 3)
             text(iPhysicsModel == physics_model::NeoGfx ?
                 "crafts are neoGFX rigid bodies: simple_physics_3d, collision_detector_3d" :
                 "the race's own track relative integration", *iSmallFont, dim, descriptionY);

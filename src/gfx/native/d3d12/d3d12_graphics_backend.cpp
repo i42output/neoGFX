@@ -3084,7 +3084,7 @@ namespace neogfx
     }
 
     void d3d12_graphics_backend::draw_scene_shadow_maps(i_standard_shader_program& aProgram, native_scene_buffer& aSceneBuffer,
-        std::vector<mat44> const& aViews, std::int32_t aDirectionalView,
+        std::vector<mat44> const& aViews, std::uint32_t aDirectionalViews,
         std::vector<std::optional<gpu_mesh_range>> const& aMeshes, std::vector<std::optional<scene_shadow_alpha_test>> const& aAlphaTests,
         std::uint32_t aModelTableBase)
     {
@@ -3155,9 +3155,10 @@ namespace neogfx
         parameters.modelTableBase = aModelTableBase;
         for (std::uint32_t view = 0u; view < aViews.size(); ++view)
         {
-            if (view == 0u && aDirectionalView != 0)
+            // (unused cascades)
+            if (view < scene_shadow_atlas::Cascades && view >= aDirectionalViews)
                 continue;
-            auto const tile = scene_shadow_atlas::tile(view);
+            auto const tile = scene_shadow_atlas::tile(view, aDirectionalViews);
             D3D12_VIEWPORT const viewport{ static_cast<float>(tile[0]), static_cast<float>(tile[1]), static_cast<float>(tile[2]), static_cast<float>(tile[3]), 0.0f, 1.0f };
             D3D12_RECT const scissor{ tile[0], tile[1], tile[0] + tile[2], tile[1] + tile[3] };
             commandList->RSSetViewports(1u, &viewport);

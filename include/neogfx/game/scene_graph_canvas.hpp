@@ -32,6 +32,14 @@
 
 namespace neogfx::game
 {
+    // how the directional light's shadow maps are fitted (see scene_graph_canvas::set_shadow_algorithm)
+    enum class scene_shadow_algorithm : std::uint32_t
+    {
+        Scene,      // one shadow map covering the whole scene
+        Cascaded,   // four shadow maps fitted to slices of the camera's view, the nearest (to the camera) the finest
+        Camera      // one shadow map following the camera: covering its view to scene_graph_canvas::shadow_distance()
+    };
+
     // Renders a glTF compatible scene graph. Each triangle primitive of each mesh node in the
     // displayed scene becomes an ECS entity on the canvas's own ECS; node transformations are
     // re-evaluated whenever the canvas is painted, so animating a scene graph is a matter of
@@ -104,6 +112,13 @@ namespace neogfx::game
         // shadows (shadow mapping; physically based shading only) cast by the directional light and the point lights
         bool shadows() const;
         void set_shadows(bool aShadows);
+        // how the directional light's shadow maps are fitted (Scene by default); n.b. Cascaded and Camera need a perspective
+        // camera (otherwise Scene is used)
+        scene_shadow_algorithm shadow_algorithm() const;
+        void set_shadow_algorithm(scene_shadow_algorithm aAlgorithm);
+        // how far (from the camera) the Camera shadow algorithm's shadow map covers (100 by default)
+        scalar shadow_distance() const;
+        void set_shadow_distance(scalar aDistance);
         // the environment (see i_pbr_shader::set_environment) drawn as the background (3D, in place of the background colour):
         // from the prefiltered environment texture or the background texture (see i_pbr_shader::set_background_texture), blurred
         // from 0 (sharp) to 1; std::nullopt (the default) for none
@@ -174,6 +189,8 @@ namespace neogfx::game
         scene_lighting iLightingModel;
         std::vector<point_light> iPointLights;
         bool iShadows = false;
+        scene_shadow_algorithm iShadowAlgorithm = scene_shadow_algorithm::Scene;
+        scalar iShadowDistance = 100.0;
         std::optional<pbr_background_source> iEnvironmentBackground;
         scalar iEnvironmentBackgroundBlur = 0.0;
         scalar iGlowExtent = 0.25;

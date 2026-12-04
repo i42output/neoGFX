@@ -648,8 +648,8 @@ namespace neogfx
         uPbrLightBase = 0u;
         uPbrLightCount = 0u;
         uPbrShadowMatrixBase = 0u;
-        uPbrDirectionalShadow = -1;
-        uPbrDirectionalShadowTexel = 0.0f;
+        uPbrDirectionalShadows = 0;
+        uPbrDirectionalShadowTexels = vec4f{};
         uPbrFactors = vec4f{ 1.0f, 1.0f, 1.0f, 1.0f };
         uPbrEmissive = vec3f{};
         uPbrAlphaCutoff = -1.0f;
@@ -711,21 +711,21 @@ namespace neogfx
         uPbrLightCount = aCount;
     }
 
-    std::optional<std::pair<vec3, scalar>> const& standard_pbr_shader::pbr_shadows() const
+    std::optional<pbr_shadow_bounds> const& standard_pbr_shader::pbr_shadows() const
     {
         return iShadows;
     }
 
-    void standard_pbr_shader::set_pbr_shadows(std::optional<std::pair<vec3, scalar>> const& aSceneBounds)
+    void standard_pbr_shader::set_pbr_shadows(std::optional<pbr_shadow_bounds> const& aShadows)
     {
-        iShadows = aSceneBounds;
+        iShadows = aShadows;
     }
 
-    void standard_pbr_shader::set_pbr_shadow_buffer(std::uint32_t aMatrixBase, std::int32_t aDirectionalView, scalar aDirectionalTexelSize)
+    void standard_pbr_shader::set_pbr_shadow_buffer(std::uint32_t aMatrixBase, std::uint32_t aDirectionalViews, vec4 const& aDirectionalTexelSizes)
     {
         uPbrShadowMatrixBase = aMatrixBase;
-        uPbrDirectionalShadow = aDirectionalView;
-        uPbrDirectionalShadowTexel = static_cast<float>(aDirectionalTexelSize);
+        uPbrDirectionalShadows = static_cast<std::int32_t>(aDirectionalViews);
+        uPbrDirectionalShadowTexels = aDirectionalTexelSizes.as<float>();
     }
 
     void standard_pbr_shader::clear_pbr()

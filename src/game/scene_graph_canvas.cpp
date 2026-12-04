@@ -158,6 +158,61 @@ namespace neogfx::game
             result[3][2] = (aZfar + aZnear) / (aZnear - aZfar);
             return result;
         }
+
+        // the directional light's shadows (see pbr_shadow_bounds) for a scene's bounds (a sphere) seen by a camera (its world
+        // transformation and projection), with a perspective projection (otherwise as Scene): Cascaded, cascades fitted to
+        // slices of the camera's view (to the far plane or the far side of the scene, whichever is nearer) spaced
+        // logarithmically (each about seven times as deep as the one before for the default four, the first starting at the
+        // near plane); Camera, one fitted to its view to aDistance (or the far plane or the far side of the scene); Scene, one,
+        // the scene's bounds
+        pbr_shadow_bounds shadow_bounds(vec3 const& aSceneCentre, scalar aSceneRadius, mat44 const& aCameraWorld, mat44 const& aProjection,
+            scene_shadow_algorithm aAlgorithm, scalar aDistance)
+        {
+            pbr_shadow_bounds result{ aSceneCentre, aSceneRadius, {}, 1u };
+            result.cascades[0] = pbr_shadow_cascade{ aSceneCentre, aSceneRadius };
+            if (aAlgorithm == scene_shadow_algorithm::Scene || aProjection[2][3] != -1.0 || aProjection[0][0] == 0.0 || aProjection[1][1] == 0.0)
+                return result;
+            // the perspective projection's clipping planes (an infinite far plane if [2][2] is -1) and field of view
+            auto const zNear = aProjection[2][2] != -1.0 ? aProjection[3][2] / (aProjection[2][2] - 1.0) : -aProjection[3][2] / 2.0;
+            auto const zFar = aProjection[2][2] != -1.0 ? aProjection[3][2] / (aProjection[2][2] + 1.0) : std::numeric_limits<scalar>::infinity();
+            auto const tanX = 1.0 / aProjection[0][0];
+            auto const tanY = 1.0 / aProjection[1][1];
+            // the square of the slices' corners' distance from the view axis per unit of depth
+            auto const k2 = tanX * tanX + tanY * tanY;
+            vec3 const eye{ aCameraWorld[3][0], aCameraWorld[3][1], aCameraWorld[3][2] };
+            // (the camera looks along its -z)
+            auto const forward = -vec3{ aCameraWorld[2][0], aCameraWorld[2][1], aCameraWorld[2][2] }.normalized();
+            auto const nearest = std::max(zNear, 1e-6);
+            auto const farthest = std::min(zFar, (aSceneCentre - eye).magnitude() + aSceneRadius);
+            if (!(farthest > nearest))
+                return result;
+            // a slice's (of the view) bounding sphere: centred on the view axis where its near and far corners are equally far
+            // (unless that is beyond its far side)
+            auto slice = [&](scalar aNear, scalar aFar)
+            {
+                auto const centre = std::clamp((aFar + aNear) * (1.0 + k2) / 2.0, aNear, aFar);
+                auto const radius = std::sqrt(std::max(
+                    (aNear - centre) * (aNear - centre) + aNear * aNear * k2,
+                    (aFar - centre) * (aFar - centre) + aFar * aFar * k2));
+                return pbr_shadow_cascade{ eye + forward * centre, radius };
+            };
+            if (aAlgorithm == scene_shadow_algorithm::Camera)
+            {
+                result.cascades[0] = slice(nearest, std::max(std::min(aDistance, farthest), nearest * 2.0));
+                return result;
+            }
+            // (the first cascade's far side no nearer than a 2000th of the farthest)
+            auto const first = std::max(nearest, farthest / 2000.0);
+            result.cascadeCount = PbrShadowCascades;
+            scalar sliceNear = nearest;
+            for (std::uint32_t cascade = 0u; cascade < PbrShadowCascades; ++cascade)
+            {
+                auto const sliceFar = first * std::pow(farthest / first, static_cast<scalar>(cascade + 1u) / PbrShadowCascades);
+                result.cascades[cascade] = slice(sliceNear, sliceFar);
+                sliceNear = sliceFar;
+            }
+            return result;
+        }
     }
 
     scene_graph_canvas::scene_graph_canvas() :
@@ -393,6 +448,28 @@ namespace neogfx::game
     void scene_graph_canvas::set_shadows(bool aShadows)
     {
         iShadows = aShadows;
+        update();
+    }
+
+    scene_shadow_algorithm scene_graph_canvas::shadow_algorithm() const
+    {
+        return iShadowAlgorithm;
+    }
+
+    void scene_graph_canvas::set_shadow_algorithm(scene_shadow_algorithm aAlgorithm)
+    {
+        iShadowAlgorithm = aAlgorithm;
+        update();
+    }
+
+    scalar scene_graph_canvas::shadow_distance() const
+    {
+        return iShadowDistance;
+    }
+
+    void scene_graph_canvas::set_shadow_distance(scalar aDistance)
+    {
+        iShadowDistance = std::max(aDistance, 1e-6);
         update();
     }
 
@@ -847,11 +924,8 @@ namespace neogfx::game
                             pointLight.radiance, pointLight.range, pointLight.castsShadows, pointLight.size });
                     }
             service<i_rendering_engine>().default_shader_program().standard_vertex_shader().set_scene_point_lights(tPointLights);
-            // shadows: the directional light's covers the scene's bounds (as built, with room for animation)
-            std::optional<std::pair<vec3, scalar>> shadowBounds;
-            if (lit && iShadows && iLightingModel == scene_lighting::PhysicallyBased && iBounds)
-                shadowBounds.emplace((iBounds->first + iBounds->second) / 2.0, (iBounds->second - iBounds->first).magnitude() / 2.0 * 1.1);
-            service<i_rendering_engine>().default_shader_program().pbr_shader().set_pbr_shadows(shadowBounds);
+            // n.b. shadows are set when the camera is known (below)
+            service<i_rendering_engine>().default_shader_program().pbr_shader().set_pbr_shadows(std::nullopt);
             // n.b. the camera is set when known (below)
             service<i_rendering_engine>().default_shader_program().pbr_shader().set_background(std::nullopt);
             thread_local std::map<sg::index, std::vector<mat44f>> tJointMatrices;
@@ -992,6 +1066,9 @@ namespace neogfx::game
                     iOrbit->distance + (iOrbit->target - centre).magnitude() + radius * 4.0);
         }
         iLastCameraWorld = cameraWorld;
+        if (iLighting && iLightingModel == scene_lighting::PhysicallyBased && iShadows && iBounds)
+            service<i_rendering_engine>().default_shader_program().pbr_shader().set_pbr_shadows(
+                shadow_bounds(centre, radius * 1.1 /* (room for animation) */, cameraWorld, projection, iShadowAlgorithm, iShadowDistance));
         if (iEnvironmentBackground)
             service<i_rendering_engine>().default_shader_program().pbr_shader().set_background(
                 pbr_background{ *iEnvironmentBackground, iEnvironmentBackgroundBlur, inverse(projection * inverse(cameraWorld)) });

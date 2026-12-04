@@ -67,6 +67,14 @@ namespace hover_racer
             Settings,
             Race
         };
+        enum class shadow_mode
+        {
+            Off,
+            Scene,      // one shadow map covering the whole scene
+            Cascaded,   // shadow maps fitted to slices of the camera's view (the nearest finest)
+            Camera,     // one shadow map following the camera (see ShadowDistance)
+            COUNT
+        };
         enum class physics_model
         {
             HoverRacer, // the race's own (track relative) integration
@@ -99,6 +107,7 @@ namespace hover_racer
         void start_race();
         void start_demo();
         void set_physics_model(physics_model aModel);
+        void set_shadow_mode(shadow_mode aMode);
         // the craft the camera follows: the player's (in the menus, the leader of the demo race)
         std::size_t camera_subject() const;
         void pose_scene(scalar aDelta_s);
@@ -110,6 +119,7 @@ namespace hover_racer
         hover_racer::race iRace;
         std::unique_ptr<neogfx_physics> iNeoGfxPhysics;
         physics_model iPhysicsModel = physics_model::HoverRacer;
+        shadow_mode iShadowMode = shadow_mode::Cascaded;
         screen iScreen = screen::MainMenu;
         std::size_t iMenuSelection = 0;
         bool iQuitRequested = false;
