@@ -67,7 +67,7 @@ namespace hover_racer
         {
             auto& body = bodies.entity_record_no_lock(iEntities[i]);
             body.position = aRace.world_position(i).as<float>();
-            body.velocity = ng::vec3f{};
+            body.velocity = aRace.world_velocity(i).as<float>();
             body.acceleration = ng::vec3f{};
         }
         iCandidates.clear();
@@ -99,16 +99,19 @@ namespace hover_racer
         for (auto entity : iEntities)
             iEcs->destroy_entity(entity);
         iEntities.clear();
-        // the broadphase box: axis aligned (the rigid body's heading isn't used), so big enough for any heading
+        // the broadphase box: axis aligned (the rigid body's heading isn't used), so big enough for any heading (the race's
+        // contact test, see race::collide, is up to 5.2m along the track and 2.8m across it: at most 5.9m on either world axis)
         ng::game::vertices hull;
-        for (float x : { -2.6f, 2.6f })
+        for (float x : { -3.0f, 3.0f })
             for (float y : { -1.0f, 1.0f })
-                for (float z : { -2.6f, 2.6f })
+                for (float z : { -3.0f, 3.0f })
                     hull.push_back(ng::vec3f{ x, y, z });
+        // n.b. the collider's mask excludes: colliders sharing a bit of it don't collide (see aabb_octree::collisions), so
+        // none (every craft collides with every other)
         for (std::size_t i = 0; i < aRace.crafts().size(); ++i)
             iEntities.push_back(iEcs->create_entity(iArchetype,
                 ng::game::rigid_body{ aRace.world_position(i).as<float>(), 1.0f },
-                ng::game::box_collider_3d{ 0x1ull, hull }));
+                ng::game::box_collider_3d{ 0x0ull, hull }));
     }
 
     void neogfx_physics::applying_physics()

@@ -86,7 +86,7 @@ namespace hover_racer
     private:
         // the sky, the sun or moon and the background (by day or night)
         void apply_time_of_day();
-        // settings that change the scene (it is built again, and the demo race restarted)
+        // settings that change the scene (it is built again; a new track also ends a race and restarts the demo)
         void set_night(bool aNight);
         void set_track(hover_racer::track::layout aLayout);
         void build_scene();
@@ -120,6 +120,8 @@ namespace hover_racer
         std::optional<std::chrono::steady_clock::time_point> iLastFrame;
         scalar iClock = 0.0;
         bool iPaused = false;
+        // a race (the player's) paused while in the menus
+        bool iSuspended = false;
         bool iPhysicallyBased = true;
         // day or night (a setting): the sky and the scene's palette
         bool iNight = true;

@@ -115,7 +115,8 @@ namespace hover_racer
         public:
             virtual ~i_integrator() = default;
         public:
-            // the race has been restarted: put the crafts where the race has them, at rest
+            // the race has been restarted, or this integrator (see set_integrator) takes over: put the crafts where (and
+            // moving as) the race has them
             virtual void restart(race& aRace) = 0;
             // advance by (real) time aDelta_s (0 while paused)
             virtual void advance(race& aRace, scalar aDelta_s) = 0;

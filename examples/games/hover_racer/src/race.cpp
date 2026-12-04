@@ -193,7 +193,12 @@ namespace hover_racer
 
     void race::set_integrator(i_integrator* aIntegrator)
     {
+        if (aIntegrator == iIntegrator)
+            return;
         iIntegrator = aIntegrator;
+        // (the race carries on: e.g. paused in the menus, its physics changed)
+        if (iIntegrator)
+            iIntegrator->restart(*this);
     }
 
     race::phase race::current_phase() const

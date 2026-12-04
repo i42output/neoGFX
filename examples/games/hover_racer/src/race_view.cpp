@@ -393,6 +393,41 @@ namespace hover_racer
             return true;
         }
 
+        // for reflections (the PBR shader's environment, not the background): below the horizon, a hazy lit city (the colour
+        // just above the horizon, from 85% of it at the horizon to 40% at 30 degrees below it); otherwise mirror like glass
+        // shows (at its viewer's height) an abrupt horizon: the sky above it, and the panorama's far darker ground below
+        std::vector<float> with_city_below_horizon(ng::size_u32 const& aExtents, std::vector<float> aPixels)
+        {
+            auto const width = aExtents.cx;
+            auto const height = aExtents.cy;
+            auto elevation = [&](std::uint32_t aRow) { return 90.0 - (aRow + 0.5) * 180.0 / height; };
+            // the horizon's colour, per column (the rows to 3 degrees above it)
+            std::vector<std::array<double, 3>> horizon(width, std::array<double, 3>{});
+            std::uint32_t horizonRows = 0u;
+            for (std::uint32_t row = 0u; row < height; ++row)
+            {
+                if (elevation(row) <= 0.0 || elevation(row) > 3.0)
+                    continue;
+                ++horizonRows;
+                for (std::uint32_t column = 0u; column < width; ++column)
+                    for (std::size_t channel = 0u; channel < 3u; ++channel)
+                        horizon[column][channel] += aPixels[(static_cast<std::size_t>(row) * width + column) * 4u + channel];
+            }
+            if (horizonRows == 0u)
+                return aPixels;
+            for (std::uint32_t row = 0u; row < height; ++row)
+            {
+                if (elevation(row) >= 0.0)
+                    continue;
+                auto const fraction = 0.85 - 0.45 * std::min(-elevation(row) / 30.0, 1.0);
+                for (std::uint32_t column = 0u; column < width; ++column)
+                    for (std::size_t channel = 0u; channel < 3u; ++channel)
+                        aPixels[(static_cast<std::size_t>(row) * width + column) * 4u + channel] =
+                            static_cast<float>(horizon[column][channel] / horizonRows * fraction);
+            }
+            return aPixels;
+        }
+
         // the scenery's colours by day and by night
         struct palette
         {
@@ -524,7 +559,7 @@ namespace hover_racer
         std::vector<float> skyPixels;
         if (sky->available() && load_radiance_hdr(sky->cdata(), sky->size(), skyExtents, skyPixels))
         {
-            pbr.set_environment(skyExtents, skyPixels.data());
+            pbr.set_environment(skyExtents, with_city_below_horizon(skyExtents, skyPixels).data());
             pbr.set_background_texture(skyExtents, skyPixels.data());
             set_environment_background(ng::pbr_background_source::Texture);
         }
@@ -534,8 +569,8 @@ namespace hover_racer
     {
         iNight = aNight;
         apply_time_of_day();
+        // (the race, or the demo, carries on)
         build_scene();
-        start_demo();
     }
 
     void race_view::set_track(hover_racer::track::layout aLayout)
@@ -543,6 +578,8 @@ namespace hover_racer
         // n.b. in place: the race refers to it
         iTrack = hover_racer::track{ aLayout };
         build_scene();
+        // (a race paused in the menus can't carry on on another track)
+        iSuspended = false;
         start_demo();
     }
 
@@ -1075,12 +1112,12 @@ namespace hover_racer
         iLastFrame = now;
         dt = std::clamp(dt, 0.0, 0.1);
         auto const input = read_controls();
-        if (iPaused)
+        if (iPaused || iSuspended)
             dt = 0.0;
         iClock += dt;
         iRace.update(dt, input);
         // the demo race behind the menu starts again when it's over
-        if (iScreen != screen::Race && iRace.current_phase() == race::phase::Results)
+        if (iScreen != screen::Race && !iSuspended && iRace.current_phase() == race::phase::Results)
             start_demo();
         // shake when the craft being followed hits something
         iShake = std::max(iShake, iRace.take_impact(camera_subject()));
@@ -1166,11 +1203,15 @@ namespace hover_racer
         }
         if (backPressed)
         {
-            // back to the menu: the race carries on as the demo
             iScreen = screen::MainMenu;
             iMenuSelection = 0;
             iPaused = false;
-            iRace.set_autopilot(true);
+            if (iRace.current_phase() != race::phase::Results)
+                // paused while in the menus (until resumed)
+                iSuspended = true;
+            else
+                // over: it carries on as the demo
+                iRace.set_autopilot(true);
             return controls{};
         }
         if (restartPressed)
@@ -1184,25 +1225,39 @@ namespace hover_racer
 
     void race_view::menu_input(bool aUp, bool aDown, bool aLeft, bool aRight, bool aSelect, bool aBack)
     {
-        std::size_t const items = iScreen == screen::Settings ? 5 : 3;
+        // (the main menu with a race paused: resume, new race, settings, quit; otherwise: race, settings, quit)
+        std::size_t const items = iScreen == screen::Settings ? 5 : iSuspended ? 4 : 3;
         if (aUp)
             iMenuSelection = (iMenuSelection + items - 1) % items;
         if (aDown)
             iMenuSelection = (iMenuSelection + 1) % items;
         if (iScreen == screen::MainMenu)
         {
+            auto resume = [&]()
+            {
+                iScreen = screen::Race;
+                iSuspended = false;
+            };
+            if (aBack && iSuspended)
+            {
+                resume();
+                return;
+            }
             if (!aSelect)
                 return;
-            switch (iMenuSelection)
+            switch (iMenuSelection + (iSuspended ? 0u : 1u))
             {
             case 0:
-                start_race();
+                resume();
                 break;
             case 1:
+                start_race();
+                break;
+            case 2:
                 iScreen = screen::Settings;
                 iMenuSelection = 0;
                 break;
-            case 2:
+            case 3:
                 iQuitRequested = true;
                 break;
             }
@@ -1212,7 +1267,7 @@ namespace hover_racer
         if (aBack || (aSelect && iMenuSelection == 4))
         {
             iScreen = screen::MainMenu;
-            iMenuSelection = 1;
+            iMenuSelection = iSuspended ? 2 : 1;
             return;
         }
         if (iMenuSelection == 0 && (aLeft || aRight || aSelect))
@@ -1239,6 +1294,7 @@ namespace hover_racer
     void race_view::start_race()
     {
         iScreen = screen::Race;
+        iSuspended = false;
         iRace.restart();
         iRace.set_autopilot(false);
         iCameraEye = std::nullopt;
@@ -1261,14 +1317,13 @@ namespace hover_racer
     void race_view::set_physics_model(physics_model aModel)
     {
         iPhysicsModel = aModel;
+        // (the race, or the demo, carries on with the new physics)
         iRace.set_integrator(aModel == physics_model::NeoGfx ? static_cast<race::i_integrator*>(iNeoGfxPhysics.get()) : nullptr);
-        // the demo starts again with the new physics
-        start_demo();
     }
 
     std::size_t race_view::camera_subject() const
     {
-        return iScreen == screen::Race ? race::PlayerIndex : iRace.standings().front();
+        return iScreen == screen::Race || iSuspended ? race::PlayerIndex : iRace.standings().front();
     }
 
     void race_view::pose_scene(scalar aDelta_s)
@@ -1302,7 +1357,7 @@ namespace hover_racer
         scalar const boost = (iRace.crafts()[subject].boost > 0.0 || iRace.crafts()[subject].turboActive) ? 1.0 : 0.0;
         vec3 eye, target;
         scalar responsiveness = 9.0;
-        if (iScreen != screen::Race)
+        if (iScreen != screen::Race && !iSuspended)
         {
             // a slow orbit
             auto const theta = iClock * 0.2;
@@ -1517,13 +1572,13 @@ namespace hover_racer
         // n.b. the scene isn't dimmed behind the menu: the text is outlined
         auto const titleHeight = text("HOVER RACER", *iHugeFont, accent, h * 0.70).cy;
         auto const subtitleY = h * 0.70 - titleHeight * 0.45;
-        text(iScreen == screen::Settings ? "SETTINGS" : "a neoGFX example", *iFont, dim, subtitleY);
+        text(iScreen == screen::Settings ? "SETTINGS" : iSuspended ? "PAUSED" : "a neoGFX example", *iFont, dim, subtitleY);
 
         auto const physicsName = std::string{ iPhysicsModel == physics_model::NeoGfx ? "NEOGFX" : "HOVER RACER" };
         std::vector<std::string> const items = iScreen == screen::Settings ?
             std::vector<std::string>{ "TRACK  <  " + iTrack.name() + "  >", std::string{ "TIME  <  " } + (iNight ? "NIGHT" : "DAY") + "  >",
                 "PHYSICS  <  " + physicsName + "  >", "LAPS  <  " + std::to_string(iRace.laps()) + "  >", "BACK" } :
-            std::vector<std::string>{ "RACE", "SETTINGS", "QUIT" };
+            iSuspended ? std::vector<std::string>{ "RESUME", "NEW RACE", "SETTINGS", "QUIT" } : std::vector<std::string>{ "RACE", "SETTINGS", "QUIT" };
         // the rows: from below the subtitle down to above the help and the selected setting's description (in the smaller
         // font if the window is too short for the large one)
         auto const smallHeight = aGc.text_extent(ng::string{ "0" }, *iSmallFont).cy;
