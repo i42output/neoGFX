@@ -44,6 +44,7 @@ v1.20   | WID + 12 months | macOS support
 
 # Implementation Progress
 ![](screenshots/3d.png)
+![](screenshots/hover_racer_1.png)
 ![](screenshots/mod_tracker.png)
 ![](screenshots/select_font.png)
 ![](screenshots/gradient2.png)
