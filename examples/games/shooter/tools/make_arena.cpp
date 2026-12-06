@@ -193,9 +193,11 @@ int main(int argc, char* argv[])
                 isRed ? vec3{ 1.0, 0.45, 0.35 } : vec3{ 0.4, 0.55, 1.0 }, 60.0, 16.0, vec3{ 0.0, 2.8, side * 20.5 });
         }
 
-        // the sun: where the sky's is (53 degrees up); a directional light shines along its node's -z, so the node's +z points at it
+        // the sun: where the sky's is (53 degrees up); a directional light shines along its node's -z, so the node's +z points at it.
+        // (Where a directional light is doesn't matter, but in the editor it is seen there: 40 m from the arena's middle, towards
+        // the sun.)
         vec3 const towardsSun = vec3{ -0.399, 0.799, 0.450 }.normalized();
-        a.light("sun", sg::light_type::Directional, vec3{ 1.0, 1.0, 1.0 }, 2.8, std::nullopt, vec3{ 0.0, 30.0, 0.0 },
+        a.light("sun", sg::light_type::Directional, vec3{ 1.0, 1.0, 1.0 }, 2.8, std::nullopt, towardsSun * 40.0,
             sg::scene_graph_3d::look_at(vec3{}, -towardsSun));
         a.light("tower beacon", sg::light_type::Point, vec3{ 1.0, 0.8, 0.5 }, 40.0, 12.0, vec3{ 0.0, TowerHeight + 2.0, 0.0 });
 

@@ -2054,9 +2054,12 @@ namespace neogfx::DesignStudio
                     markerColor = color::MediumPurple;
                 bool const selected = iSelection && *iSelection == n;
                 aGc.draw_circle(to_gc(*at), selected ? 7.0_dip : 5.0_dip, pen{ selected ? selectionColor : markerColor, 2.0 }, brush{ markerColor.with_alpha(0.5) });
-                // (facing: -z)
-                world_line(position, position + scene_editing::transform_direction(*world[n], vec3{ 0.0, 0.0, -1.0 }).normalized() * 0.8,
-                    pen{ selected ? selectionColor : markerColor, 2.0 });
+                // (facing: -z; a directional light (e.g. the sun), shining along it: its ray down to the ground)
+                auto const facing = scene_editing::transform_direction(*world[n], vec3{ 0.0, 0.0, -1.0 }).normalized();
+                bool const directional = node.has_light() && node.light() < iModel->light_count() &&
+                    iModel->light(node.light()).type() == scene_graph::light_type::Directional;
+                auto const reach = directional ? (facing.y < -1e-3 && position.y > 0.0 ? position.y / -facing.y : 10.0) : 0.8;
+                world_line(position, position + facing * reach, pen{ selected ? selectionColor : markerColor, directional ? 1.5 : 2.0 });
                 if (auto monsters = game::find_scene_component(node, "monster_spawn"))
                 {
                     // (its radius on the ground)

@@ -297,9 +297,10 @@ int main(int argc, char* argv[])
         }
 
         // the sun: low in the morning sky (where the sky's is: 15 degrees up), its light warm; a directional light shines along its
-        // node's -z, so the node's +z points at it
+        // node's -z, so the node's +z points at it. (Where a directional light is doesn't matter, but in the editor it is seen
+        // there: in the sky, 80 m from the middle of the world (both zones), towards the sun.)
         vec3 const towardsSun = vec3{ 0.823, 0.259, 0.506 }.normalized();
-        z.light("sun", sg::light_type::Directional, vec3{ 1.0, 0.853, 0.573 }, 2.25, std::nullopt, vec3{ 0.0, 40.0, 0.0 },
+        z.light("sun", sg::light_type::Directional, vec3{ 1.0, 0.853, 0.573 }, 2.25, std::nullopt, vec3{ Half + 1.0, 0.0, 0.0 } + towardsSun * 80.0,
             sg::scene_graph_3d::look_at(vec3{}, -towardsSun));
 
         // the Ashen Barrows: east of Greywater Vale (its ground from the vale's edge (x 50) to its east cliff), through the pass
