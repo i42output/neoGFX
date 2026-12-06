@@ -33,6 +33,11 @@
 #include <neogfx/gfx/i_vertex_buffer.hpp>
 #include <neogfx/gfx/i_ping_pong_buffer.hpp>
 
+namespace neolib::ecs
+{
+    class i_ecs;
+}
+
 namespace neogfx
 {
     class i_surface_manager;
@@ -167,6 +172,11 @@ namespace neogfx
         virtual i_vertex_buffer& vertex_buffer(i_vertex_provider& aProvider) = 0;
         virtual void execute_vertex_buffers() = 0;
         virtual void clear_non_cacheable_vertex_buffers() = 0;
+        // the vertex provider (with a vertex buffer of cached vertices) of an ECS (e.g. a game::ecs), or nullptr; kept by the 
+        // rendering engine (a service) so that an ECS made in one module (e.g. a plugin's) is drawn as such by another (the 
+        // app's), each of which has its own copy of any static
+        virtual i_vertex_provider* vertex_provider(neolib::ecs::i_ecs const& aEcs) const = 0;
+        virtual void set_vertex_provider(neolib::ecs::i_ecs const& aEcs, i_vertex_provider* aProvider) = 0;
     public:
         virtual i_ping_pong_buffer& ping_pong_buffer1(const size& aExtents, size& aPreviousExtents, texture_sampling aSampling = texture_sampling::Multisample) = 0;
         virtual i_ping_pong_buffer& ping_pong_buffer2(const size& aExtents, size& aPreviousExtents, texture_sampling aSampling = texture_sampling::Multisample) = 0;

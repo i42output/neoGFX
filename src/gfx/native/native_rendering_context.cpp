@@ -672,14 +672,28 @@ namespace neogfx
             case graphics_operation::SubpixelRenderingOff:
                 subpixel_rendering_off();
                 break;
+            // the clears: each in its own state, as the backend clears only within the scissor, which must be the clear's own (e.g. a
+            // 3D canvas's), not that of whatever was drawn before it
             case graphics_operation::Clear:
-                clear(static_variant_cast<const graphics_operation::clear&>(**(std::prev(opBatch.cend()))).color);
+                for (auto op = opBatch.cbegin(); op != opBatch.cend(); ++op)
+                {
+                    update_state(*op);
+                    clear(static_variant_cast<const graphics_operation::clear&>(**op).color);
+                }
                 break;
             case graphics_operation::ClearDepthBuffer:
-                clear_depth_buffer();
+                for (auto op = opBatch.cbegin(); op != opBatch.cend(); ++op)
+                {
+                    update_state(*op);
+                    clear_depth_buffer();
+                }
                 break;
             case graphics_operation::ClearStencilBuffer:
-                clear_stencil_buffer();
+                for (auto op = opBatch.cbegin(); op != opBatch.cend(); ++op)
+                {
+                    update_state(*op);
+                    clear_stencil_buffer();
+                }
                 break;
             case graphics_operation::EnableStencilTest:
                 enable_stencil_test();
@@ -3500,11 +3514,50 @@ namespace neogfx
             draw_scene_background(program, transformation);
         draw_scene_lights_and_shadows(program, sceneBuffer, aFirst, tRanges, aModelTableBase);
 
+        // meshes drawn in the same state as the mesh before them (untextured, without per-mesh shader state of their own: their colour
+        // is in their vertices and their transformation in the model table) set no state up again: they are drawn by the draw call
+        // alone, one draw call for those whose indices follow on from each other's
+        auto const same_state = [&](mesh_drawable const& aPrevious, mesh_drawable const& aNext)
+        {
+            auto const& previous = *aPrevious.renderer;
+            auto const& next = *aNext.renderer;
+            auto const plain = [&](game::mesh_renderer const& aRenderer)
+            {
+                auto const& material = aRenderer.material;
+                return !aRenderer.filter && !material.gradient && !patch_drawable::has_texture(aRenderer, material) && !material.shaderEffect &&
+                    (!material.pbr || (!material.pbr->metallicRoughnessTexture && !material.pbr->normalTexture && !material.pbr->occlusionTexture &&
+                        !material.pbr->emissiveTexture));
+            };
+            return !gradient_set() && plain(previous) && plain(next) && previous.depthTest == next.depthTest &&
+                previous.material.pbr == next.material.pbr && previous.material.shaderEffectGain == next.material.shaderEffectGain;
+        };
+        mesh_drawable const* stateOf = nullptr;
+        std::optional<std::pair<std::uint32_t, std::uint32_t>> pending;
+        auto const draw_pending = [&]()
+        {
+            if (pending)
+                graphics_backend().draw_elements(gpu_primitive::Triangles, pending->first, pending->second - pending->first);
+            pending = std::nullopt;
+        };
+
         for (auto md = aFirst; md != aLast; ++md)
         {
             auto const& range = tRanges[static_cast<std::size_t>(md - aFirst)];
             if (range == std::nullopt)
                 continue;
+            if (stateOf != nullptr && same_state(*stateOf, *md))
+            {
+                if (pending && pending->second == range->indexStart)
+                    pending->second = range->indexEnd;
+                else
+                {
+                    draw_pending();
+                    pending = std::make_pair(range->indexStart, range->indexEnd);
+                }
+                continue;
+            }
+            draw_pending();
+            stateOf = nullptr;
             auto& meshDrawable = *md;
             auto& meshRenderer = *meshDrawable.renderer;
             auto const& mesh = mesh_of(meshDrawable);
@@ -3662,7 +3715,9 @@ namespace neogfx
             sceneBuffer.draw(*this, program, transformation, range->indexStart, range->indexEnd - range->indexStart);
 
             disable_sample_shading();
+            stateOf = &meshDrawable;
         }
+        draw_pending();
 
         pbrShader.clear_pbr();
         for (auto const* texture : pbrTextures)
@@ -3694,8 +3749,11 @@ namespace neogfx
         // light casting shadows; and each view's depth bias (in its lookup matrix, see below)
         thread_local std::vector<mat44> tViews;
         thread_local std::vector<scalar> tDepthBiases;
+        // (a point light's views: where it is and how far it reaches)
+        thread_local std::vector<std::optional<std::pair<vec3, scalar>>> tReaches;
         tViews.assign(scene_shadows::Cascades, mat44::identity());
         tDepthBiases.assign(scene_shadows::Cascades, 0.0);
+        tReaches.assign(scene_shadows::Cascades, std::nullopt);
         std::uint32_t directionalViews = 0u;
         vec4 directionalTexels;
         vec3 sceneCentre;
@@ -3755,6 +3813,7 @@ namespace neogfx
                     static vec3 const ups[] = { { 0.0, 1.0, 0.0 }, { 0.0, 1.0, 0.0 }, { 0.0, 0.0, 1.0 }, { 0.0, 0.0, 1.0 }, { 0.0, 1.0, 0.0 }, { 0.0, 1.0, 0.0 } };
                     for (std::uint32_t face = 0u; face < 6u; ++face)
                         tViews[static_cast<std::size_t>(firstView) + face] = projection * scene_shadows::look_at(position, position + directions[face], ups[face]);
+                    tReaches.resize(tViews.size(), std::make_pair(position, std::max(zFar, zNear * 2.0)));
                 }
                 lights.data()[lightIndex * 2u] = vec4{ position.x, position.y, position.z, firstView }.as<float>();
                 lights.data()[lightIndex * 2u + 1u] = vec4{ light.radiance.x, light.radiance.y, light.radiance.z, light.range }.as<float>();
@@ -3792,8 +3851,68 @@ namespace neogfx
                 static_cast<float>(*material.pbr->alphaCutoff), material.pbr->wrapS, material.pbr->wrapT);
         }
 
+        // the shadow casters: the meshes each view draws, those that can cast a shadow into it (whose bounds meet the view's sides
+        // and, a point light's, its reach); all of them for a mesh whose bounds aren't known (skinned, animated or a rigid body)
+        thread_local std::vector<std::uint8_t> tCasters;
+        tCasters.assign(tViews.size() * aMeshes.size(), 1u);
+        {
+            thread_local std::vector<std::array<vec4, 4>> tSides;
+            tSides.resize(tViews.size());
+            for (std::size_t view = 0u; view < tViews.size(); ++view)
+            {
+                auto const& m = tViews[view];
+                auto const row = [&](std::uint32_t r) { return vec4{ m[0][r], m[1][r], m[2][r], m[3][r] }; };
+                tSides[view] = { row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1) };
+            }
+            tReaches.resize(tViews.size());
+            auto const* rigidBodies = iEcs != nullptr ? &iEcs->component<game::rigid_body>() : nullptr;
+            for (std::size_t meshIndex = 0u; meshIndex < aMeshes.size(); ++meshIndex)
+            {
+                if (!aMeshes[meshIndex])
+                    continue;
+                auto const& drawable = aDrawables[meshIndex];
+                if (drawable.model == nullptr || !drawable.model->joints.empty() || drawable.animationFilter != nullptr ||
+                    (rigidBodies != nullptr && rigidBodies->has_entity_record_no_lock(drawable.entity)))
+                    continue;
+                auto const& mesh = drawable.meshFilter->mesh != std::nullopt ? *drawable.meshFilter->mesh : *drawable.meshFilter->sharedMesh;
+                if (mesh.vertices.empty())
+                    continue;
+                // its bounds (a sphere about its box), where it is drawn: as the model matrices (see draw_entities) and cached vertices
+                // (see draw_scene_meshes)
+                auto matrix = drawable.model->matrix;
+                if (drawable.meshFilter->transformation)
+                    matrix = *drawable.meshFilter->transformation * matrix;
+                vec3 low, high;
+                bool first = true;
+                for (auto const& v : mesh.vertices)
+                {
+                    auto const p = (matrix * (drawable.transformation ? *drawable.transformation * v : v)).as<scalar>();
+                    low = first ? p : low.min(p);
+                    high = first ? p : high.max(p);
+                    first = false;
+                }
+                auto const centre = (low + high) / 2.0 + originOffset;
+                auto const radius = (high - low).magnitude() / 2.0;
+                for (std::size_t view = 0u; view < tViews.size(); ++view)
+                {
+                    bool casts = true;
+                    if (tReaches[view])
+                        casts = (centre - tReaches[view]->first).magnitude() <= tReaches[view]->second + radius;
+                    for (auto const& side : tSides[view])
+                    {
+                        if (!casts)
+                            break;
+                        vec3 const normal{ side.x, side.y, side.z };
+                        auto const length = normal.magnitude();
+                        casts = length <= 0.0 || (normal.dot(centre) + side.w) / length >= -radius;
+                    }
+                    tCasters[view * aMeshes.size() + meshIndex] = casts ? 1u : 0u;
+                }
+            }
+        }
+
         // the shadow maps: depth only, drawn with their own program into the atlas
-        graphics_backend().draw_scene_shadow_maps(aProgram, aSceneBuffer, tViews, directionalViews, aMeshes, tAlphaTests, aModelTableBase);
+        graphics_backend().draw_scene_shadow_maps(aProgram, aSceneBuffer, tViews, directionalViews, aMeshes, tAlphaTests, tCasters, aModelTableBase);
 
         // the lookup matrices: clip space to [0, 1], less the view's depth bias
         scoped_lock_ssbo<mat4f> matrices{ aProgram.shadow_matrices(), static_cast<std::uint32_t>(tViews.size()) };

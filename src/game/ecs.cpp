@@ -19,9 +19,6 @@
 
 #include <neogfx/neogfx.hpp>
 
-#include <mutex>
-#include <unordered_map>
-
 #include <neogfx/gfx/i_rendering_engine.hpp>
 #include <neogfx/game/ecs.hpp>
 #include <neogfx/game/simple_physics.hpp>
@@ -36,26 +33,11 @@ namespace neogfx
 {
     namespace game
     {
-        namespace
-        {
-            std::mutex& vertex_providers_mutex()
-            {
-                static std::mutex sMutex;
-                return sMutex;
-            }
-
-            std::unordered_map<i_ecs const*, i_vertex_provider*>& vertex_providers()
-            {
-                static std::unordered_map<i_ecs const*, i_vertex_provider*> sVertexProviders;
-                return sVertexProviders;
-            }
-        }
-
+        // n.b. kept by the rendering engine, not in a static here: each module (e.g. a plugin) has its own copy of a static and 
+        // an ECS made in one module (e.g. a plugin's canvas) is drawn by another (the app's rendering context)
         i_vertex_provider* cacheable_vertex_provider(i_ecs const& aEcs)
         {
-            std::scoped_lock lock{ vertex_providers_mutex() };
-            auto existing = vertex_providers().find(&aEcs);
-            return existing != vertex_providers().end() ? existing->second : nullptr;
+            return service<i_rendering_engine>().vertex_provider(aEcs);
         }
 
         // n.b. only entities with a model_transformation component use the cache (see native_rendering_context::draw_entities)
@@ -64,16 +46,12 @@ namespace neogfx
             iCacheable{ true }
         {
             service<i_rendering_engine>().allocate_vertex_buffer(*this, vertex_buffer_type::DefaultECS);
-            std::scoped_lock lock{ vertex_providers_mutex() };
-            vertex_providers()[this] = this;
+            service<i_rendering_engine>().set_vertex_provider(*this, this);
         }
 
         ecs::~ecs()
         {
-            {
-                std::scoped_lock lock{ vertex_providers_mutex() };
-                vertex_providers().erase(this);
-            }
+            service<i_rendering_engine>().set_vertex_provider(*this, nullptr);
             service<i_rendering_engine>().deallocate_vertex_buffer(*this);
         }
 

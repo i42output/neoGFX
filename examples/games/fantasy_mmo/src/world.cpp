@@ -50,7 +50,16 @@ namespace fantasy_mmo
             auto const& m = *worldTransforms[aNode];
             return vec3{ m[3][0], m[3][1], m[3][2] };
         };
+        // (the zones in the order of the scene's root nodes, then any others)
+        std::vector<sg::index> order;
+        if (scene != sg::invalid_index)
+            for (auto root : model.scene(scene).nodes())
+                if (root < model.node_count())
+                    order.push_back(root);
         for (sg::index n = 0u; n < model.node_count(); ++n)
+            if (std::find(order.begin(), order.end(), n) == order.end())
+                order.push_back(n);
+        for (sg::index n : order)
         {
             auto const position = position_of(n);
             if (!position)
@@ -59,8 +68,14 @@ namespace fantasy_mmo
             {
                 if (component.name() == "zone")
                 {
-                    iZoneName = component.text("name", iZoneName);
-                    iPvpRule = component.text("pvp");
+                    zone z{ component.text("name", "Zone " + std::to_string(iZones.size() + 1u)), component.text("pvp") };
+                    auto const extents = component.numbers("extents");
+                    if (extents.size() == 3u)
+                    {
+                        vec3 const half{ extents[0] / 2.0, extents[1] / 2.0, extents[2] / 2.0 };
+                        z.bounds.emplace(*position - half, *position + half);
+                    }
+                    iZones.push_back(z);
                 }
                 else if (component.name() == "safe_zone")
                 {
@@ -102,10 +117,31 @@ namespace fantasy_mmo
     {
         iHero = hero{};
         iHero.cls = aClass;
+        iHeroZone = std::nullopt; // (back to the first zone)
         spawn_hero();
         for (auto& m : iMonsters)
             if (m.state == monster_state::Chase)
                 m.state = monster_state::Return;
+    }
+
+    std::optional<std::size_t> world::zone_at(vec3 const& aPoint) const
+    {
+        for (std::size_t z = 0u; z < iZones.size(); ++z)
+            if (iZones[z].contains(aPoint + vec3{ 0.0, 0.1, 0.0 }))
+                return z;
+        return {};
+    }
+
+    std::string const& world::zone_name() const
+    {
+        static std::string const sWilds = "The Wilds";
+        return iHeroZone ? iZones[*iHeroZone].name : sWilds;
+    }
+
+    std::string const& world::pvp_rule() const
+    {
+        static std::string const sNone;
+        return iHeroZone ? iZones[*iHeroZone].pvp : sNone;
     }
 
     bool world::in_safe_zone(vec3 const& aPoint) const
@@ -133,14 +169,30 @@ namespace fantasy_mmo
 
     void world::spawn_hero()
     {
-        auto const points = iLevel.spawn_points();
         auto& h = iHero;
+        // (at a spawn point in the zone it is in (it died there), if that has any, else in the first zone (where heroes start), 
+        // else anywhere)
+        auto const all = iLevel.spawn_points();
+        auto in_zone = [&](std::optional<std::size_t> aZone)
+        {
+            std::vector<neogames::scene::spawn_point> result;
+            for (auto const& p : all)
+                if (aZone && zone_at(p.position) == aZone)
+                    result.push_back(p);
+            return result;
+        };
+        auto points = in_zone(iHeroZone);
+        if (points.empty())
+            points = in_zone(iZones.empty() ? std::optional<std::size_t>{} : std::optional<std::size_t>{ 0u });
+        if (points.empty())
+            points = all;
         if (!points.empty())
         {
             auto const& p = points[std::uniform_int_distribution<std::size_t>{ 0u, points.size() - 1u }(iRandom)];
             h.feet = p.position;
             h.yaw = p.yaw;
         }
+        iHeroZone = zone_at(h.feet);
         h.hp = max_hp(h.cls, h.level);
         h.mp = max_mp(h.cls, h.level);
         h.velocity = vec3{};
@@ -248,6 +300,15 @@ namespace fantasy_mmo
 
         for (auto& m : iMonsters)
             think(m, aDelta);
+
+        // walking into another zone
+        if (h.alive())
+            if (auto const now = zone_at(h.feet); now != iHeroZone)
+            {
+                iHeroZone = now;
+                if (now)
+                    add_event(event{ event::kind::Message, h.feet, h.feet, 0, visual::Slash, true, "Entering " + iZones[*now].name });
+            }
     }
 
     void world::walk(vec3& aFeet, bool& aGrounded, scalar& aFall, vec3 aWish, scalar aSpeed, scalar aRadius, scalar aHeight, scalar aDelta, bool aAvoidSafeZones)

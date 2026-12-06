@@ -3086,7 +3086,7 @@ namespace neogfx
     void d3d12_graphics_backend::draw_scene_shadow_maps(i_standard_shader_program& aProgram, native_scene_buffer& aSceneBuffer,
         std::vector<mat44> const& aViews, std::uint32_t aDirectionalViews,
         std::vector<std::optional<gpu_mesh_range>> const& aMeshes, std::vector<std::optional<scene_shadow_alpha_test>> const& aAlphaTests,
-        std::uint32_t aModelTableBase)
+        std::vector<std::uint8_t> const& aCasters, std::uint32_t aModelTableBase)
     {
         auto& resources = shadows(aProgram);
         if (resources.failed)
@@ -3169,7 +3169,7 @@ namespace neogfx
             for (std::size_t meshIndex = 0u; meshIndex < aMeshes.size(); ++meshIndex)
             {
                 auto const& mesh = aMeshes[meshIndex];
-                if (!mesh)
+                if (!mesh || aCasters[view * aMeshes.size() + meshIndex] == 0u)
                     continue;
                 auto const& alphaTest = aAlphaTests[meshIndex];
                 parameters.alphaTest = alphaTest ? 1 : 0;

@@ -23,6 +23,8 @@
 
 #include <set>
 #include <map>
+#include <mutex>
+#include <unordered_map>
 
 #include <neogfx/gui/widget/timer.hpp>
 #include <neogfx/gfx/i_rendering_engine.hpp>
@@ -137,6 +139,8 @@ namespace neogfx
         i_vertex_buffer& vertex_buffer(i_vertex_provider& aProvider) override;
         void execute_vertex_buffers() override;
         void clear_non_cacheable_vertex_buffers() override;
+        i_vertex_provider* vertex_provider(neolib::ecs::i_ecs const& aEcs) const override;
+        void set_vertex_provider(neolib::ecs::i_ecs const& aEcs, i_vertex_provider* aProvider) override;
     public:
         i_ping_pong_buffer& ping_pong_buffer1(const size& aExtents, size& aPreviousExtents, texture_sampling aSampling = texture_sampling::Multisample) override;
         i_ping_pong_buffer& ping_pong_buffer2(const size& aExtents, size& aPreviousExtents, texture_sampling aSampling = texture_sampling::Multisample) override;
@@ -185,6 +189,8 @@ namespace neogfx
         typedef std::unordered_map<i_vertex_provider*, native_vertex_buffer<>> vertex_buffers_map;
         mutable vertex_buffers_map iVertexBuffers;
         mutable std::optional<vertex_buffers_map::iterator> iLastVertexBufferUsed;
+        mutable std::mutex iVertexProvidersMutex; // (an ECS may be made or destroyed on any thread)
+        std::unordered_map<neolib::ecs::i_ecs const*, i_vertex_provider*> iVertexProviders;
         std::map<std::chrono::milliseconds, neogfx::frame_counter> iFrameCounters;
         mutable std::optional<ping_pong_buffers_t> iPingPongBuffer1s;
         mutable std::optional<ping_pong_buffers_t> iPingPongBuffer2s;

@@ -520,10 +520,14 @@ namespace neogfx::game
         ecs().component<mesh_filter>();
         ecs().component<mesh_renderer>();
         ecs().component<mesh_render_cache>();
-        iSink += RenderingEntities([this](i_graphics_context&, std::int32_t aLayer)
+        iSink += RenderingEntities([this](i_graphics_context& aGc, std::int32_t aLayer)
         {
             if (aLayer == 0)
             {
+                // the shader program's scene state (lights, shadows, camera, background), set by update_entities, is read when queued
+                // drawing is done, so what is already queued (e.g. another canvas's scene, in the same window) is drawn first, in its
+                // own canvas's state
+                aGc.flush();
                 // animation is sampled now, as the frame is rendered, rather than when a timer happened to fire
                 Animating();
                 advance_animation();
@@ -1117,6 +1121,34 @@ namespace neogfx::game
         }
         iLastCameraWorld = cameraWorld;
         iLastProjection = projection;
+        // the point lights that can light what is in view: those whose reach (range) meets the view (a light beyond it lights
+        // nothing that can be seen, and its shadows (six shadow maps) are the costliest thing drawn)
+        {
+            auto& vertexShader = service<i_rendering_engine>().default_shader_program().standard_vertex_shader();
+            thread_local std::vector<scene_point_light> tInView;
+            tInView.clear();
+            mat44 const clip = projection * inverse(cameraWorld);
+            vec3 const eye{ cameraWorld[3][0], cameraWorld[3][1], cameraWorld[3][2] };
+            vec3 const forward = -vec3{ cameraWorld[2][0], cameraWorld[2][1], cameraWorld[2][2] }.normalized();
+            auto const row = [&](std::uint32_t r) { return vec4{ clip[0][r], clip[1][r], clip[2][r], clip[3][r] }; };
+            vec4 const sides[] = { row(3) + row(0), row(3) - row(0), row(3) + row(1), row(3) - row(1) };
+            for (auto const& light : vertexShader.scene_point_lights())
+            {
+                bool inView = light.range <= 0.0 || (light.position - eye).dot(forward) >= -light.range;
+                for (auto const& side : sides)
+                {
+                    if (!inView)
+                        break;
+                    vec3 const normal{ side.x, side.y, side.z };
+                    auto const length = normal.magnitude();
+                    inView = length <= 0.0 || light.range <= 0.0 || (normal.dot(light.position) + side.w) / length >= -light.range;
+                }
+                if (inView)
+                    tInView.push_back(light);
+            }
+            if (tInView.size() != vertexShader.scene_point_lights().size())
+                vertexShader.set_scene_point_lights(tInView);
+        }
         if (iLighting && iLightingModel == scene_lighting::PhysicallyBased && iShadows && iBounds)
             service<i_rendering_engine>().default_shader_program().pbr_shader().set_pbr_shadows(
                 shadow_bounds(centre, radius * 1.1 /* (room for animation) */, cameraWorld, projection, iShadowAlgorithm, iShadowDistance));

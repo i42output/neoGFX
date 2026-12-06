@@ -20,10 +20,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <map>
 #include <numbers>
+#include <sstream>
 
 #include <neogfx/hid/i_keyboard.hpp>
+#include <neogfx/gui/window/i_window.hpp>
 #include <neogfx/gfx/i_graphics_context.hpp>
 #include <neogfx/gfx/text/font.hpp>
 #include <neogfx/game/scene_components.hpp>
@@ -121,7 +124,16 @@ namespace fantasy_mmo
         // the world is stepped as each frame is rendered; the timer just requests frames
         iLastTick = std::chrono::steady_clock::now();
         Animating([this]() { tick(); });
-        Painted([this](neogfx::i_graphics_context& aGc) { paint_hud(aGc); });
+        Painted([this](neogfx::i_graphics_context& aGc)
+        {
+            auto const start = std::chrono::steady_clock::now();
+            if (iHudShown)
+                paint_hud(aGc);
+            auto const hudMs = std::chrono::duration<scalar, std::milli>(std::chrono::steady_clock::now() - start).count();
+            iHudMs = iHudMs == 0.0 ? hudMs : iHudMs * 0.95 + hudMs * 0.05;
+            if (iStatistics)
+                paint_statistics(aGc);
+        });
         iFrameTimer.emplace(*this, [this](neogfx::widget_timer& aTimer)
         {
             aTimer.again();
@@ -143,6 +155,11 @@ namespace fantasy_mmo
         auto& g = *iGraph;
         if (g.active_scene() == sg::invalid_index)
             g.add_scene("zone", {});
+        for (auto root : g.scene(g.active_scene()).nodes())
+            iZoneRoots.push_back(root);
+        for (sg::index n = 0u; n < g.node_count(); ++n)
+            if (g.node(n).has_light() && g.node(n).light() < g.light_count() && g.light(g.node(n).light()).type() != sg::light_type::Directional)
+                iPointLightNodes.emplace_back(n, g.node(n).light());
         vec4 const identity{ 0.0, 0.0, 0.0, 1.0 };
         vec3 const unit{ 1.0, 1.0, 1.0 };
         auto const skin = g.add_box(unit, color{ 0xE0, 0xB8, 0x98 }, "skin");
@@ -184,11 +201,48 @@ namespace fantasy_mmo
     void zone_view::tick()
     {
         auto const now = std::chrono::steady_clock::now();
-        auto const delta = std::min(std::chrono::duration<scalar>(now - iLastTick).count(), 0.05);
+        auto const frame = std::chrono::duration<scalar>(now - iLastTick).count();
+        auto const delta = std::min(frame, 0.05);
         iLastTick = now;
         iHelpFor = std::max(iHelpFor - delta, 0.0);
         iWorld.step(delta, read_input(delta));
+        if (iZonesShown == 1 && iWorld.hero_zone() != iShownZone)
+            apply_visibility();
         pose();
+        auto const smooth = [](scalar& aAverage, scalar aSample) { aAverage = aAverage == 0.0 ? aSample : aAverage * 0.95 + aSample * 0.05; };
+        smooth(iFrameMs, frame * 1000.0);
+        smooth(iTickMs, std::chrono::duration<scalar, std::milli>(std::chrono::steady_clock::now() - now).count());
+    }
+
+    void zone_view::apply_visibility()
+    {
+        auto& g = *iGraph;
+        auto& roots = g.scene(g.active_scene()).nodes();
+        roots.clear();
+        // (a zone root is the hero's zone's if its zone is: zones are numbered in the order of the roots with zone components)
+        iShownZone = iWorld.hero_zone();
+        std::size_t zone = 0u;
+        for (auto root : iZoneRoots)
+        {
+            bool const isZone = neogfx::game::find_scene_component(g.node(root), "zone").has_value();
+            if (iZonesShown == 0 || (iZonesShown == 1 && (!isZone || zone == iShownZone)))
+                roots.push_back(root);
+            if (isZone)
+                ++zone;
+        }
+        roots.push_back(iHeroNode);
+        if (iMonstersShown)
+            for (auto node : iMonsterNodes)
+                roots.push_back(node);
+        update();
+    }
+
+    void zone_view::set_point_lights(bool aOn)
+    {
+        iPointLights = aOn;
+        for (auto const& [node, light] : iPointLightNodes)
+            iGraph->node(node).set_light(aOn ? light : sg::invalid_index);
+        update();
     }
 
     world::input zone_view::read_input(scalar aDelta)
@@ -249,6 +303,45 @@ namespace fantasy_mmo
         {
             auto const next = static_cast<hero_class>((static_cast<int>(iWorld.player().cls) + 1) % static_cast<int>(hero_class::COUNT));
             iWorld.change_class(next);
+        }
+        // the features turned on and off (to find what a frame spends its time on)
+        if (pressed(8u, neogfx::ScanCode_F3))
+            iStatistics = !iStatistics;
+        if (pressed(9u, neogfx::ScanCode_F4))
+        {
+            iShadowMode = (iShadowMode + 1) % 3;
+            set_shadows(iShadowMode != 2);
+            set_shadow_algorithm(iShadowMode == 0 ? neogfx::game::scene_shadow_algorithm::Cascaded : neogfx::game::scene_shadow_algorithm::Scene);
+        }
+        if (pressed(10u, neogfx::ScanCode_F5))
+            set_point_lights(!iPointLights);
+        if (pressed(11u, neogfx::ScanCode_F6))
+        {
+            iPhysicallyBased = !iPhysicallyBased;
+            set_lighting_model(iPhysicallyBased ? neogfx::scene_lighting::PhysicallyBased : neogfx::scene_lighting::PerVertex);
+        }
+        if (pressed(12u, neogfx::ScanCode_F7))
+        {
+            iSkyShown = !iSkyShown;
+            if (!iSkyShown)
+            {
+                iHiddenSky = std::make_pair(environment_background(), environment_background_blur());
+                set_environment_background(std::nullopt);
+            }
+            else if (iHiddenSky)
+                set_environment_background(iHiddenSky->first, iHiddenSky->second);
+        }
+        if (pressed(13u, neogfx::ScanCode_F8))
+            iHudShown = !iHudShown;
+        if (pressed(14u, neogfx::ScanCode_F9))
+        {
+            iMonstersShown = !iMonstersShown;
+            apply_visibility();
+        }
+        if (pressed(15u, neogfx::ScanCode_F11))
+        {
+            iZonesShown = (iZonesShown + 1) % 3;
+            apply_visibility();
         }
         return input;
     }
@@ -352,8 +445,9 @@ namespace fantasy_mmo
 
     bool zone_view::mouse_wheel_scrolled(neogfx::mouse_wheel aWheel, const point&, neogfx::delta aDelta, neogfx::key_modifier)
     {
+        // (the delta is in wheel units: 120 a notch (finer on a high resolution wheel or a touchpad))
         if (aWheel == neogfx::mouse_wheel::Vertical)
-            iCameraDistance = std::clamp(iCameraDistance * std::pow(0.88, aDelta.dy), 6.0, 45.0);
+            iCameraDistance = std::clamp(iCameraDistance * std::pow(0.88, aDelta.dy / 120.0), 6.0, 45.0);
         return true;
     }
 
@@ -377,14 +471,14 @@ namespace fantasy_mmo
         enum class align { Left, Centre, Right };
         auto text = [&](std::string const& aText, neogfx::font const& aFont, color const& aColor, scalar aX, scalar aY, align aAlign = align::Left)
         {
-            neogfx::string const label{ aText };
-            auto const extents = aGc.text_extent(label, aFont);
+            auto const& label = shaped(aGc, aText, aFont);
+            auto const extents = aGc.glyph_text_extent(label);
             auto x = aX;
             if (aAlign == align::Centre)
                 x -= extents.cx / 2.0;
             else if (aAlign == align::Right)
                 x -= extents.cx;
-            aGc.draw_text(point{ x, aY }, label, aFont, neogfx::text_format{ aColor, neogfx::text_effect{ neogfx::text_effect_type::Outline, color::Black, 2.0 } });
+            aGc.draw_glyph_text(point{ x, aY }, label, neogfx::text_format{ aColor, neogfx::text_effect{ neogfx::text_effect_type::Outline, color::Black, 2.0 } });
             return extents;
         };
         auto bar = [&](point const& aAt, scalar aWidth, scalar aHeight, scalar aFraction, color const& aColor)
@@ -404,7 +498,7 @@ namespace fantasy_mmo
                     aGc.draw_line(*p0, *p1, neogfx::pen{ aColor, aWidth });
             }
         };
-        auto const lineHeight = aGc.text_extent(neogfx::string{ "0" }, font).cy;
+        auto const lineHeight = aGc.glyph_text_extent(shaped(aGc, "0", font)).cy;
         auto const& h = iWorld.player();
         auto const& cls = class_info(h.cls);
 
@@ -523,6 +617,58 @@ namespace fantasy_mmo
             text("click a monster to attack it, the ground to walk there   W/A/S/D move   1-4 abilities (at the cursor)   Tab next target   Esc clear",
                 font, color::White.with_alpha(alpha), w / 2.0, margin + 96.0, align::Centre);
             text("Q/E or middle drag turn   wheel zoom   F2 change class (Warrior, Mage, Ranger)   F1 help", font, color::White.with_alpha(alpha), w / 2.0, margin + 96.0 - lineHeight * 1.3, align::Centre);
+            text("F3 statistics   F4 shadows   F5 point lights   F6 PBR   F7 sky   F8 HUD   F9 monsters   F11 zones", font, color::White.with_alpha(alpha), w / 2.0, margin + 96.0 - lineHeight * 2.6, align::Centre);
+        }
+    }
+
+    neogfx::glyph_text const& zone_view::shaped(neogfx::i_graphics_context& aGc, std::string const& aText, neogfx::font const& aFont) const
+    {
+        // (the HUD's fonts differ only in size; what changes (e.g. numbers) is shaped again, so the cache is emptied when it grows)
+        auto const key = std::make_pair(aText, aFont.size());
+        auto existing = iShaped.find(key);
+        if (existing != iShaped.end())
+            return existing->second;
+        if (iShaped.size() > 512u)
+            iShaped.clear();
+        return iShaped.emplace(key, aGc.to_glyph_text(neogfx::string{ aText }, aFont)).first->second;
+    }
+
+    // the frame rate and times, and which features are on (plain text: no outline, as it shouldn't cost much itself)
+    void zone_view::paint_statistics(neogfx::i_graphics_context& aGc) const
+    {
+        auto const area = client_rect();
+        neogfx::font const font{ neogfx::font{}, neogfx::font_style::Bold, 12.0 };
+        auto const lineHeight = aGc.glyph_text_extent(shaped(aGc, "0", font)).cy;
+        auto const on = [](bool aOn) { return aOn ? "on" : "off"; };
+        auto const number = [](scalar aValue, int aDecimals)
+        {
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(aDecimals) << aValue;
+            return oss.str();
+        };
+        auto const& window = root();
+        std::vector<std::string> const lines = {
+            "FPS " + number(window.fps(), 1) + " (rendering alone: " + number(window.potential_fps(), 1) + ")",
+            "frame " + number(iFrameMs, 2) + " ms   world step " + number(iTickMs, 2) + " ms   HUD (queued) " + number(iHudMs, 2) + " ms   view " +
+                std::to_string(static_cast<int>(window.device_metrics().horizontal_dpi() / 96.0 * area.width())) + " x " +
+                std::to_string(static_cast<int>(window.device_metrics().vertical_dpi() / 96.0 * area.height())) + " px",
+            std::string{ "F4 shadows " } + (iShadowMode == 0 ? "cascaded" : iShadowMode == 1 ? "one map" : "off") + "   F5 point lights " + on(iPointLights) +
+                " (" + std::to_string(iPointLightNodes.size()) + ")   F6 PBR " + on(iPhysicallyBased),
+            std::string{ "F7 sky " } + on(iSkyShown) + "   F8 HUD " + on(iHudShown) + "   F9 monsters " + on(iMonstersShown) + " (" +
+                std::to_string(iWorld.monsters().size()) + ")   F11 zones " + (iZonesShown == 0 ? "all" : iZonesShown == 1 ? "the hero's" : "none") };
+        scalar width = 0.0;
+        for (auto const& line : lines)
+            width = std::max(width, aGc.text_extent(neogfx::string{ line }, font).cx);
+        // (y up)
+        scalar const margin = 8.0;
+        neogfx::rect const box{ point{ area.width() - width - margin * 3.0, area.height() - lineHeight * lines.size() - margin * 3.0 },
+            neogfx::size{ width + margin * 2.0, lineHeight * lines.size() + margin * 2.0 } };
+        aGc.fill_rect(box, color{ 0x00, 0x00, 0x00, 0xB0 });
+        scalar y = box.bottom() - margin - lineHeight;
+        for (auto const& line : lines)
+        {
+            aGc.draw_text(point{ box.x + margin, y }, neogfx::string{ line }, font, neogfx::text_format{ color::White });
+            y -= lineHeight;
         }
     }
 }

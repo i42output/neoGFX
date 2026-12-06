@@ -37,9 +37,11 @@ namespace fantasy_mmo
     using neogfx::vec3;
     using neogfx::scalar;
 
-    // A zone (a level, as edited in Design Studio: its colliders, its players' spawn points, its monster_spawn and safe_zone
-    // components and its zone component) and what is in it: the hero and the monsters. The simulation, without drawing (the view
-    // draws it; a server will run it, with a hero for each player).
+    // The world (a level, as edited in Design Studio: its colliders, its players' spawn points, its monster_spawn and safe_zone
+    // components) and what is in it: the hero and the monsters. The world is made of zones, side by side, each a root node of the
+    // level's scene with a zone component (its name, its PvP rule and its extents: a box centred on the node); a hero walks from
+    // one into another. A hero starts at a spawn point in the first zone and, when it dies, comes back at one in the zone it died
+    // in, if that has any. The simulation, without drawing (the view draws it; a server will run it, with a hero for each player).
     class world
     {
     public:
@@ -101,6 +103,17 @@ namespace fantasy_mmo
             scalar respawnIn = 0.0;                 // dead while positive
             bool alive() const { return respawnIn <= 0.0; }
         };
+        struct zone
+        {
+            std::string name;
+            std::string pvp;                        // e.g. "outside_safe_zones"
+            std::optional<std::pair<vec3, vec3>> bounds;    // (none: everywhere)
+            bool contains(vec3 const& aPoint) const
+            {
+                return !bounds || (aPoint.x >= bounds->first.x && aPoint.x <= bounds->second.x && aPoint.z >= bounds->first.z && 
+                    aPoint.z <= bounds->second.z && aPoint.y >= bounds->first.y && aPoint.y <= bounds->second.y);
+            }
+        };
         struct safe_zone
         {
             vec3 min;
@@ -134,8 +147,12 @@ namespace fantasy_mmo
         hero const& player() const { return iHero; }
         std::vector<monster> const& monsters() const { return iMonsters; }
         std::deque<event> const& events() const { return iEvents; }
-        std::string const& zone_name() const { return iZoneName; }
-        std::string const& pvp_rule() const { return iPvpRule; }
+        std::vector<zone> const& zones() const { return iZones; }
+        std::optional<std::size_t> zone_at(vec3 const& aPoint) const; // (the first zone containing it)
+        std::optional<std::size_t> hero_zone() const { return iHeroZone; }
+        // the hero's zone's name and PvP rule
+        std::string const& zone_name() const;
+        std::string const& pvp_rule() const;
         bool in_safe_zone(vec3 const& aPoint) const;
         // the reason an ability can't be used now (empty if it can)
         std::string cannot_use(std::size_t aAbility, std::optional<vec3> const& aCursor = {}) const;
@@ -166,10 +183,10 @@ namespace fantasy_mmo
         scalar iRepathIn = 0.0;
         scalar iHeroFall = 0.0;
         std::vector<monster> iMonsters;
+        std::vector<zone> iZones;
+        std::optional<std::size_t> iHeroZone;
         std::vector<safe_zone> iSafeZones;
         std::deque<event> iEvents;
-        std::string iZoneName = "Zone";
-        std::string iPvpRule;
         int iKills = 0;
         std::mt19937 iRandom;
     };

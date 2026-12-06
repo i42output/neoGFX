@@ -21,6 +21,7 @@
 #include <neogfx/neogfx.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <functional>
@@ -41,6 +42,7 @@
 #include <neogfx/gui/window/window.hpp>
 #include <neogfx/gui/widget/toolbar.hpp>
 #include <neogfx/gui/widget/splitter.hpp>
+#include "editor_panels.hpp"
 #include <neogfx/gui/widget/tree_view.hpp>
 #include <neogfx/gui/widget/item_model.hpp>
 #include <neogfx/gui/widget/item_presentation_model.hpp>
@@ -58,6 +60,15 @@
 #include <neogfx/support/file/gfx/gltf.hpp>
 #include <neogfx/game/scene_graph_canvas.hpp>
 #include <neogfx/game/scene_components.hpp>
+#include <neogfx/game/ecs.hpp>
+#include <neogfx/game/ecs_helpers.hpp>
+#include <neogfx/game/renderable_entity_archetype.hpp>
+#include <neogfx/game/mesh_renderer.hpp>
+#include <neogfx/game/mesh_filter.hpp>
+#include <neogfx/game/mesh_render_cache.hpp>
+#include <neogfx/game/model_transformation.hpp>
+#include <neogfx/app/settings.hpp>
+#include <neogfx/tools/DesignStudio/settings.hpp>
 #include <neogfx/tools/DesignStudio/i_element.hpp>
 #include <neogfx/tools/DesignStudio/i_element_library.hpp>
 #include <neogfx/tools/DesignStudio/i_project.hpp>
@@ -308,6 +319,138 @@ namespace neogfx::DesignStudio
             return aPoint;
         }
 
+        // The grid on the ground (y = 0) as seen from aEye, looking at something aDistance away: what of it is in view (aView: the
+        // directions of rays through the view's edges), out to where it fades away (beyond what is looked at). Its spacing is aStep
+        // times a power of ten that grows with the camera's height and with how far it looks (so its lines are never too dense); a
+        // line fades in as the spacing it belongs to grows (every tenth line belongs to the next, so
+        // thickens and brightens into a major line) and fades out with distance. The lines are flat quads, about aPixel wide (world
+        // units per pixel at unit distance), lifted off the ground by enough for the depth buffer (aNear: the near plane) to draw
+        // them over it. They are sorted by opacity into aBands meshes: band b (1 to aBands) is drawn at b / aBands of the full opacity
+        // (band 0, too faint to draw, is left empty).
+        inline std::vector<game::mesh> ground_grid(vec3 const& aEye, scalar aDistance, std::vector<vec3> const& aView, scalar aStep, scalar aPixel, 
+            scalar aNear, std::size_t aBands)
+        {
+            std::vector<game::mesh> result(aBands + 1u);
+            if (aStep <= 0.0 || aBands == 0u)
+                return result;
+            // the spacing: its lines at least about a thirtieth of the camera's height (or of half the distance it looks) apart; v0:
+            // how far beyond that it is (each tenfold coarser spacing adds one)
+            scalar const height = std::max(std::max(std::abs(aEye.y), aDistance * 0.5), 1e-3);
+            scalar const finest = height / 30.0;
+            int const power = std::max(0, static_cast<int>(std::ceil(std::log10(finest / aStep) - 1e-9)));
+            scalar const spacing = aStep * std::pow(10.0, power);
+            scalar const v0 = std::log10(spacing / finest);
+            // how far it reaches (on the ground, from below the camera) before it has faded away
+            scalar const reach = std::min(std::max(spacing * 100.0, aDistance * 2.0), 4000.0);
+            vec3 const below{ aEye.x, 0.0, aEye.z };
+            // the region in view: where the rays meet the ground (or, for those above the horizon, towards where they point)
+            std::optional<std::pair<vec2, vec2>> region;
+            auto include = [&](vec2 const& aPoint)
+            {
+                region = region ? std::make_pair(vec2{ std::min(region->first.x, aPoint.x), std::min(region->first.y, aPoint.y) },
+                    vec2{ std::max(region->second.x, aPoint.x), std::max(region->second.y, aPoint.y) }) : std::make_pair(aPoint, aPoint);
+            };
+            for (auto const& direction : aView)
+            {
+                vec2 offset;
+                if (direction.y * aEye.y < 0.0)
+                {
+                    auto const t = -aEye.y / direction.y;
+                    offset = vec2{ direction.x * t, direction.z * t };
+                }
+                else
+                {
+                    vec2 const horizontal{ direction.x, direction.z };
+                    if (horizontal.magnitude() < 1e-9)
+                        continue;
+                    offset = horizontal.normalized() * reach;
+                }
+                if (offset.magnitude() > reach)
+                    offset = offset.normalized() * reach;
+                include(vec2{ below.x + offset.x, below.z + offset.y });
+            }
+            if (!region)
+                return result;
+            // (the rays only sample the view's edges: a margin for the arcs between them)
+            scalar const margin = reach * 0.1;
+            vec2 const low{ std::max(region->first.x - margin, below.x - reach), std::max(region->first.y - margin, below.z - reach) };
+            vec2 const high{ std::min(region->second.x + margin, below.x + reach), std::min(region->second.y + margin, below.z + reach) };
+            scalar const piece = reach / 24.0;
+            auto add_line = [&](bool aAlongZ, scalar aAt, long long aIndex)
+            {
+                // its opacity (as a fraction of a major line's) and width (pixels) by the spacing it belongs to
+                int const level = aIndex % 100 == 0 ? 2 : aIndex % 10 == 0 ? 1 : 0;
+                scalar const v = v0 + level;
+                scalar const opacity = std::clamp(v / 2.0, 0.0, 1.0);
+                scalar const width = 1.0 + 0.5 * std::clamp(v - 1.0, 0.0, 1.0);
+                if (opacity <= 0.0)
+                    return;
+                // (within reach)
+                scalar const across = aAt - (aAlongZ ? below.x : below.z);
+                if (std::abs(across) >= reach)
+                    return;
+                scalar const chord = std::sqrt(reach * reach - across * across);
+                scalar const centre = aAlongZ ? below.z : below.x;
+                scalar const from = std::max(aAlongZ ? low.y : low.x, centre - chord);
+                scalar const to = std::min(aAlongZ ? high.y : high.x, centre + chord);
+                vec3 const sideways = aAlongZ ? vec3{ 1.0, 0.0, 0.0 } : vec3{ 0.0, 0.0, 1.0 };
+                auto point_at = [&](scalar aAlong) { return aAlongZ ? vec3{ aAt, 0.0, aAlong } : vec3{ aAlong, 0.0, aAt }; };
+                // a corner pair: half a width either side (wider where the line is seen edge on), lifted off the ground
+                auto edge = [&](vec3 const& aPoint, std::array<vec3f, 2>& aCorners)
+                {
+                    auto const toPoint = aPoint - aEye;
+                    auto const distance = std::max(toPoint.magnitude(), 1e-6);
+                    auto const foreshortening = std::sqrt(std::max(0.0, 1.0 - std::pow(sideways.dot(toPoint) / distance, 2.0)));
+                    auto const half = 0.5 * width * aPixel * distance / std::max(foreshortening, 0.25);
+                    auto const lift = 0.001 + 8.0 * distance * distance / (std::max(aNear, 1e-4) * 16777216.0);
+                    auto const lifted = aPoint + vec3{ 0.0, aEye.y >= 0.0 ? lift : -lift, 0.0 };
+                    aCorners[0] = (lifted - sideways * half).as<float>();
+                    aCorners[1] = (lifted + sideways * half).as<float>();
+                };
+                for (scalar a = from; a < to; a += piece)
+                {
+                    scalar const b = std::min(a + piece, to);
+                    auto const middle = point_at((a + b) / 2.0);
+                    auto const ground = std::hypot(middle.x - below.x, middle.z - below.z) / reach;
+                    // (full to 40% of its reach, then fading)
+                    scalar const t = std::clamp((ground - 0.4) / 0.6, 0.0, 1.0);
+                    scalar const fade = 1.0 - t * t * (3.0 - 2.0 * t);
+                    auto const band = static_cast<std::size_t>(std::round(opacity * fade * static_cast<scalar>(aBands)));
+                    if (band == 0u)
+                        continue;
+                    auto& mesh = result[std::min(band, aBands)];
+                    std::array<vec3f, 2> start, end;
+                    edge(point_at(a), start);
+                    edge(point_at(b), end);
+                    // (both windings, seen from either side whatever faces are culled; each its own vertices, so normals calculated from
+                    // the faces don't cancel out)
+                    for (bool back : { false, true })
+                    {
+                        auto const first = static_cast<std::uint32_t>(mesh.vertices.size());
+                        mesh.vertices.push_back(start[0]);
+                        mesh.vertices.push_back(start[1]);
+                        mesh.vertices.push_back(end[1]);
+                        mesh.vertices.push_back(end[0]);
+                        if (!back)
+                        {
+                            mesh.faces.push_back(game::face{ first, first + 1u, first + 2u });
+                            mesh.faces.push_back(game::face{ first, first + 2u, first + 3u });
+                        }
+                        else
+                        {
+                            mesh.faces.push_back(game::face{ first, first + 2u, first + 1u });
+                            mesh.faces.push_back(game::face{ first, first + 3u, first + 2u });
+                        }
+                    }
+                }
+            };
+            for (auto i = static_cast<long long>(std::ceil(low.x / spacing)); i * spacing <= high.x; ++i)
+                add_line(true, static_cast<scalar>(i) * spacing, i);
+            for (auto i = static_cast<long long>(std::ceil(low.y / spacing)); i * spacing <= high.y; ++i)
+                add_line(false, static_cast<scalar>(i) * spacing, i);
+            return result;
+        }
+
         // the distance from a point to a line segment (canvas coordinates)
         inline scalar distance_to_segment(point const& aPoint, point const& aA, point const& aB)
         {
@@ -320,7 +463,10 @@ namespace neogfx::DesignStudio
     }
 
     // The scene editor's view of its scene: a scene_graph_canvas with the editor's own camera (orbit or fly), the left button for
-    // the editor (selection and gizmos: see the On* handlers) and the others for the camera:
+    // the editor (selection and gizmos: see the On* handlers) and the others for the camera. It is shaded physically based, with
+    // shadows, under the default environment (a sky above a ground: see i_pbr_shader::clear_environment), which is also its
+    // background; the grid on the ground (see scene_editing::ground_grid) is drawn with the scene, so what is in front of it hides it,
+    // and in a colour of its own (it only emits light: black, so that the scene's lights and shadows hardly change it).
     //     orbit: right drag orbits, middle (or shift + right) drag pans, wheel dollies, W/A/S/D pan over the ground, Q/E down/up
     //     fly:   right drag looks, W/A/S/D/Q/E move (shift: faster), wheel moves forward
     class scene_viewport : public scene_graph_canvas
@@ -340,6 +486,15 @@ namespace neogfx::DesignStudio
         {
             set_mouse_camera_control(false);
             set_focus_policy(focus_policy::ClickFocus);
+            set_lighting_model(scene_lighting::PhysicallyBased);
+            set_shadows(true);
+            set_shadow_algorithm(game::scene_shadow_algorithm::Cascaded);
+            set_environment_background(pbr_background_source::Prefiltered);
+            iGridSink += EntitiesRendered([this](i_graphics_context& aGc, std::int32_t aLayer)
+            {
+                if (aLayer == 0)
+                    draw_grid(aGc);
+            });
             apply_camera();
         }
     public:
@@ -433,15 +588,33 @@ namespace neogfx::DesignStudio
         {
             return iMode == camera_mode::Orbit ? std::clamp(iDistance * 0.005, 0.01, 1.0) : 0.05;
         }
+        // the grid's spacing (0 for no grid)
+        void set_grid(scalar aStep)
+        {
+            iGridStep = aStep;
+            iGridView = std::nullopt;
+            update();
+        }
+        bool grid_shown() const
+        {
+            return iGridShown;
+        }
+        void show_grid(bool aShow)
+        {
+            iGridShown = aShow;
+            update();
+        }
     public:
         bool mouse_wheel_scrolled(mouse_wheel aWheel, const point& aPosition, delta aDelta, key_modifier aKeyModifier) override
         {
             if (aWheel != mouse_wheel::Vertical || aDelta.dy == 0.0)
                 return base_type::mouse_wheel_scrolled(aWheel, aPosition, aDelta, aKeyModifier);
+            // (the delta is in wheel units: 120 a notch (finer on a high resolution wheel or a touchpad))
+            auto const notches = aDelta.dy / 120.0;
             if (iMode == camera_mode::Orbit)
-                iDistance = std::clamp(iDistance * std::pow(0.85, aDelta.dy), 0.05, 1e5);
+                iDistance = std::clamp(iDistance * std::pow(0.85, notches), 0.05, 1e5);
             else
-                iEye = iEye + forward() * (aDelta.dy * speed(aKeyModifier) * 0.25);
+                iEye = iEye + forward() * (notches * speed(aKeyModifier) * 0.25);
             apply_camera();
             return true;
         }
@@ -604,6 +777,86 @@ namespace neogfx::DesignStudio
             if (OnCameraChanged)
                 OnCameraChanged();
         }
+        // the grid: drawn after the scene's entities, depth tested against them (its entities, on an ECS of its own, are made again
+        // when the view changes). N.B. the drawing is queued: the shader program's state (its lights, shadows and background) is read
+        // when it is done, for the scene and the grid alike, so it isn't changed here.
+        void draw_grid(i_graphics_context& aGc)
+        {
+            static constexpr std::size_t Bands = 12u;
+            static constexpr scalar MajorOpacity = 0.35;
+            if (!iGridShown || iGridStep <= 0.0 || !entity_transformation())
+                return;
+            auto const extents = client_rect().extents();
+            if (extents.cx < 1.0 || extents.cy < 1.0)
+                return;
+            if (!iGridEcs)
+            {
+                iGridEcs = std::make_shared<game::ecs>(ecs_flags::Default | ecs_flags::NoThreads);
+                iGridEcs->component<game::mesh_filter>();
+                iGridEcs->component<game::mesh_renderer>();
+                iGridEcs->component<game::mesh_render_cache>();
+                static game::renderable_entity_archetype const sArchetype
+                {
+                    { 0x0987f192, 0xb41f, 0x4798, 0xa244, { 0xc8, 0x4b, 0x65, 0xfc, 0x2b, 0xdd } },
+                    "SceneEditorGrid",
+                    { game::mesh_renderer::meta::id(), game::mesh_filter::meta::id(), game::model_transformation::meta::id() }
+                };
+                if (!iGridEcs->archetype_registered(sArchetype))
+                    iGridEcs->register_archetype(sArchetype);
+                game::pbr_material emitter;
+                emitter.metallic = 0.0;
+                emitter.roughness = 1.0;
+                emitter.emissive = vec3{ 1.0, 1.0, 1.0 };
+                emitter.doubleSided = true;
+                for (std::size_t band = 1u; band <= Bands; ++band)
+                {
+                    game::material material{ neogfx::to_ecs_component(color::Black.with_alpha(MajorOpacity * band / Bands)) };
+                    material.pbr = emitter;
+                    iGridEntities.push_back(iGridEcs->create_entity(sArchetype,
+                        game::mesh_filter{ {}, game::mesh{}, {} },
+                        game::mesh_renderer{ material },
+                        game::model_transformation{}));
+                }
+            }
+            auto const world = camera_world();
+            grid_view const view{ world, extents, iGridStep, near_plane(), iMode == camera_mode::Orbit ? iDistance : 0.0 };
+            if (iGridView != view)
+            {
+                iGridView = view;
+                // rays through the view's edges
+                std::vector<vec3> rays;
+                for (int i = 0; i <= 8; ++i)
+                {
+                    scalar const s = i / 8.0;
+                    for (auto const& at : { point{ s * extents.cx, 0.0 }, point{ s * extents.cx, extents.cy }, point{ 0.0, s * extents.cy }, point{ extents.cx, s * extents.cy } })
+                        if (auto const r = ray(at))
+                            rays.push_back(r->second);
+                }
+                auto meshes = scene_editing::ground_grid(scene_editing::translation_of(world), view.distance, rays, iGridStep,
+                    2.0 * std::tan(iYfov / 2.0) / extents.cy, near_plane(), Bands);
+                for (std::size_t band = 1u; band <= Bands; ++band)
+                {
+                    auto const entity = iGridEntities[band - 1u];
+                    {
+                        scoped_component_data_lock<game::mesh_filter, game::mesh_render_cache> lock{ *iGridEcs };
+                        iGridEcs->populate(entity, game::mesh_filter{ {}, std::move(meshes[band]), {} });
+                    }
+                    game::set_render_cache_dirty(*iGridEcs, entity);
+                }
+            }
+            aGc.draw_entities(*iGridEcs, 0, *entity_transformation());
+        }
+    private:
+        // what the grid was made for
+        struct grid_view
+        {
+            mat44 camera;
+            size extents;
+            scalar step;
+            scalar nearPlane;
+            scalar distance;
+            bool operator==(grid_view const&) const = default;
+        };
     private:
         camera_mode iMode = camera_mode::Orbit;
         scalar iYfov = to_rad(60.0);
@@ -619,6 +872,12 @@ namespace neogfx::DesignStudio
         key_modifier iModifiers = key_modifier::None;
         std::optional<widget_timer> iMover;
         std::chrono::steady_clock::time_point iLastMove;
+        scalar iGridStep = 1.0;
+        bool iGridShown = true;
+        std::shared_ptr<game::i_ecs> iGridEcs;
+        std::vector<entity_id> iGridEntities;
+        std::optional<grid_view> iGridView;
+        sink iGridSink;
     };
 
     // A scene's editor (the element's id is its glTF file's path, .gltf or .glb): the scene's node hierarchy, a 3D view of it and an
@@ -679,22 +938,23 @@ namespace neogfx::DesignStudio
             iComponentsLabel{ iInspectorLayout, "Game components (NEOGFX_game) and other extensions, JSON"_t },
             iComponents{ iInspectorLayout },
             iApplyComponents{ iInspectorLayout, "Apply"_t },
-            iSave{ "Save"_t },
-            iUndo{ "Undo"_t },
-            iRedo{ "Redo"_t },
-            iSelectTool{ "Select"_t },
-            iMoveTool{ "Move"_t },
-            iRotateTool{ "Rotate"_t },
-            iScaleTool{ "Scale"_t },
-            iSnap{ "Snap"_t },
-            iFly{ "Fly"_t },
-            iFrame{ "Frame"_t },
-            iAddBrush{ "Brush"_t },
-            iAddSpawn{ "Spawn Point"_t },
-            iAddLight{ "Light"_t },
-            iAddEmpty{ "Empty"_t },
-            iDuplicate{ "Duplicate"_t },
-            iDelete{ "Delete"_t }
+            iSave{ "Save"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/save.svg" },
+            iUndo{ "Undo"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/undo.svg" },
+            iRedo{ "Redo"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/redo.svg" },
+            iSelectTool{ "Select"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/select.svg" },
+            iMoveTool{ "Move"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/move.svg" },
+            iRotateTool{ "Rotate"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/rotate.svg" },
+            iScaleTool{ "Scale"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/scale.svg" },
+            iSnap{ "Snap"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/snap.svg" },
+            iShowGrid{ "Grid"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/grid.svg" },
+            iFly{ "Fly"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/fly.svg" },
+            iFrame{ "Frame"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/frame.svg" },
+            iAddBrush{ "Brush"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/brush.svg" },
+            iAddSpawn{ "Spawn Point"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/spawn_point.svg" },
+            iAddLight{ "Light"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/light.svg" },
+            iAddEmpty{ "Empty"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/empty.svg" },
+            iDuplicate{ "Duplicate"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/duplicate.svg" },
+            iDelete{ "Delete"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/delete.svg" }
         {
             set_minimum_size(size{ 640.0_dip, 400.0_dip });
             title_bar().set_icon(aElement.library().element_icon(aElement.type()));
@@ -726,6 +986,19 @@ namespace neogfx::DesignStudio
             iHierarchy.set_weight(size{ 0.18, 1.0 });
             iViewport.set_weight(size{ 0.57, 1.0 });
             iInspector.set_weight(size{ 0.25, 1.0 });
+            // the panes' widths as they were when the project's scene editors' panes were last resized (or one was last closed)
+            if (auto const widths = editor_panels::load(aElement.project(), "scene"); widths.size() == 3u)
+            {
+                iHierarchy.set_weight(size{ widths[0], 1.0 });
+                iViewport.set_weight(size{ widths[1], 1.0 });
+                iInspector.set_weight(size{ widths[2], 1.0 });
+            }
+            iSink += iSplitter.Mouse([this](neogfx::mouse_event const& aEvent)
+            {
+                if (aEvent.type() == neogfx::mouse_event_type::ButtonReleased)
+                    save_panel_widths();
+            });
+            iSink += closed([this]() { save_panel_widths(); });
 
             load();
 
@@ -922,6 +1195,10 @@ namespace neogfx::DesignStudio
             select(std::nullopt);
             update_title();
         }
+        void save_panel_widths()
+        {
+            editor_panels::save(iElement.project(), "scene", { iHierarchy.extents().cx, iViewport.extents().cx, iInspector.extents().cx });
+        }
         // the scene's "editor" component (on its first root node): the camera and grid to start with
         void apply_editor_component()
         {
@@ -930,6 +1207,7 @@ namespace neogfx::DesignStudio
             if (!scene.nodes().empty() && scene.nodes()[0] < iModel->node_count())
                 editor = game::find_scene_component(iModel->node(scene.nodes()[0]), "editor");
             iGrid = editor ? editor->number("grid", 1.0) : 1.0;
+            iViewport.set_grid(grid());
             if (editor && editor->text("camera") == "fly")
             {
                 // at eye height at the scene's first spawn point, if it has one, else at the edge of the scene looking in
@@ -956,12 +1234,63 @@ namespace neogfx::DesignStudio
         }
         void init_toolbar()
         {
+            // (its icons in the toolbars' icon size (a setting))
+            ref_ptr<i_settings> settings{ iElement.library().application() };
+            auto& iconSize = settings->setting("environment.toolbars.icon_size"_s);
+            auto icon_size_changed = [this, &iconSize]()
+            {
+                switch (iconSize.value<toolbar_icon_size>(true))
+                {
+                case toolbar_icon_size::Size8x8:
+                    iToolbar.set_button_image_extents(size{ 8.0_dip, 8.0_dip });
+                    break;
+                case toolbar_icon_size::Size16x16:
+                    iToolbar.set_button_image_extents(size{ 16.0_dip, 16.0_dip });
+                    break;
+                case toolbar_icon_size::Size24x24:
+                default:
+                    iToolbar.set_button_image_extents(size{ 24.0_dip, 24.0_dip });
+                    break;
+                case toolbar_icon_size::Size32x32:
+                    iToolbar.set_button_image_extents(size{ 32.0_dip, 32.0_dip });
+                    break;
+                case toolbar_icon_size::Size48x48:
+                    iToolbar.set_button_image_extents(size{ 48.0_dip, 48.0_dip });
+                    break;
+                case toolbar_icon_size::Size64x64:
+                    iToolbar.set_button_image_extents(size{ 64.0_dip, 64.0_dip });
+                    break;
+                }
+            };
+            iSink += iconSize.changing(icon_size_changed);
+            iSink += iconSize.changed(icon_size_changed);
+            icon_size_changed();
             for (auto* toolAction : { &iSelectTool, &iMoveTool, &iRotateTool, &iScaleTool })
                 toolAction->set_checkable(true);
             iMoveTool.set_checked(true);
             iSnap.set_checkable(true);
             iSnap.set_checked(true);
+            iShowGrid.set_checkable(true);
+            iShowGrid.set_checked(true);
             iFly.set_checkable(true);
+            // (the keys that do the same)
+            iSave.set_tool_tip_text("Save (Ctrl+S)"_t);
+            iUndo.set_tool_tip_text("Undo (Ctrl+Z)"_t);
+            iRedo.set_tool_tip_text("Redo (Ctrl+Y)"_t);
+            iSelectTool.set_tool_tip_text("Select (1)"_t);
+            iMoveTool.set_tool_tip_text("Move (2)"_t);
+            iRotateTool.set_tool_tip_text("Rotate (3)"_t);
+            iScaleTool.set_tool_tip_text("Scale (4)"_t);
+            iSnap.set_tool_tip_text("Snap to the grid (and to 15 degrees, and to tenths of a scale)"_t);
+            iShowGrid.set_tool_tip_text("Show the grid (G)"_t);
+            iFly.set_tool_tip_text("Fly camera (otherwise orbit)"_t);
+            iFrame.set_tool_tip_text("Frame the selection (F)"_t);
+            iAddBrush.set_tool_tip_text("Add a brush (a box with a collider)"_t);
+            iAddSpawn.set_tool_tip_text("Add a spawn point"_t);
+            iAddLight.set_tool_tip_text("Add a point light"_t);
+            iAddEmpty.set_tool_tip_text("Add an empty node"_t);
+            iDuplicate.set_tool_tip_text("Duplicate (Ctrl+D)"_t);
+            iDelete.set_tool_tip_text("Delete (Delete)"_t);
             iToolbar.add_action(iSave);
             iToolbar.add_separator();
             iToolbar.add_action(iUndo);
@@ -972,6 +1301,7 @@ namespace neogfx::DesignStudio
             iToolbar.add_action(iRotateTool);
             iToolbar.add_action(iScaleTool);
             iToolbar.add_action(iSnap);
+            iToolbar.add_action(iShowGrid);
             iToolbar.add_separator();
             iToolbar.add_action(iFly);
             iToolbar.add_action(iFrame);
@@ -1001,6 +1331,7 @@ namespace neogfx::DesignStudio
             iSink += iScaleTool.triggered([choose]() { choose(tool::Scale); });
             iChooseTool = choose;
             iSink += iSnap.triggered([this]() { iViewport.update(); });
+            iSink += iShowGrid.triggered([this]() { iViewport.show_grid(iShowGrid.is_checked()); });
             iSink += iFly.triggered([this]()
             {
                 iViewport.set_mode(iFly.is_checked() ? scene_viewport::camera_mode::Fly : scene_viewport::camera_mode::Orbit);
@@ -1029,6 +1360,10 @@ namespace neogfx::DesignStudio
                 }
             for (auto& box : iScale)
                 box.set_minimum(0.001);
+            // (all the same width, whatever their ranges and steps)
+            for (auto* boxes : { &iTranslation, &iRotation, &iScale })
+                for (auto& box : *boxes)
+                    box.set_text_box_size_hint(size_hint{ string{ "-00000.000" } });
             iLightIntensity.set_minimum(0.0);
             iLightIntensity.set_maximum(1e6);
             iLightIntensity.set_step(1.0);
@@ -1654,6 +1989,10 @@ namespace neogfx::DesignStudio
             case KeyCode_f:
                 frame_selection();
                 return true;
+            case KeyCode_g:
+                iShowGrid.set_checked(!iShowGrid.is_checked());
+                iViewport.show_grid(iShowGrid.is_checked());
+                return true;
             case KeyCode_DELETE:
                 remove_selection();
                 return true;
@@ -1665,7 +2004,7 @@ namespace neogfx::DesignStudio
             }
         }
     private:
-        // the overlay: grid, selection, markers and gizmo, drawn over the scene (n.b. the canvas's logical coordinates are y up)
+        // the overlay: selection, markers and gizmo, drawn over the scene (the grid is drawn with it: see scene_viewport) (n.b. the canvas's logical coordinates are y up)
         void paint_overlay(i_graphics_context& aGc) const
         {
             auto const height = iViewport.client_rect().extents().cy;
@@ -1691,24 +2030,6 @@ namespace neogfx::DesignStudio
                 if (pa && pb)
                     aGc.draw_line(to_gc(*pa), to_gc(*pb), aPen);
             };
-            // grid on the ground (y = 0) around where the camera is looking
-            {
-                auto const step = grid();
-                int const lines = 40;
-                auto const focus = iViewport.focus();
-                scalar const cx = std::round(focus.x / step) * step;
-                scalar const cz = std::round(focus.z / step) * step;
-                scalar const extent = lines * step;
-                for (int i = -lines; i <= lines; ++i)
-                {
-                    bool const major = (static_cast<int>(std::round((cx / step))) + i) % 10 == 0;
-                    pen const line{ color::White.with_alpha(major ? 0.22 : 0.08), major ? 1.0 : 0.5 };
-                    world_line(vec3{ cx + i * step, 0.0, cz - extent }, vec3{ cx + i * step, 0.0, cz + extent }, line);
-                    bool const majorZ = (static_cast<int>(std::round((cz / step))) + i) % 10 == 0;
-                    pen const lineZ{ color::White.with_alpha(majorZ ? 0.22 : 0.08), majorZ ? 1.0 : 0.5 };
-                    world_line(vec3{ cx - extent, 0.0, cz + i * step }, vec3{ cx + extent, 0.0, cz + i * step }, lineZ);
-                }
-            }
             auto const world = scene_graph::world_transformations(*iModel, iModel->active_scene());
             color const selectionColor = color::Orange;
             // markers: nodes without meshes (spawn points by team, lights, monster spawns, others)
@@ -1835,6 +2156,7 @@ namespace neogfx::DesignStudio
         neogfx::action iRotateTool;
         neogfx::action iScaleTool;
         neogfx::action iSnap;
+        neogfx::action iShowGrid;
         neogfx::action iFly;
         neogfx::action iFrame;
         neogfx::action iAddBrush;

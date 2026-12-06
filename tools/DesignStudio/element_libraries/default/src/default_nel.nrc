@@ -64,5 +64,23 @@
 
         file: resources/circle.png
         file: resources/circle-outline.png
+
+        file: resources/scene_editor/save.svg?themable=true
+        file: resources/scene_editor/undo.svg?themable=true
+        file: resources/scene_editor/redo.svg?themable=true
+        file: resources/scene_editor/select.svg?themable=true
+        file: resources/scene_editor/move.svg?themable=true
+        file: resources/scene_editor/rotate.svg?themable=true
+        file: resources/scene_editor/scale.svg?themable=true
+        file: resources/scene_editor/snap.svg?themable=true
+        file: resources/scene_editor/grid.svg?themable=true
+        file: resources/scene_editor/fly.svg?themable=true
+        file: resources/scene_editor/frame.svg?themable=true
+        file: resources/scene_editor/brush.svg?themable=true
+        file: resources/scene_editor/spawn_point.svg?themable=true
+        file: resources/scene_editor/light.svg?themable=true
+        file: resources/scene_editor/empty.svg?themable=true
+        file: resources/scene_editor/duplicate.svg?themable=true
+        file: resources/scene_editor/delete.svg?themable=true
     }
 }

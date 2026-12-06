@@ -58,6 +58,7 @@
 #include <neogfx/tools/DesignStudio/settings.hpp>
 #include "script_graph.hpp"
 #include "console_widget.hpp"
+#include "editor_panels.hpp"
 
 namespace neogfx::DesignStudio
 {
@@ -355,6 +356,22 @@ namespace neogfx::DesignStudio
             iSplitter.set_size_policy(size_constraint::Expanding); // (a horizontal splitter's height is otherwise its minimum)
             iEditor.set_weight(size{ 2.0, 1.0 });
             iGraph.set_weight(size{ 3.0, 1.0 });
+            // a script's file: the panes' widths as they were when the project's script editors' panes were last resized (or one was 
+            // last closed)
+            if (is_file(aElement.id().to_std_string()))
+            {
+                if (auto const widths = editor_panels::load(aElement.project(), "script"); widths.size() == 2u)
+                {
+                    iEditor.set_weight(size{ widths[0], 1.0 });
+                    iGraph.set_weight(size{ widths[1], 1.0 });
+                }
+                iSink += iSplitter.Mouse([this](neogfx::mouse_event const& aEvent)
+                {
+                    if (aEvent.type() == neogfx::mouse_event_type::ButtonReleased)
+                        save_panel_widths();
+                });
+                iSink += closed([this]() { save_panel_widths(); });
+            }
             iToolbar.add_action(iDebug);
             iToolbar.add_action(iRun);
             iToolbar.add_separator();
@@ -629,6 +646,12 @@ namespace neogfx::DesignStudio
                     output << (ch == '\\' ? "\\\\" : ch == '\n' ? "\\n" : ch == '\r' ? "\\r" : std::string(1, ch));
                 output << '\n';
             }
+        }
+        // (not while its node graph is hidden: its code's pane is then the window's width)
+        void save_panel_widths()
+        {
+            if (iGraph.visible())
+                editor_panels::save(iElement.project(), "script", { iEditor.extents().cx, iGraph.extents().cx });
         }
         // (where a script's window is in the workspace, and its size, when it is closed: kept between sessions, as its node graph's 
         // layout is (beside it), as lines: a header, its path, then its position and its size; not while it is maximized or iconized 

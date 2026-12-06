@@ -276,7 +276,8 @@ namespace neogfx
     {
         if (action().is_checkable())
             set_checkable();
-        label().set_placement(label_placement::ImageVertical);
+        // its image or, for an action that has none, its text (otherwise the button would be empty)
+        label().set_placement(action().image().is_empty() ? label_placement::TextHorizontal : label_placement::ImageVertical);
         set_text(action().button_text());
         set_image(action().image());
         image_widget().set_aspect_ratio(aspect_ratio::KeepExpanding);

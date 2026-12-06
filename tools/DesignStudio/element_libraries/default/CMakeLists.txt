@@ -5,6 +5,7 @@ neogfx_add_plugin(DesignStudio_default_elements default .nel
     src/library.cpp
     src/plugin.cpp
     src/console_widget.hpp
+    src/editor_panels.hpp
     src/library.hpp
     src/node_widget.hpp
     src/script_graph.hpp

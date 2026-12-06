@@ -104,7 +104,7 @@ namespace neogfx
         void draw_scene_shadow_maps(i_standard_shader_program& aProgram, native_scene_buffer& aSceneBuffer,
             std::vector<mat44> const& aViews, std::uint32_t aDirectionalViews,
             std::vector<std::optional<gpu_mesh_range>> const& aMeshes, std::vector<std::optional<scene_shadow_alpha_test>> const& aAlphaTests,
-            std::uint32_t aModelTableBase) final;
+            std::vector<std::uint8_t> const& aCasters, std::uint32_t aModelTableBase) final;
         void draw_scene_background(i_standard_shader_program& aProgram, mat44 const& aNdcToClip, mat44 const& aClipToWorld,
             i_texture const* aBackgroundTexture, i_texture const* aEnvironment, double aBlur, double aIntensity) final;
     private:

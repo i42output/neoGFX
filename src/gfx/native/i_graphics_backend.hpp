@@ -209,12 +209,13 @@ namespace neogfx
     public:
         virtual bool scene_shadows_available(i_standard_shader_program& aProgram) = 0;
         // depth only, into the shadow map atlas (see scene_shadow_atlas), which is then bound to reserved_texture_unit::PbrShadow:
-        // the first aDirectionalViews of the cascade views (the others unused) and any point lights' views; n.b. the state is
+        // the first aDirectionalViews of the cascade views (the others unused) and any point lights' views; each view draws the
+        // meshes that can cast shadows into it (aCasters: a flag for each view's meshes, view by view); n.b. the state is
         // unchanged
         virtual void draw_scene_shadow_maps(i_standard_shader_program& aProgram, native_scene_buffer& aSceneBuffer,
             std::vector<mat44> const& aViews, std::uint32_t aDirectionalViews,
             std::vector<std::optional<gpu_mesh_range>> const& aMeshes, std::vector<std::optional<scene_shadow_alpha_test>> const& aAlphaTests,
-            std::uint32_t aModelTableBase) = 0;
+            std::vector<std::uint8_t> const& aCasters, std::uint32_t aModelTableBase) = 0;
         // the scene's background (see i_pbr_shader::set_background), from the background texture if there is one, otherwise
         // from the environment texture; n.b. the state is unchanged
         virtual void draw_scene_background(i_standard_shader_program& aProgram, mat44 const& aNdcToClip, mat44 const& aClipToWorld,

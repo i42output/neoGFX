@@ -328,6 +328,22 @@ namespace neogfx
         return const_cast<i_vertex_buffer&>(to_const(*this).vertex_buffer(aProvider));
     }
 
+    i_vertex_provider* native_renderer::vertex_provider(neolib::ecs::i_ecs const& aEcs) const
+    {
+        std::scoped_lock lock{ iVertexProvidersMutex };
+        auto existing = iVertexProviders.find(&aEcs);
+        return existing != iVertexProviders.end() ? existing->second : nullptr;
+    }
+
+    void native_renderer::set_vertex_provider(neolib::ecs::i_ecs const& aEcs, i_vertex_provider* aProvider)
+    {
+        std::scoped_lock lock{ iVertexProvidersMutex };
+        if (aProvider != nullptr)
+            iVertexProviders[&aEcs] = aProvider;
+        else
+            iVertexProviders.erase(&aEcs);
+    }
+
     void native_renderer::execute_vertex_buffers()
     {
         for (auto& vb : iVertexBuffers)

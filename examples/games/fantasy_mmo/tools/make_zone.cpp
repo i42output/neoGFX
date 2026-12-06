@@ -1,5 +1,5 @@
 /*
-neogfx C++ App/Game Engine - Examples - Games - Fantasy MMO - zone generator
+neogfx C++ App/Game Engine - Examples - Games - Fantasy MMO - world (zones) generator
 Copyright(C) 2026 Leigh Johnston
 
 This program is free software: you can redistribute it and / or modify
@@ -16,23 +16,31 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Writes the fantasy MMO's zone (assets/zone.gltf) from code; it is then edited in Design Studio (the fantasy_mmo project):
+// Writes the fantasy MMO's world (assets/zone.gltf) from code; it is then edited in Design Studio (the fantasy_mmo project):
 //
 //   fantasy_mmo_make_zone [<output .gltf or .glb>]
 //
-// A 96 m square zone seen from above (a "3D top-down game"): a walled town (a safe zone: no PvP), a road east to a lake, a forest to
-// the north east, ruins to the north west and a meadow to the south east. Game components (see neogames::scene::level and
-// neogfx/game/scene_components.hpp):
+// The world is seen from above (a "3D top-down game") and is made of zones side by side, each a root node of the scene (its contents
+// placed relative to it, so a zone moves as one) with a zone component; a road through a pass in the cliffs joins them:
+//
+//   Greywater Vale   (levels 1 to 8; centred on the origin) a walled town (a safe zone: no PvP; where heroes start), a road east to
+//                    a lake, a forest to the north east, ruins to the north west, a meadow to the south east and the pass east
+//   Ashen Barrows    (levels 6 to 10; to the east) a camp (a safe zone, with spawn points: heroes who die in the zone come back
+//                    there), a dead wood, a ruined watchtower, a field of barrows, standing stones and the Barrow King's great barrow
+//
+// Game components (see neogames::scene::level and neogfx/game/scene_components.hpp):
 //
 //   collider         on everything solid (walls, houses, tree trunks, rocks) and on the lake (an invisible box: it can't be walked on)
-//   spawn_point      where players appear (in the town)
+//   spawn_point      where players appear
 //   monster_spawn    { "monster", "count", "radius", "respawn" (seconds), "level" }: where monsters live
 //   safe_zone        { "extents": [x, y, z] }: a box (centred on its node) where players can't fight each other
-//   zone             on the root: the zone's name and rules ("pvp": "outside_safe_zones")
-//   editor           on the root: the scene editor's camera and grid
-//   sky              on the root: the sky (assets/sky.hdr: morning; see neogames::scene::sky), the sun shining from where its sun is
+//   zone             on each zone's root: its name, its rules ("pvp": "outside_safe_zones"), its levels and its extents (a box 
+//                    centred on the root: where it is)
+//   editor           on the first zone's root: the scene editor's camera and grid
+//   sky              on the first zone's root: the world's sky (assets/sky.hdr: morning; see neogames::scene::sky), the sun (also 
+//                    the first zone's) shining from where its sun is
 //
-// Brushes are scaled unit boxes, one mesh per colour (as the scene editor makes them). Metres, y up; north is -z.
+// Brushes are scaled unit boxes, one mesh per colour (as the scene editor makes them), shared by the zones. Metres, y up; north is -z.
 
 #include <cmath>
 #include <cstdint>
@@ -74,12 +82,16 @@ namespace
         std::uint32_t iState;
     };
 
+    // the meshes of the brushes (a box for each colour), shared by the zones
+    using brush_meshes = std::map<std::string, sg::index>;
+
     class zone_builder
     {
     public:
-        explicit zone_builder(sg::scene_graph_3d& aGraph, std::string const& aName, std::string const& aComponents) : iGraph{ aGraph }
+        zone_builder(sg::scene_graph_3d& aGraph, brush_meshes& aMeshes, std::string const& aName, vec3 const& aPosition, std::string const& aComponents) :
+            iGraph{ aGraph }, iMeshes{ aMeshes }
         {
-            iRoot = iGraph.add_node(aName, vec3{});
+            iRoot = iGraph.add_node(aName, aPosition);
             set_components(iRoot, aComponents);
         }
     public:
@@ -138,8 +150,8 @@ namespace
         }
     private:
         sg::scene_graph_3d& iGraph;
+        brush_meshes& iMeshes;
         sg::index iRoot;
-        std::map<std::string, sg::index> iMeshes;
     };
 }
 
@@ -149,8 +161,9 @@ int main(int argc, char* argv[])
     try
     {
         auto model = std::make_shared<sg::scene_graph_3d>();
-        zone_builder z{ *model, "Greywater Vale",
-            "\"zone\":{\"name\":\"Greywater Vale\",\"pvp\":\"outside_safe_zones\",\"level_range\":[1,8]},"
+        brush_meshes meshes;
+        zone_builder z{ *model, meshes, "Greywater Vale", vec3{},
+            "\"zone\":{\"name\":\"Greywater Vale\",\"pvp\":\"outside_safe_zones\",\"level_range\":[1,8],\"extents\":[100,40,104]},"
             "\"editor\":{\"camera\":\"orbit\",\"grid\":1,\"pitch\":55},"
             "\"sky\":{\"hdr\":\"sky.hdr\"}" };
 
@@ -167,12 +180,16 @@ int main(int argc, char* argv[])
 
         scalar const Half = 48.0;
 
-        // the ground and the cliffs around the zone
+        // the ground and the cliffs around the zone; the east cliff has a pass (z 3 to 9) into the Ashen Barrows
+        scalar const PassNorth = 3.0;
+        scalar const PassSouth = 9.0;
         z.brush("ground", vec3{ 2.0 * Half + 4.0, 1.0, 2.0 * Half + 4.0 }, vec3{ 0.0, -1.0, 0.0 }, grass);
         z.brush("cliff north", vec3{ 2.0 * Half + 4.0, 4.0, 2.0 }, vec3{ 0.0, 0.0, -Half - 1.0 }, cliff);
         z.brush("cliff south", vec3{ 2.0 * Half + 4.0, 4.0, 2.0 }, vec3{ 0.0, 0.0, Half + 1.0 }, cliff);
         z.brush("cliff west", vec3{ 2.0, 4.0, 2.0 * Half }, vec3{ -Half - 1.0, 0.0, 0.0 }, cliff);
-        z.brush("cliff east", vec3{ 2.0, 4.0, 2.0 * Half }, vec3{ Half + 1.0, 0.0, 0.0 }, cliff);
+        z.brush("cliff east north", vec3{ 2.0, 4.0, PassNorth + Half }, vec3{ Half + 1.0, 0.0, (PassNorth - Half) / 2.0 }, cliff);
+        z.brush("cliff east south", vec3{ 2.0, 4.0, Half - PassSouth }, vec3{ Half + 1.0, 0.0, (PassSouth + Half) / 2.0 }, cliff);
+        z.brush("pass road", vec3{ 20.0, 0.02, 3.0 }, vec3{ Half - 8.0, 0.0, (PassNorth + PassSouth) / 2.0 }, dirt, 0.0, sg::invalid_index, false);
 
         // the town (south west): a palisade with gates north and east, houses, a well, the players' spawn points; a safe zone
         {
@@ -285,7 +302,124 @@ int main(int argc, char* argv[])
         z.light("sun", sg::light_type::Directional, vec3{ 1.0, 0.853, 0.573 }, 2.25, std::nullopt, vec3{ 0.0, 40.0, 0.0 },
             sg::scene_graph_3d::look_at(vec3{}, -towardsSun));
 
-        model->add_scene("Greywater Vale", { z.root() });
+        // the Ashen Barrows: east of Greywater Vale (its ground from the vale's edge (x 50) to its east cliff), through the pass
+        vec3 const barrowsAt{ 2.0 * Half + 2.0, 0.0, 0.0 };
+        zone_builder b{ *model, meshes, "Ashen Barrows", barrowsAt,
+            "\"zone\":{\"name\":\"Ashen Barrows\",\"pvp\":\"outside_safe_zones\",\"level_range\":[6,10],\"extents\":[100,40,104]}" };
+        {
+            neogfx::color const ash{ 92, 96, 78 };
+            neogfx::color const barrowEarth{ 80, 88, 66 };
+            neogfx::color const deadWood{ 70, 62, 56 };
+            neogfx::color const canvas{ 176, 164, 132 };
+            neogfx::color const darkStone{ 88, 86, 92 };
+
+            // the ground and the cliffs (north, south and east: the west is the vale's, with the pass)
+            b.brush("ground", vec3{ 2.0 * Half, 1.0, 2.0 * Half + 4.0 }, vec3{ 0.0, -1.0, 0.0 }, ash);
+            b.brush("cliff north", vec3{ 2.0 * Half + 2.0, 4.0, 2.0 }, vec3{ 1.0, 0.0, -Half - 1.0 }, cliff);
+            b.brush("cliff south", vec3{ 2.0 * Half + 2.0, 4.0, 2.0 }, vec3{ 1.0, 0.0, Half + 1.0 }, cliff);
+            b.brush("cliff east", vec3{ 2.0, 4.0, 2.0 * Half }, vec3{ Half + 1.0, 0.0, 0.0 }, cliff);
+            scalar const roadZ = (PassNorth + PassSouth) / 2.0;
+            b.brush("west road", vec3{ 40.0, 0.02, 3.0 }, vec3{ -Half + 20.0, 0.0, roadZ }, dirt, 0.0, sg::invalid_index, false);
+
+            // Barrowgate Camp (south of the road, by the pass): a stockade open to the north, tents and a fire; a safe zone where heroes
+            // who die in the zone come back
+            {
+                auto const camp = b.group("Barrowgate Camp", vec3{ -32.0, 0.0, 17.0 });
+                scalar const half = 7.0;
+                scalar const gate = 2.0;
+                scalar const height = 2.2;
+                b.brush("stockade west", vec3{ 0.6, height, 2.0 * half }, vec3{ -half, 0.0, 0.0 }, timber, 0.0, camp);
+                b.brush("stockade east", vec3{ 0.6, height, 2.0 * half }, vec3{ half, 0.0, 0.0 }, timber, 0.0, camp);
+                b.brush("stockade south", vec3{ 2.0 * half, height, 0.6 }, vec3{ 0.0, 0.0, half }, timber, 0.0, camp);
+                b.brush("stockade north west", vec3{ half - gate, height, 0.6 }, vec3{ -(half + gate) / 2.0, 0.0, -half }, timber, 0.0, camp);
+                b.brush("stockade north east", vec3{ half - gate, height, 0.6 }, vec3{ (half + gate) / 2.0, 0.0, -half }, timber, 0.0, camp);
+                b.brush("tent 1", vec3{ 3.0, 1.8, 2.2 }, vec3{ -3.5, 0.0, 3.5 }, canvas, 0.0, camp);
+                b.brush("tent 2", vec3{ 3.0, 1.8, 2.2 }, vec3{ 3.5, 0.0, 3.5 }, canvas, 0.0, camp);
+                b.brush("fire", vec3{ 1.0, 0.3, 1.0 }, vec3{ 0.0, 0.0, -1.0 }, stone, 0.0, camp);
+                b.light("camp fire", sg::light_type::Point, vec3{ 1.0, 0.55, 0.25 }, 30.0, 10.0, vec3{ 0.0, 1.2, -1.0 }, Identity, camp);
+                b.marker("camp spawn 1", vec3{ -2.0, 0.0, -2.5 }, "\"spawn_point\":{}", std::numbers::pi / 4.0, camp);
+                b.marker("camp spawn 2", vec3{ 2.0, 0.0, -2.5 }, "\"spawn_point\":{}", -std::numbers::pi / 4.0, camp);
+                b.marker("camp safe zone", vec3{ 0.0, 3.0, 0.0 }, "\"safe_zone\":{\"extents\":[14,6,14]}", 0.0, camp);
+            }
+
+            // the dead wood (north west): bare trunks; dire wolves in it
+            {
+                auto const wood = b.group("dead wood", vec3{ -20.0, 0.0, -26.0 });
+                lcg r{ 4321u };
+                std::vector<std::pair<scalar, scalar>> placed;
+                int number = 0;
+                for (int attempt = 0; attempt < 400 && number < 24; ++attempt)
+                {
+                    scalar const x = r.next(-16.0, 16.0);
+                    scalar const zPos = r.next(-16.0, 16.0);
+                    bool tooClose = std::hypot(x, zPos) < 5.0;
+                    for (auto const& p : placed)
+                        tooClose = tooClose || std::hypot(p.first - x, p.second - zPos) < 3.5;
+                    if (tooClose)
+                        continue;
+                    placed.emplace_back(x, zPos);
+                    auto const name = "dead tree " + std::to_string(++number);
+                    auto const tree = b.group(name, vec3{ x, 0.0, zPos }, wood);
+                    scalar const height = r.next(3.0, 4.5);
+                    b.brush(name + " trunk", vec3{ 0.5, height, 0.5 }, vec3{}, deadWood, r.next(0.0, 1.5), tree);
+                    b.brush(name + " branch", vec3{ 1.8, 0.25, 0.25 }, vec3{ 0.5, height * 0.7, 0.0 }, deadWood, r.next(0.0, 3.0), tree, false);
+                }
+                b.marker("wolf pack", vec3{ 0.0, 0.0, 0.0 }, "\"monster_spawn\":{\"monster\":\"dire_wolf\",\"count\":3,\"radius\":6,\"respawn\":90,\"level\":7}", 0.0, wood);
+            }
+
+            // the ruined watchtower (south): bandits
+            {
+                auto const tower = b.group("ruined watchtower", vec3{ 8.0, 0.0, 30.0 });
+                b.brush("tower wall north", vec3{ 8.0, 3.0, 0.8 }, vec3{ 0.0, 0.0, -4.0 }, darkStone, 0.0, tower);
+                b.brush("tower wall west", vec3{ 0.8, 2.2, 8.0 }, vec3{ -4.0, 0.0, 0.0 }, darkStone, 0.0, tower);
+                b.brush("tower wall east broken", vec3{ 0.8, 1.2, 4.0 }, vec3{ 4.0, 0.0, -2.0 }, darkStone, 0.0, tower);
+                b.brush("tower stair", vec3{ 1.6, 3.6, 1.6 }, vec3{ -2.5, 0.0, -2.5 }, darkStone, 0.0, tower);
+                b.marker("bandit hideout", vec3{ 1.0, 0.0, 1.5 }, "\"monster_spawn\":{\"monster\":\"bandit\",\"count\":4,\"radius\":5,\"respawn\":60,\"level\":8}", 0.0, tower);
+            }
+
+            // the barrows (north east): grassy mounds; skeletons among them
+            {
+                auto const barrows = b.group("barrows", vec3{ 16.0, 0.0, -18.0 });
+                struct mound { scalar x; scalar z; scalar size; };
+                mound const mounds[] = { { -8.0, -6.0, 5.0 }, { 4.0, -9.0, 6.0 }, { 10.0, 2.0, 4.5 }, { -6.0, 8.0, 5.5 }, { 3.0, 9.0, 4.0 } };
+                int number = 0;
+                for (auto const& m : mounds)
+                {
+                    auto const name = "barrow " + std::to_string(++number);
+                    auto const barrow = b.group(name, vec3{ m.x, 0.0, m.z }, barrows);
+                    b.brush(name + " base", vec3{ m.size, 1.0, m.size }, vec3{}, barrowEarth, 0.0, barrow);
+                    b.brush(name + " top", vec3{ m.size * 0.6, 0.8, m.size * 0.6 }, vec3{ 0.0, 1.0, 0.0 }, barrowEarth, 0.0, barrow);
+                }
+                b.marker("restless dead", vec3{ 0.0, 0.0, 0.0 }, "\"monster_spawn\":{\"monster\":\"skeleton\",\"count\":5,\"radius\":8,\"respawn\":45,\"level\":9}", 0.0, barrows);
+            }
+
+            // the standing stones (in the middle): a ring of stones and a pale light
+            {
+                auto const stones = b.group("standing stones", vec3{ 0.0, 0.0, 0.0 });
+                for (int i = 0; i < 7; ++i)
+                {
+                    scalar const angle = i * 2.0 * std::numbers::pi / 7.0;
+                    b.brush("stone " + std::to_string(i + 1), vec3{ 0.9, i % 3 == 1 ? 1.4 : 2.6, 0.6 }, vec3{ std::sin(angle) * 6.0, 0.0, std::cos(angle) * 6.0 },
+                        darkStone, angle, stones);
+                }
+                b.light("stone light", sg::light_type::Point, vec3{ 0.55, 0.85, 1.0 }, 20.0, 9.0, vec3{ 0.0, 1.5, 0.0 }, Identity, stones);
+            }
+
+            // the Barrow King's great barrow (far east): a mound with standing stones at its entrance and a green glow; the Barrow King
+            // in front of it
+            {
+                auto const great = b.group("great barrow", vec3{ 38.0, 0.0, 6.0 });
+                b.brush("great barrow base", vec3{ 9.0, 1.4, 12.0 }, vec3{ 2.0, 0.0, 0.0 }, barrowEarth, 0.0, great);
+                b.brush("great barrow top", vec3{ 6.0, 1.2, 8.0 }, vec3{ 2.0, 1.4, 0.0 }, barrowEarth, 0.0, great);
+                b.brush("entrance stone north", vec3{ 0.8, 2.8, 0.8 }, vec3{ -3.0, 0.0, -1.6 }, darkStone, 0.0, great);
+                b.brush("entrance stone south", vec3{ 0.8, 2.8, 0.8 }, vec3{ -3.0, 0.0, 1.6 }, darkStone, 0.0, great);
+                b.brush("entrance lintel", vec3{ 0.8, 0.5, 4.0 }, vec3{ -3.0, 2.8, 0.0 }, darkStone, 0.0, great, false);
+                b.light("barrow glow", sg::light_type::Point, vec3{ 0.4, 1.0, 0.5 }, 30.0, 10.0, vec3{ -3.5, 1.5, 0.0 }, Identity, great);
+                b.marker("Barrow King", vec3{ -7.0, 0.0, 0.0 }, "\"monster_spawn\":{\"monster\":\"skeleton_lord\",\"count\":1,\"radius\":1,\"respawn\":300,\"level\":10}", 0.0, great);
+            }
+        }
+
+        model->add_scene("Fantasy MMO", { z.root(), b.root() });
         neogfx::file::gltf::write(*model, output);
 
         // check it loads as a level: the players' spawn points are clear, each in the safe zone
@@ -293,8 +427,9 @@ int main(int argc, char* argv[])
         for (auto const& warning : level.warnings())
             std::cerr << "warning: " << warning << std::endl;
         auto const monsters = neogfx::game::nodes_with_scene_component(level.model(), "monster_spawn");
-        std::cout << output << ": " << level.solids().size() << " solids, " << level.spawn_points().size() << " player spawn points, "
-            << monsters.size() << " monster spawns" << std::endl;
+        std::cout << output << ": " << level.model().scene(level.model().active_scene()).nodes().size() << " zones, " << 
+            level.solids().size() << " solids, " << level.spawn_points().size() << " player spawn points, " << monsters.size() << 
+            " monster spawns" << std::endl;
         for (auto const& s : level.spawn_points())
         {
             neogames::scene::box const body{ s.position - vec3{ 0.4, 0.0, 0.4 }, s.position + vec3{ 0.4, 1.8, 0.4 }, {} };
