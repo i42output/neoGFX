@@ -32,6 +32,8 @@
 #include <xkbcommon/xkbcommon-compose.h>
 #include "xdg-shell-client-protocol.h"
 #include "xdg-decoration-unstable-v1-client-protocol.h"
+#include "pointer-constraints-unstable-v1-client-protocol.h"
+#include "relative-pointer-unstable-v1-client-protocol.h"
 
 #include <neogfx/app/i_app.hpp>
 #include <neogfx/app/i_clipboard.hpp>
@@ -108,6 +110,19 @@ namespace neogfx
 #ifdef WL_POINTER_AXIS_RELATIVE_DIRECTION_SINCE_VERSION
                 .axis_relative_direction = [](void*, wl_pointer*, std::uint32_t, std::uint32_t) {}
 #endif
+            };
+
+            zwp_relative_pointer_v1_listener const sRelativePointerListener =
+            {
+                .relative_motion = [](void* aData, zwp_relative_pointer_v1*, std::uint32_t, std::uint32_t, wl_fixed_t, wl_fixed_t, wl_fixed_t aDxUnaccelerated, wl_fixed_t aDyUnaccelerated)
+                    { static_cast<display_server*>(aData)->relative_pointer_motion(::wl_fixed_to_double(aDxUnaccelerated), ::wl_fixed_to_double(aDyUnaccelerated)); }
+            };
+
+            zwp_locked_pointer_v1_listener const sLockedPointerListener =
+            {
+                .locked = [](void*, zwp_locked_pointer_v1*) {},
+                .unlocked = [](void* aData, zwp_locked_pointer_v1*)
+                    { static_cast<display_server*>(aData)->locked_pointer_unlocked(); }
             };
 
             wl_keyboard_listener const sKeyboardListener =
@@ -378,6 +393,14 @@ namespace neogfx
                 ::wl_cursor_theme_destroy(iCursorTheme);
             if (iDataDevice != nullptr)
                 ::wl_data_device_destroy(iDataDevice);
+            if (iLockedPointer != nullptr)
+                ::zwp_locked_pointer_v1_destroy(iLockedPointer);
+            if (iRelativePointer != nullptr)
+                ::zwp_relative_pointer_v1_destroy(iRelativePointer);
+            if (iPointerConstraints != nullptr)
+                ::zwp_pointer_constraints_v1_destroy(iPointerConstraints);
+            if (iRelativePointerManager != nullptr)
+                ::zwp_relative_pointer_manager_v1_destroy(iRelativePointerManager);
             if (iPointer != nullptr)
                 ::wl_pointer_destroy(iPointer);
             if (iKeyboard != nullptr)
@@ -580,6 +603,21 @@ namespace neogfx
             update_cursor();
         }
 
+        void display_server::show_cursor(bool aShow)
+        {
+            if (iCursorHidden == !aShow)
+                return;
+            iCursorHidden = !aShow;
+            update_cursor();
+            ::wl_display_flush(iDisplay);
+        }
+
+        bool display_server::warp_pointer(point const&)
+        {
+            // (Wayland doesn't let clients move the pointer)
+            return false;
+        }
+
         void display_server::capture_pointer(i_native_window& aWindow)
         {
             // n.b. a Wayland compositor carries on sending a surface pointer events, wherever the pointer is, for
@@ -592,6 +630,56 @@ namespace neogfx
         void display_server::release_pointer()
         {
             iCapture = std::nullopt;
+        }
+
+        bool display_server::lock_pointer(i_native_window& aWindow)
+        {
+            if (iPointer == nullptr || iPointerConstraints == nullptr || iRelativePointerManager == nullptr)
+                return false;
+            window* target = nullptr;
+            for (auto w : iWindows)
+                if (static_cast<i_native_window*>(w) == &aWindow)
+                    target = w;
+            if (target == nullptr)
+                return false;
+            unlock_pointer();
+            iPointerLock = target;
+            // the pointer's own motion (relative-pointer), and the pointer held still over the window's surface (pointer-
+            // constraints); the lock lasts until the compositor deactivates it (e.g. when the window loses focus)
+            iRelativePointer = ::zwp_relative_pointer_manager_v1_get_relative_pointer(iRelativePointerManager, iPointer);
+            ::zwp_relative_pointer_v1_add_listener(iRelativePointer, &sRelativePointerListener, this);
+            iLockedPointer = ::zwp_pointer_constraints_v1_lock_pointer(iPointerConstraints, target->surface(), iPointer, nullptr,
+                ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT);
+            ::zwp_locked_pointer_v1_add_listener(iLockedPointer, &sLockedPointerListener, this);
+            update_cursor(); // (hidden)
+            ::wl_display_flush(iDisplay);
+            return true;
+        }
+
+        void display_server::unlock_pointer()
+        {
+            if (iPointerLock == nullptr)
+                return;
+            ::zwp_locked_pointer_v1_destroy(iLockedPointer);
+            iLockedPointer = nullptr;
+            ::zwp_relative_pointer_v1_destroy(iRelativePointer);
+            iRelativePointer = nullptr;
+            iPointerLock = nullptr;
+            update_cursor();
+            ::wl_display_flush(iDisplay);
+        }
+
+        void display_server::relative_pointer_motion(double aDx, double aDy)
+        {
+            if (iPointerLock != nullptr && (aDx != 0.0 || aDy != 0.0))
+                service<i_mouse>().moved_relative().trigger(delta{ aDx, aDy });
+        }
+
+        void display_server::locked_pointer_unlocked()
+        {
+            // (the compositor has ended the lock)
+            if (iPointerLock != nullptr)
+                service<i_mouse>().unlock_pointer();
         }
 
         i_native_clipboard& display_server::clipboard()
@@ -683,6 +771,8 @@ namespace neogfx
 
         void display_server::remove_window(window& aWindow)
         {
+            if (iPointerLock == &aWindow)
+                service<i_mouse>().unlock_pointer();
             iWindows.erase(std::remove(iWindows.begin(), iWindows.end(), &aWindow), iWindows.end());
             if (iPointerFocus == &aWindow)
                 iPointerFocus = nullptr;
@@ -718,6 +808,10 @@ namespace neogfx
             }
             else if (interface == ::zxdg_decoration_manager_v1_interface.name)
                 iDecorationManager = static_cast<zxdg_decoration_manager_v1*>(::wl_registry_bind(aRegistry, aName, &::zxdg_decoration_manager_v1_interface, 1u));
+            else if (interface == ::zwp_pointer_constraints_v1_interface.name)
+                iPointerConstraints = static_cast<zwp_pointer_constraints_v1*>(::wl_registry_bind(aRegistry, aName, &::zwp_pointer_constraints_v1_interface, 1u));
+            else if (interface == ::zwp_relative_pointer_manager_v1_interface.name)
+                iRelativePointerManager = static_cast<zwp_relative_pointer_manager_v1*>(::wl_registry_bind(aRegistry, aName, &::zwp_relative_pointer_manager_v1_interface, 1u));
             else if (interface == ::wl_data_device_manager_interface.name)
             {
                 iDataDeviceManager = static_cast<wl_data_device_manager*>(::wl_registry_bind(aRegistry, aName, &::wl_data_device_manager_interface, std::min<std::uint32_t>(aVersion, 3u)));
@@ -774,6 +868,8 @@ namespace neogfx
             }
             else if ((aCapabilities & WL_SEAT_CAPABILITY_POINTER) == 0 && iPointer != nullptr)
             {
+                if (iPointerLock != nullptr)
+                    service<i_mouse>().unlock_pointer();
                 ::wl_pointer_destroy(iPointer);
                 iPointer = nullptr;
                 iPointerFocus = nullptr;
@@ -1003,6 +1099,8 @@ namespace neogfx
             auto const left = window_of(iWindows, aSurface);
             if (left == iKeyboardFocus)
                 iKeyboardFocus = nullptr;
+            if (left != nullptr && left == iPointerLock)
+                service<i_mouse>().unlock_pointer();
             if (left != nullptr)
                 left->keyboard_focus_lost();
         }
@@ -1200,6 +1298,12 @@ namespace neogfx
         {
             if (iPointer == nullptr || iPointerFocus == nullptr || iShm == nullptr)
                 return;
+            if (iPointerLock != nullptr || iCursorHidden)
+            {
+                // (when hidden, and while the pointer is locked)
+                ::wl_pointer_set_cursor(iPointer, iPointerEnterSerial, nullptr, 0, 0);
+                return;
+            }
             auto const scale = iPointerFocus->scale();
             if (iCursorTheme == nullptr || iCursorThemeScale != scale)
                 update_cursor_theme(scale);

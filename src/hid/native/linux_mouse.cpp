@@ -105,5 +105,39 @@ namespace neogfx
             if (service<i_window_manager>().cursor_locked())
                 service<i_window_manager>().unlock_mouse_cursor();
         }
+
+        void mouse::lock_pointer(i_surface& aTarget)
+        {
+            if (iPointerLockTarget == &aTarget)
+                return;
+            unlock_pointer();
+            if (the_display_server().lock_pointer(aTarget.as_surface_window().native_window()))
+                iPointerLockTarget = &aTarget;
+            else
+                neogfx::mouse::lock_pointer(aTarget); // (emulated)
+        }
+
+        void mouse::unlock_pointer()
+        {
+            if (iPointerLockTarget == nullptr)
+                return;
+            if (iPointerLockEmulated)
+            {
+                neogfx::mouse::unlock_pointer();
+                return;
+            }
+            iPointerLockTarget = nullptr;
+            the_display_server().unlock_pointer();
+        }
+
+        void mouse::show_native_cursor(bool aShow)
+        {
+            the_display_server().show_cursor(aShow);
+        }
+
+        bool mouse::warp_pointer(point const& aPosition)
+        {
+            return the_display_server().warp_pointer(aPosition);
+        }
     }
 }

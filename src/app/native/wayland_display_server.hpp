@@ -43,6 +43,10 @@ struct wl_data_source;
 struct wl_cursor_theme;
 struct xdg_wm_base;
 struct zxdg_decoration_manager_v1;
+struct zwp_pointer_constraints_v1;
+struct zwp_locked_pointer_v1;
+struct zwp_relative_pointer_manager_v1;
+struct zwp_relative_pointer_v1;
 struct xkb_context;
 struct xkb_keymap;
 struct xkb_state;
@@ -119,8 +123,12 @@ namespace neogfx
             mouse_button pointer_buttons() const final;
             i_native_window* window_under_pointer() const final;
             void set_cursor(mouse_system_cursor aCursor) final;
+            void show_cursor(bool aShow) final;
+            bool warp_pointer(point const& aPosition) final;
             void capture_pointer(i_native_window& aWindow) final;
             void release_pointer() final;
+            bool lock_pointer(i_native_window& aWindow) final;
+            void unlock_pointer() final;
         public:
             i_native_clipboard& clipboard() final;
             void beep() final;
@@ -159,6 +167,8 @@ namespace neogfx
             void pointer_axis_discrete(std::uint32_t aAxis, std::int32_t aDiscrete);
             void pointer_axis_value120(std::uint32_t aAxis, std::int32_t aValue120);
             void pointer_frame();
+            void relative_pointer_motion(double aDx, double aDy);
+            void locked_pointer_unlocked();
             void keyboard_keymap(std::uint32_t aFormat, std::int32_t aFd, std::uint32_t aSize);
             void keyboard_enter(std::uint32_t aSerial, wl_surface* aSurface);
             void keyboard_leave(std::uint32_t aSerial, wl_surface* aSurface);
@@ -204,7 +214,13 @@ namespace neogfx
             delta iAxisDiscrete;
             bool iAxisValue120 = false;
             std::optional<window*> iCapture;
+            zwp_pointer_constraints_v1* iPointerConstraints = nullptr;
+            zwp_relative_pointer_manager_v1* iRelativePointerManager = nullptr;
+            window* iPointerLock = nullptr;
+            zwp_locked_pointer_v1* iLockedPointer = nullptr;
+            zwp_relative_pointer_v1* iRelativePointer = nullptr;
             mouse_system_cursor iCursor = mouse_system_cursor::Arrow;
+            bool iCursorHidden = false;
             wl_cursor_theme* iCursorTheme = nullptr;
             std::uint32_t iCursorThemeScale = 0u;
             wl_surface* iCursorSurface = nullptr;

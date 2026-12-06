@@ -1,0 +1,8 @@
+{
+    nrc: [
+        "src/shooter.nrc"
+    ]
+    scenes: [
+        "assets/arena.gltf"
+    ]
+}

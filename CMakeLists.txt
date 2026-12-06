@@ -450,7 +450,11 @@ elseif(UNIX AND NOT APPLE)
         message(FATAL_ERROR "neoGFX: wayland-protocols not found")
     endif()
     set(_neogfx_wayland_dir "${CMAKE_CURRENT_BINARY_DIR}/neogfx_wayland")
-    foreach(_protocol IN ITEMS stable/xdg-shell/xdg-shell.xml unstable/xdg-decoration/xdg-decoration-unstable-v1.xml)
+    foreach(_protocol IN ITEMS
+        stable/xdg-shell/xdg-shell.xml
+        unstable/xdg-decoration/xdg-decoration-unstable-v1.xml
+        unstable/pointer-constraints/pointer-constraints-unstable-v1.xml
+        unstable/relative-pointer/relative-pointer-unstable-v1.xml)
         get_filename_component(_name "${_protocol}" NAME_WE)
         set(_xml "${NEOGFX_WAYLAND_PROTOCOLS_DIR}/${_protocol}")
         add_custom_command(
@@ -467,7 +471,7 @@ elseif(UNIX AND NOT APPLE)
     target_link_libraries(neogfx PRIVATE
         PkgConfig::NEOGFX_WAYLAND
         OpenGL::EGL
-        X11::X11 X11::Xrandr X11::Xcursor
+        X11::X11 X11::Xrandr X11::Xcursor X11::Xi
         ${CMAKE_DL_LIBS})
 endif()
 # neogfx and neogfx_widget use each other

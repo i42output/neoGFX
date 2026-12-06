@@ -30,6 +30,20 @@ namespace neogfx
 {
     namespace native::windows
     {
+        namespace
+        {
+            HWND native_handle(i_surface& aSurface)
+            {
+                return static_cast<HWND>(aSurface.as_surface_window().native_window().native_handle());
+            }
+
+            void register_raw_mouse(bool aRegister)
+            {
+                RAWINPUTDEVICE rawMouse = { 0x01, 0x02, static_cast<DWORD>(aRegister ? 0 : RIDEV_REMOVE), NULL }; /* Mouse: UsagePage = 1, Usage = 2 */
+                ::RegisterRawInputDevices(&rawMouse, 1, sizeof(RAWINPUTDEVICE));
+            }
+        }
+
         mouse::mouse() :
             iCaptureTarget{ nullptr },
             iCaptureType{ mouse_capture_type::None }
@@ -91,8 +105,7 @@ namespace neogfx
         {
             if (iCaptureTarget != nullptr)
                 throw already_capturing();
-            RAWINPUTDEVICE rawMouse = { 0x01, 0x02, 0, NULL };
-            ::RegisterRawInputDevices(&rawMouse, 1, sizeof(RAWINPUTDEVICE));
+            register_raw_mouse(true);
             iCaptureTarget = &aTarget;
             iCaptureType = mouse_capture_type::Raw;
             if (aLockCursor)
@@ -105,15 +118,76 @@ namespace neogfx
                 throw not_capturing();
             if (capture_type() == mouse_capture_type::Normal)
                 ::ReleaseCapture();
-            else if (capture_type() == mouse_capture_type::Raw)
-            {
-                RAWINPUTDEVICE rawMouse = { 0x01, 0x02, RIDEV_REMOVE, NULL }; /* Mouse: UsagePage = 1, Usage = 2 */
-                ::RegisterRawInputDevices(&rawMouse, 1, sizeof(RAWINPUTDEVICE));
-            }
+            else if (capture_type() == mouse_capture_type::Raw && !pointer_locked()) // (the pointer lock still needs raw input)
+                register_raw_mouse(false);
             iCaptureTarget = nullptr;
             iCaptureType = mouse_capture_type::None;
             if (service<i_window_manager>().cursor_locked())
                 service<i_window_manager>().unlock_mouse_cursor();
+        }
+
+        void mouse::lock_pointer(i_surface& aTarget)
+        {
+            if (iPointerLockTarget == &aTarget)
+                return;
+            unlock_pointer();
+            register_raw_mouse(true);
+            iPointerLockTarget = &aTarget;
+            iLastAbsolutePosition = std::nullopt;
+            update_pointer_lock();
+            hide_cursor();
+        }
+
+        void mouse::unlock_pointer()
+        {
+            if (iPointerLockTarget == nullptr)
+                return;
+            iPointerLockTarget = nullptr;
+            ::ClipCursor(NULL);
+            show_cursor();
+            if (capture_type() != mouse_capture_type::Raw) // (a raw capture still needs it)
+                register_raw_mouse(false);
+        }
+
+        void mouse::update_pointer_lock()
+        {
+            if (iPointerLockTarget == nullptr)
+                return;
+            // hold the (hidden) cursor still at the centre of the target's client area: over the target, so that clicks go to it
+            auto const hwnd = native_handle(*iPointerLockTarget);
+            RECT clientRect = {};
+            ::GetClientRect(hwnd, &clientRect);
+            POINT centre = { (clientRect.left + clientRect.right) / 2, (clientRect.top + clientRect.bottom) / 2 };
+            ::ClientToScreen(hwnd, &centre);
+            RECT const clip = { centre.x, centre.y, centre.x + 1, centre.y + 1 };
+            ::ClipCursor(&clip);
+        }
+
+        void mouse::show_native_cursor(bool aShow)
+        {
+            ::ShowCursor(aShow ? TRUE : FALSE);
+        }
+
+        void mouse::pointer_moved(RAWMOUSE const& aInput)
+        {
+            if (iPointerLockTarget == nullptr)
+                return;
+            delta motion;
+            if ((aInput.usFlags & MOUSE_MOVE_ABSOLUTE) == MOUSE_MOVE_ABSOLUTE)
+            {
+                // (tablets, remote desktop and virtual machines report positions, normalized to 0..65535: use the change)
+                bool const virtualDesktop = (aInput.usFlags & MOUSE_VIRTUAL_DESKTOP) == MOUSE_VIRTUAL_DESKTOP;
+                auto const width = static_cast<scalar>(::GetSystemMetrics(virtualDesktop ? SM_CXVIRTUALSCREEN : SM_CXSCREEN));
+                auto const height = static_cast<scalar>(::GetSystemMetrics(virtualDesktop ? SM_CYVIRTUALSCREEN : SM_CYSCREEN));
+                point const position{ aInput.lLastX * width / 65535.0, aInput.lLastY * height / 65535.0 };
+                if (iLastAbsolutePosition)
+                    motion = delta{ position.x - iLastAbsolutePosition->x, position.y - iLastAbsolutePosition->y };
+                iLastAbsolutePosition = position;
+            }
+            else
+                motion = delta{ static_cast<scalar>(aInput.lLastX), static_cast<scalar>(aInput.lLastY) };
+            if (motion.dx != 0.0 || motion.dy != 0.0)
+                MovedRelative.trigger(motion);
         }
  
         mouse_button mouse::convert_button(virtual_key_code_t aVirtualKeyCode)

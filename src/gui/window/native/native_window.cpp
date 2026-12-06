@@ -341,6 +341,7 @@ namespace neogfx
                 surfaceWindow.native_window_mouse_button_released(mouseEvent.mouse_button(), mouseEvent.position());
                 break;
             case mouse_event_type::Moved:
+                static_cast<neogfx::mouse&>(mouse).emulated_pointer_motion();
                 mouse_entered(surfaceWindow);
                 surfaceWindow.native_window_mouse_moved(mouseEvent.position(), mouseEvent.key_modifiers());
                 if (is_capturing() && !is_non_client_capturing())

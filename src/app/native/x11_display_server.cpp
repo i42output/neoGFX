@@ -282,6 +282,17 @@ namespace neogfx
                 ::XRRSelectInput(iDisplay, iRoot, RRScreenChangeNotifyMask);
             else
                 rr_event_base = -1;
+            // XInput 2.1 (for the pointer lock's raw motion: 2.0 sends raw events only to a client grabbing the device)
+            int xiEventBase = 0;
+            if (::XQueryExtension(iDisplay, "XInputExtension", &iXInput2, &xiEventBase, &errorBase))
+            {
+                int major = 2;
+                int minor = 1;
+                if (::XIQueryVersion(iDisplay, &major, &minor) != XSuccess || major < 2 || (major == 2 && minor < 1))
+                    iXInput2 = -1;
+            }
+            else
+                iXInput2 = -1;
         }
 
         display_server::~display_server()
@@ -289,6 +300,8 @@ namespace neogfx
             iClipboard.reset();
             for (auto& cursor : iCursors)
                 ::XFreeCursor(iDisplay, cursor.second);
+            if (iBlankCursor != 0ul)
+                ::XFreeCursor(iDisplay, iBlankCursor);
             if (iInputMethod != nullptr)
                 ::XCloseIM(iInputMethod);
             if (iHelperWindow != 0ul)
@@ -410,13 +423,32 @@ namespace neogfx
                 apply_cursor(iPointerFocus->xwindow());
         }
 
+        void display_server::show_cursor(bool aShow)
+        {
+            if (iCursorHidden == !aShow)
+                return;
+            iCursorHidden = !aShow;
+            if (iPointerFocus != nullptr)
+                apply_cursor(iPointerFocus->xwindow());
+            ::XFlush(iDisplay);
+        }
+
+        bool display_server::warp_pointer(point const& aPosition)
+        {
+            ::XWarpPointer(iDisplay, XNone, iRoot, 0, 0, 0u, 0u, static_cast<int>(aPosition.x), static_cast<int>(aPosition.y));
+            ::XFlush(iDisplay);
+            return true;
+        }
+
         void display_server::capture_pointer(i_native_window& aWindow)
         {
             for (auto w : iWindows)
                 if (static_cast<i_native_window*>(w) == &aWindow)
                 {
-                    ::XGrabPointer(iDisplay, w->xwindow(), XFalse, ButtonPressMask | ButtonReleaseMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask,
-                        GrabModeAsync, GrabModeAsync, XNone, XNone, XCurrentTime);
+                    // (a pointer lock's grab already sends the pointer's events to its window)
+                    if (iPointerLock == nullptr)
+                        ::XGrabPointer(iDisplay, w->xwindow(), XFalse, ButtonPressMask | ButtonReleaseMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask,
+                            GrabModeAsync, GrabModeAsync, XNone, XNone, XCurrentTime);
                     iCapturing = true;
                 }
         }
@@ -425,9 +457,62 @@ namespace neogfx
         {
             if (iCapturing)
             {
-                ::XUngrabPointer(iDisplay, XCurrentTime);
+                if (iPointerLock == nullptr)
+                    ::XUngrabPointer(iDisplay, XCurrentTime);
                 iCapturing = false;
             }
+        }
+
+        bool display_server::lock_pointer(i_native_window& aWindow)
+        {
+            if (iXInput2 < 0)
+                return false;
+            window* target = nullptr;
+            for (auto w : iWindows)
+                if (static_cast<i_native_window*>(w) == &aWindow)
+                    target = w;
+            if (target == nullptr)
+                return false;
+            unlock_pointer();
+            // the pointer's own motion: XInput 2's raw events (unaccelerated, and not stopped by the pointer being held still)
+            unsigned char mask[XIMaskLen(XI_LASTEVENT)] = {};
+            XISetMask(mask, XI_RawMotion);
+            XIEventMask eventMask = { XIAllMasterDevices, static_cast<int>(sizeof(mask)), mask };
+            ::XISelectEvents(iDisplay, iRoot, &eventMask, 1);
+            // the pointer: hidden, and held still at the window's centre by a grab that confines it to a one pixel (input
+            // only) child window there
+            XSetWindowAttributes attributes = {};
+            iPointerLockConfine = ::XCreateWindow(iDisplay, target->xwindow(), 0, 0, 1u, 1u, 0u, 0 /* CopyFromParent */, InputOnly,
+                nullptr /* CopyFromParent */, 0ul, &attributes);
+            ::XMapWindow(iDisplay, iPointerLockConfine);
+            iPointerLock = target;
+            centre_pointer_lock();
+            if (::XGrabPointer(iDisplay, target->xwindow(), XFalse, ButtonPressMask | ButtonReleaseMask,
+                GrabModeAsync, GrabModeAsync, iPointerLockConfine, blank_cursor(), XCurrentTime) != GrabSuccess)
+            {
+                unlock_pointer();
+                return false;
+            }
+            ::XFlush(iDisplay);
+            return true;
+        }
+
+        void display_server::unlock_pointer()
+        {
+            if (iPointerLock == nullptr)
+                return;
+            unsigned char mask[XIMaskLen(XI_LASTEVENT)] = {};
+            XIEventMask eventMask = { XIAllMasterDevices, static_cast<int>(sizeof(mask)), mask };
+            ::XISelectEvents(iDisplay, iRoot, &eventMask, 1);
+            if (iCapturing) // (back to the capture's grab)
+                ::XGrabPointer(iDisplay, iPointerLock->xwindow(), XFalse, ButtonPressMask | ButtonReleaseMask | PointerMotionMask | EnterWindowMask | LeaveWindowMask,
+                    GrabModeAsync, GrabModeAsync, XNone, XNone, XCurrentTime);
+            else
+                ::XUngrabPointer(iDisplay, XCurrentTime);
+            ::XDestroyWindow(iDisplay, iPointerLockConfine);
+            iPointerLockConfine = 0ul;
+            iPointerLock = nullptr;
+            ::XFlush(iDisplay);
         }
 
         i_native_clipboard& display_server::clipboard()
@@ -519,6 +604,8 @@ namespace neogfx
 
         void display_server::remove_window(window& aWindow)
         {
+            if (iPointerLock == &aWindow)
+                service<i_mouse>().unlock_pointer();
             iWindows.erase(std::remove(iWindows.begin(), iWindows.end(), &aWindow), iWindows.end());
             if (iPointerFocus == &aWindow)
                 iPointerFocus = nullptr;
@@ -537,6 +624,11 @@ namespace neogfx
             {
                 ::XRRUpdateConfiguration(&aEvent);
                 iOutputs = std::nullopt;
+                return;
+            }
+            if (aEvent.type == GenericEvent && aEvent.xcookie.extension == iXInput2)
+            {
+                raw_event(aEvent);
                 return;
             }
             switch (aEvent.type)
@@ -670,6 +762,8 @@ namespace neogfx
                     iKeysPressed.clear();
                     if (iKeyboardFocus == w)
                         iKeyboardFocus = nullptr;
+                    if (iPointerLock == w)
+                        service<i_mouse>().unlock_pointer();
                     w->keyboard_focus_lost();
                 }
                 break;
@@ -681,6 +775,8 @@ namespace neogfx
                 break;
             case ConfigureNotify:
                 w->configure_notify(aEvent);
+                if (iPointerLock == w)
+                    centre_pointer_lock();
                 break;
             case MapNotify:
                 w->map_notify();
@@ -906,6 +1002,11 @@ namespace neogfx
 
         void display_server::apply_cursor(XID aWindow)
         {
+            if (iCursorHidden)
+            {
+                ::XDefineCursor(iDisplay, aWindow, blank_cursor());
+                return;
+            }
             auto existing = iCursors.find(iCursor);
             if (existing == iCursors.end())
             {
@@ -918,6 +1019,46 @@ namespace neogfx
                 existing = iCursors.emplace(iCursor, cursor).first;
             }
             ::XDefineCursor(iDisplay, aWindow, existing->second);
+        }
+
+        XID display_server::blank_cursor()
+        {
+            if (iBlankCursor == 0ul)
+            {
+                char const blank = 0;
+                XColor black = {};
+                auto const pixmap = ::XCreateBitmapFromData(iDisplay, iRoot, &blank, 1u, 1u);
+                iBlankCursor = ::XCreatePixmapCursor(iDisplay, pixmap, pixmap, &black, &black, 0u, 0u);
+                ::XFreePixmap(iDisplay, pixmap);
+            }
+            return iBlankCursor;
+        }
+
+        void display_server::centre_pointer_lock()
+        {
+            // (moving the window the pointer is confined to moves the pointer with it)
+            XWindowAttributes attributes = {};
+            if (::XGetWindowAttributes(iDisplay, iPointerLock->xwindow(), &attributes))
+                ::XMoveWindow(iDisplay, iPointerLockConfine, attributes.width / 2, attributes.height / 2);
+        }
+
+        void display_server::raw_event(XEvent& aEvent)
+        {
+            if (!::XGetEventData(iDisplay, &aEvent.xcookie))
+                return;
+            if (aEvent.xcookie.evtype == XI_RawMotion && iPointerLock != nullptr)
+            {
+                // the values of the valuators that changed, in order: x (0) and y (1) come first
+                auto const& raw = *static_cast<XIRawEvent const*>(aEvent.xcookie.data);
+                delta motion;
+                double const* value = raw.raw_values;
+                for (int valuator = 0; valuator < 2 && valuator < raw.valuators.mask_len * 8; ++valuator)
+                    if (XIMaskIsSet(raw.valuators.mask, valuator))
+                        (valuator == 0 ? motion.dx : motion.dy) = *value++;
+                if (motion.dx != 0.0 || motion.dy != 0.0)
+                    service<i_mouse>().moved_relative().trigger(motion);
+            }
+            ::XFreeEventData(iDisplay, &aEvent.xcookie);
         }
 
         void display_server::update_modifier_state(unsigned int aState)

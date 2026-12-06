@@ -1,0 +1,19 @@
+{
+    namespace: shooter
+
+    ui: {
+        main_app: {
+            app: {
+                id: shooterApp
+                name: "neoGFX Shooter"
+            }
+        }
+        main_window: {
+            window: {
+                id: mainWindow
+                title: "neoGFX Shooter"
+                default_size: [ 1280dip 720dip ]
+            }
+        }
+    }
+}

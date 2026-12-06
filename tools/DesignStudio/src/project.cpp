@@ -270,6 +270,11 @@ namespace neogfx::DesignStudio
                 for (auto const& script : input.root().as<neolib::fjson_object>().at("scripts"))
                     create_element(*iRoot, "script"_s, string{ (projectFileName.parent_path() / 
                         std::string{ script.text().begin(), script.text().end() }).lexically_normal().string() });
+            // (and its scenes' (glTF files): their editors are opened from Object Explorer, as scripts' are)
+            if (input.root().as<neolib::fjson_object>().has("scenes"))
+                for (auto const& scene : input.root().as<neolib::fjson_object>().at("scenes"))
+                    create_element(*iRoot, "scene"_s, string{ (projectFileName.parent_path() / 
+                        std::string{ scene.text().begin(), scene.text().end() }).lexically_normal().string() });
         }
         else
             load_nrc(projectFileName);
@@ -786,6 +791,22 @@ namespace neogfx::DesignStudio
                 output << indent(1u) << "scripts: [\n";
                 for (auto const& script : scripts)
                     list_file(script);
+                output << indent(1u) << "]\n";
+            }
+            // (and its scenes, as its scripts)
+            std::vector<std::filesystem::path> scenes;
+            for (auto const& e : root().children())
+                if (e->group() == element_group::Scene && in_project(*e))
+                {
+                    std::filesystem::path const scene{ e->id().to_std_string() };
+                    if (scene.is_absolute())
+                        scenes.push_back(scene);
+                }
+            if (!scenes.empty())
+            {
+                output << indent(1u) << "scenes: [\n";
+                for (auto const& scene : scenes)
+                    list_file(scene);
                 output << indent(1u) << "]\n";
             }
             output << "}\n";

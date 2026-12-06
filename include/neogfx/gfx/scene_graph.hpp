@@ -24,6 +24,7 @@
 #include <vector>
 #include <array>
 #include <optional>
+#include <numbers>
 #include <cstddef>
 
 #include <neolib/core/optional.hpp>
@@ -451,6 +452,39 @@ namespace neogfx
             scene_graph::perspective_camera iPerspective;
         };
 
+        class light : public named<i_light>
+        {
+        public:
+            light(light_type aType = light_type::Point, vec3 const& aColor = vec3{ 1.0, 1.0, 1.0 }, scalar aIntensity = 1.0,
+                std::optional<scalar> const& aRange = {}, scalar aInnerConeAngle = 0.0, scalar aOuterConeAngle = std::numbers::pi / 4.0) :
+                iType{ aType },
+                iColor{ aColor },
+                iIntensity{ aIntensity },
+                iRange{ aRange ? neolib::optional<scalar>{ *aRange } : neolib::optional<scalar>{} },
+                iInnerConeAngle{ aInnerConeAngle },
+                iOuterConeAngle{ aOuterConeAngle } {}
+        public:
+            light_type type() const final { return iType; }
+            vec3 const& color() const final { return iColor; }
+            scalar intensity() const final { return iIntensity; }
+            neolib::optional<scalar> const& range() const final { return iRange; }
+            scalar inner_cone_angle() const final { return iInnerConeAngle; }
+            scalar outer_cone_angle() const final { return iOuterConeAngle; }
+        public:
+            void set_type(light_type aType) { iType = aType; }
+            void set_color(vec3 const& aColor) { iColor = aColor; }
+            void set_intensity(scalar aIntensity) { iIntensity = aIntensity; }
+            void set_range(std::optional<scalar> const& aRange) { iRange = aRange ? neolib::optional<scalar>{ *aRange } : neolib::optional<scalar>{}; }
+            void set_cone_angles(scalar aInner, scalar aOuter) { iInnerConeAngle = aInner; iOuterConeAngle = aOuter; }
+        private:
+            light_type iType;
+            vec3 iColor;
+            scalar iIntensity;
+            neolib::optional<scalar> iRange;
+            scalar iInnerConeAngle;
+            scalar iOuterConeAngle;
+        };
+
         class skin : public named<i_skin>
         {
         public:
@@ -532,11 +566,18 @@ namespace neogfx
             index camera() const final { return iCamera; }
             bool has_skin() const final { return iSkin != invalid_index; }
             index skin() const final { return iSkin; }
+            bool has_light() const final { return iLight != invalid_index; }
+            index light() const final { return iLight; }
             neolib::vector<scalar> const& weights() const final { return iWeights; }
+            neolib::string const& extras() const final { return iExtras; }
+            void set_extras(neolib::i_string const& aJson) final { iExtras = aJson; }
+            neolib::string const& extensions() const final { return iExtensions; }
+            void set_extensions(neolib::i_string const& aJson) final { iExtensions = aJson; }
         public:
             void set_mesh(index aMesh) { iMesh = aMesh; }
             void set_camera(index aCamera) { iCamera = aCamera; }
             void set_skin(index aSkin) { iSkin = aSkin; }
+            void set_light(index aLight) { iLight = aLight; }
             neolib::vector<scalar>& weights() final { return iWeights; }
         private:
             neolib::vector<index> iChildren;
@@ -546,7 +587,10 @@ namespace neogfx
             index iMesh = invalid_index;
             index iCamera = invalid_index;
             index iSkin = invalid_index;
+            index iLight = invalid_index;
             neolib::vector<scalar> iWeights;
+            neolib::string iExtras;
+            neolib::string iExtensions;
         };
 
         class scene : public named<i_scene>
@@ -596,6 +640,8 @@ namespace neogfx
             scene_graph::camera const& camera(index aIndex) const final;
             std::uint32_t skin_count() const final;
             scene_graph::skin const& skin(index aIndex) const final;
+            std::uint32_t light_count() const final;
+            scene_graph::light const& light(index aIndex) const final;
             std::uint32_t node_count() const final;
             scene_graph::node const& node(index aIndex) const final;
             scene_graph::node& node(index aIndex) final;
@@ -618,6 +664,7 @@ namespace neogfx
             scene_graph::mesh& mesh(index aIndex);
             scene_graph::camera& camera(index aIndex);
             scene_graph::skin& skin(index aIndex);
+            scene_graph::light& light(index aIndex);
             scene_graph::animation& animation(index aIndex);
             scene_graph::scene& scene(index aIndex);
             void set_default_scene(index aScene);
@@ -637,6 +684,7 @@ namespace neogfx
             index add(scene_graph::mesh const& aMesh);
             index add(scene_graph::camera const& aCamera);
             index add(scene_graph::skin const& aSkin);
+            index add(scene_graph::light const& aLight);
             index add(scene_graph::node const& aNode);
             index add(scene_graph::animation const& aAnimation);
             index add(scene_graph::scene const& aScene);
@@ -664,11 +712,16 @@ namespace neogfx
             void add_child(index aParent, index aChild);
             // Copies another graph into this one: its buffers (merged into the shared binary buffer), buffer views,
             // accessors, images (external image files are embedded), samplers, textures, materials, meshes, cameras,
-            // skins, nodes and animations, with the indices they refer to each other by offset. The root nodes of
+            // skins, lights, nodes and animations, with the indices they refer to each other by offset. The root nodes of
             // aOther's active scene are made children of aParent or, if aParent is invalid, root nodes of this graph's
             // active scene (created if there is none). aOther's scenes are not copied and this graph's dimension and
             // default scene are unchanged. Returns the copied root nodes (e.g. to position them with set_trs()).
             std::vector<index> append(scene_graph_model const& aOther, index aParent = invalid_index);
+            // Removes a node and its descendants; the indices of the nodes after them change (children, scenes' root nodes, skins'
+            // skeletons and joints and animations' targets are renumbered). Animation channels targeting a removed node are removed;
+            // a skin with a removed joint is no longer used (its nodes' skins are cleared). What they used (meshes, cameras, lights)
+            // is kept.
+            void remove_node(index aNode);
         private:
             void changed();
             template <typename T>
@@ -690,6 +743,7 @@ namespace neogfx
             std::vector<scene_graph::mesh> iMeshes;
             std::vector<scene_graph::camera> iCameras;
             std::vector<scene_graph::skin> iSkins;
+            std::vector<scene_graph::light> iLights;
             std::vector<scene_graph::node> iNodes;
             std::vector<scene_graph::animation> iAnimations;
             std::vector<scene_graph::scene> iScenes;

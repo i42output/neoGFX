@@ -1386,10 +1386,12 @@ namespace neogfx
                 {
                     HRAWINPUT hRawInput = reinterpret_cast<HRAWINPUT>(lparam);
                     RAWINPUT inp;
-                    UINT size;
-                    GetRawInputData(hRawInput, RID_INPUT, &inp, &size, sizeof(RAWINPUTHEADER));
-                    if (inp.header.dwType == RIM_TYPEMOUSE) 
+                    UINT size = sizeof(inp);
+                    if (GetRawInputData(hRawInput, RID_INPUT, &inp, &size, sizeof(RAWINPUTHEADER)) != static_cast<UINT>(-1) &&
+                        inp.header.dwType == RIM_TYPEMOUSE) 
                     {
+                        if (service<i_mouse>().pointer_locked())
+                            static_cast<mouse&>(service<i_mouse>()).pointer_moved(inp.data.mouse);
                         if (service<i_mouse>().capture_type() == mouse_capture_type::Raw) 
                         {
                             POINT pt;
@@ -1424,6 +1426,7 @@ namespace neogfx
                         }
                     }
                 }
+                result = wndproc(hwnd, msg, wparam, lparam);
                 break;
             case WM_MOVING:
                 {
@@ -1471,6 +1474,9 @@ namespace neogfx
                         ::InvalidateRect(hwnd, NULL, FALSE);
                         ::UpdateWindow(hwnd);
                     }
+                    auto& windowsMouse = static_cast<mouse&>(service<i_mouse>());
+                    if (windowsMouse.pointer_locked() && &windowsMouse.pointer_lock_target() == &self.surface_window())
+                        windowsMouse.update_pointer_lock();
                     result = wndproc(hwnd, msg, wparam, lparam);
                 }
                 break;
@@ -1566,8 +1572,15 @@ namespace neogfx
                         if (!minimized)
                             self.handle_event(window_event{ window_event_type::FocusGained, self.iActivationMousePos ? *self.iActivationMousePos : window_event::parameter_type{} });
                     }
-                    else if (self.is_alive())
-                        self.handle_event(window_event{ window_event_type::FocusLost });
+                    else
+                    {
+                        // (this also ends a pointer lock on a window being destroyed, as it is deactivated first)
+                        auto& theMouse = service<i_mouse>();
+                        if (theMouse.pointer_locked() && &theMouse.pointer_lock_target() == &self.surface_window())
+                            theMouse.unlock_pointer();
+                        if (self.is_alive())
+                            self.handle_event(window_event{ window_event_type::FocusLost });
+                    }
                     self.iActivationMousePos = std::nullopt;
                 }
                 break;

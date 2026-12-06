@@ -103,13 +103,15 @@ namespace neogfx::game
         // scene_lighting::PerVertex (the default) or scene_lighting::PhysicallyBased (scene_lighting::None is the same as set_lighting(false))
         scene_lighting lighting_model() const;
         void set_lighting_model(scene_lighting aLightingModel);
-        // the directional light (e.g. the sun): world space, towards the light ((-0.4, 0.8, 0.45) normalized by default)
+        // the directional light (e.g. the sun): world space, towards the light ((-0.4, 0.8, 0.45) normalized by default). A
+        // directional light in the scene (glTF KHR_lights_punctual) is used instead, its colour times intensity its radiance.
         vec3 const& light_direction() const;
         void set_light_direction(vec3 const& aDirection);
         // point lights (3D, lit) at nodes' positions, e.g. ones with emissive meshes: radiance (colour times intensity; the
         // directional light's is 2.8 by default) falls off with the square of the distance and, if a range is given, smoothly to
         // zero at that range. Shadows are cast (if enabled, physically based shading only) by up to eight of them; aSize is the
-        // radius of what emits the light (e.g. the node's own emissive mesh), which casts no shadow from it.
+        // radius of what emits the light (e.g. the node's own emissive mesh), which casts no shadow from it. The scene's own
+        // point and spot lights (glTF KHR_lights_punctual) are lit too, as well as those added here.
         void add_point_light(neogfx::scene_graph::index aNode, vec3 const& aRadiance, scalar aRange = 0.0, bool aCastsShadows = true, scalar aSize = 0.0);
         void clear_point_lights();
         // shadows (shadow mapping; physically based shading only) cast by the directional light and the point lights
@@ -132,6 +134,25 @@ namespace neogfx::game
         void set_mouse_camera_control(bool aEnable);
         // discard any mouse camera changes
         void reset_view();
+        // 3D: a camera of the canvas's owner (e.g. an editor's orbit or fly camera), in place of the scene's camera and mouse
+        // camera control: its world transformation (it looks along its -z, its +y up) and its perspective projection
+        struct camera_view
+        {
+            mat44 world;
+            scalar yfov;
+            scalar znear;
+            scalar zfar;
+        };
+        std::optional<camera_view> const& camera_view_override() const;
+        void set_camera_view(std::optional<camera_view> const& aView);
+        // 3D: the camera last drawn with (its world transformation and projection)
+        mat44 const& last_camera_world() const;
+        mat44 const& last_projection() const;
+        // 3D: the ray (world space: origin and unit direction) through a point of the canvas (client coordinates, e.g. a mouse
+        // position), and where a world point is drawn on the canvas (std::nullopt if it is behind the camera); through the
+        // camera_view if there is one, else the camera last drawn with
+        std::optional<std::pair<vec3, vec3>> ray(point const& aPosition) const;
+        std::optional<point> project(vec3 const& aPoint) const;
         // glTF animation playback (looped): the graph's node transformations are changed as it plays
         void play_animation(neogfx::scene_graph::index aAnimation);
         void stop_animation();
@@ -211,7 +232,9 @@ namespace neogfx::game
         point iLastMousePosition;
         std::optional<orbit_camera> iOrbit;
         mat44 iLastCameraWorld;
+        mat44 iLastProjection = mat44::identity();
         scalar iLastYfov;
+        std::optional<camera_view> iCameraView;
         vec2 iPan2D;
         scalar iZoom2D;
         scalar iLastScale2D;

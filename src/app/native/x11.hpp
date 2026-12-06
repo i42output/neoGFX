@@ -30,6 +30,7 @@
 #include <X11/Xresource.h>
 #include <X11/extensions/Xrandr.h>
 #include <X11/Xcursor/Xcursor.h>
+#include <X11/extensions/XInput2.h>
 
 namespace neogfx::native::x11
 {

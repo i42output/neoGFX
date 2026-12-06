@@ -103,6 +103,14 @@ namespace neogfx
             Orthographic    = 1
         };
 
+        // KHR_lights_punctual
+        enum class light_type : std::uint32_t
+        {
+            Directional = 0,
+            Point       = 1,
+            Spot        = 2
+        };
+
         enum class mag_filter : std::uint32_t
         {
             None    = 0,
@@ -492,6 +500,29 @@ namespace neogfx
             virtual i_perspective_camera const& perspective() const = 0;
         };
 
+        // A punctual light (glTF KHR_lights_punctual), placed by the node that refers to it: a directional or spot
+        // light shines along its node's local -z.
+        class i_light
+        {
+        public:
+            typedef i_light abstract_type;
+        public:
+            virtual ~i_light() = default;
+        public:
+            virtual neolib::i_optional<neolib::i_string> const& name() const = 0;
+        public:
+            virtual light_type type() const = 0;
+            // linear RGB
+            virtual vec3 const& color() const = 0;
+            // candela (point and spot lights) or lux (directional lights)
+            virtual scalar intensity() const = 0;
+            // the distance at which a point or spot light's influence ends; none: infinite
+            virtual neolib::i_optional<scalar> const& range() const = 0;
+            // spot lights: the cone angles (radians) from the light's direction
+            virtual scalar inner_cone_angle() const = 0;
+            virtual scalar outer_cone_angle() const = 0;
+        };
+
         class i_skin
         {
         public:
@@ -600,8 +631,16 @@ namespace neogfx
             virtual index camera() const = 0;
             virtual bool has_skin() const = 0;
             virtual index skin() const = 0;
+            virtual bool has_light() const = 0;
+            virtual index light() const = 0;
             virtual neolib::i_vector<scalar> const& weights() const = 0;
             virtual neolib::i_vector<scalar>& weights() = 0;
+            // the node's glTF "extras" and its "extensions" other than those read into the graph (e.g. a game's
+            // components), each as the text of a JSON object (empty: none); kept as they are by loading and saving
+            virtual neolib::i_string const& extras() const = 0;
+            virtual void set_extras(neolib::i_string const& aJson) = 0;
+            virtual neolib::i_string const& extensions() const = 0;
+            virtual void set_extensions(neolib::i_string const& aJson) = 0;
         public:
             // the local transformation as a matrix whichever flavour is stored
             mat44 local_matrix() const
@@ -675,6 +714,8 @@ namespace neogfx
             virtual i_camera const& camera(index aIndex) const = 0;
             virtual std::uint32_t skin_count() const = 0;
             virtual i_skin const& skin(index aIndex) const = 0;
+            virtual std::uint32_t light_count() const = 0;
+            virtual i_light const& light(index aIndex) const = 0;
             virtual std::uint32_t node_count() const = 0;
             virtual i_node const& node(index aIndex) const = 0;
             virtual i_node& node(index aIndex) = 0;

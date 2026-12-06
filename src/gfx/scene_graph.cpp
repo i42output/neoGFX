@@ -173,6 +173,16 @@ namespace neogfx::scene_graph
         return checked(iCameras, aIndex);
     }
 
+    std::uint32_t scene_graph_model::light_count() const
+    {
+        return static_cast<std::uint32_t>(iLights.size());
+    }
+
+    scene_graph::light const& scene_graph_model::light(index aIndex) const
+    {
+        return checked(iLights, aIndex);
+    }
+
     std::uint32_t scene_graph_model::skin_count() const
     {
         return static_cast<std::uint32_t>(iSkins.size());
@@ -292,6 +302,11 @@ namespace neogfx::scene_graph
         return checked(iCameras, aIndex);
     }
 
+    scene_graph::light& scene_graph_model::light(index aIndex)
+    {
+        return checked(iLights, aIndex);
+    }
+
     scene_graph::skin& scene_graph_model::skin(index aIndex)
     {
         return checked(iSkins, aIndex);
@@ -334,6 +349,7 @@ namespace neogfx::scene_graph
         iMeshes.clear();
         iCameras.clear();
         iSkins.clear();
+        iLights.clear();
         iNodes.clear();
         iAnimations.clear();
         iScenes.clear();
@@ -403,6 +419,12 @@ namespace neogfx::scene_graph
     {
         changed();
         return add_to(iCameras, aCamera);
+    }
+
+    index scene_graph_model::add(scene_graph::light const& aLight)
+    {
+        changed();
+        return add_to(iLights, aLight);
     }
 
     index scene_graph_model::add(scene_graph::skin const& aSkin)
@@ -672,6 +694,7 @@ namespace neogfx::scene_graph
         auto const meshBase = iMeshes.size();
         auto const cameraBase = iCameras.size();
         auto const skinBase = iSkins.size();
+        auto const lightBase = iLights.size();
         auto const nodeBase = iNodes.size();
 
         for (auto view : aOther.iBufferViews)
@@ -767,6 +790,8 @@ namespace neogfx::scene_graph
         }
         for (auto const& otherCamera : aOther.iCameras)
             add(otherCamera);
+        for (auto const& otherLight : aOther.iLights)
+            add(otherLight);
         for (auto newSkin : aOther.iSkins)
         {
             newSkin.set_inverse_bind_matrices(offset(newSkin.inverse_bind_matrices(), accessorBase));
@@ -780,6 +805,7 @@ namespace neogfx::scene_graph
             newNode.set_mesh(offset(newNode.mesh(), meshBase));
             newNode.set_camera(offset(newNode.camera(), cameraBase));
             newNode.set_skin(offset(newNode.skin(), skinBase));
+            newNode.set_light(offset(newNode.light(), lightBase));
             for (auto& child : newNode.children())
                 child = offset(child, nodeBase);
             add(newNode);
@@ -828,6 +854,81 @@ namespace neogfx::scene_graph
             add_scene("scene", roots);
         changed();
         return roots;
+    }
+
+    void scene_graph_model::remove_node(index aNode)
+    {
+        if (aNode >= iNodes.size())
+            throw bad_index();
+        // the node and its descendants
+        std::vector<bool> removed(iNodes.size(), false);
+        std::vector<index> pending{ aNode };
+        while (!pending.empty())
+        {
+            auto const n = pending.back();
+            pending.pop_back();
+            if (n >= iNodes.size() || removed[n])
+                continue;
+            removed[n] = true;
+            for (auto child : iNodes[n].children())
+                pending.push_back(child);
+        }
+        std::vector<index> renumbered(iNodes.size(), invalid_index);
+        index next = 0u;
+        for (index n = 0u; n < iNodes.size(); ++n)
+            if (!removed[n])
+                renumbered[n] = next++;
+        auto const remap = [&](index aIndex) { return aIndex < renumbered.size() ? renumbered[aIndex] : invalid_index; };
+        auto const remap_all = [&](neolib::vector<index>& aIndices)
+        {
+            neolib::vector<index> kept;
+            for (auto i : aIndices)
+                if (remap(i) != invalid_index)
+                    kept.push_back(remap(i));
+            aIndices = kept;
+        };
+        // skins: one with a removed joint can no longer be used
+        std::vector<bool> brokenSkin(iSkins.size(), false);
+        for (index s = 0u; s < iSkins.size(); ++s)
+        {
+            auto& skin = iSkins[s];
+            for (auto joint : skin.joints())
+                if (remap(joint) == invalid_index)
+                    brokenSkin[s] = true;
+            if (brokenSkin[s])
+                skin.joints().clear();
+            else
+                for (auto& joint : skin.joints())
+                    joint = remap(joint);
+            if (skin.has_skeleton())
+                skin.set_skeleton(remap(skin.skeleton()));
+        }
+        std::vector<scene_graph::node> nodes;
+        nodes.reserve(next);
+        for (index n = 0u; n < iNodes.size(); ++n)
+        {
+            if (removed[n])
+                continue;
+            auto& node = iNodes[n];
+            remap_all(node.children());
+            if (node.has_skin() && node.skin() < brokenSkin.size() && brokenSkin[node.skin()])
+                node.set_skin(invalid_index);
+            nodes.push_back(std::move(node));
+        }
+        iNodes = std::move(nodes);
+        for (auto& scene : iScenes)
+            remap_all(scene.nodes());
+        for (auto& animation : iAnimations)
+        {
+            std::vector<scene_graph::animation_channel> channels;
+            for (auto const& channel : animation.channels())
+                if (!channel.has_target_node())
+                    channels.push_back(channel);
+                else if (remap(channel.target_node()) != invalid_index)
+                    channels.emplace_back(channel.sampler(), remap(channel.target_node()), channel.target_path());
+            animation.channels() = std::move(channels);
+        }
+        changed();
     }
 
     void scene_graph_model::changed()

@@ -1424,7 +1424,7 @@ namespace neogfx::DesignStudio
         iDragInfo = std::nullopt;
         if (wasResized && has_element() && has_item() && item().is_widget() && item().as_widget().is_root())
         {
-            // a resized window or dialog: its new size (the caddy less its padding, see create_caddies) is its .nrc default_size (in 
+            // a resized window or dialog: its new size (the caddy less its padding, see create_caddy) is its .nrc default_size (in 
             // device-independent pixels)
             auto const& window = item().as_widget();
             auto const windowSize = client_rect(false).extents() / window.dpi_scale_factor();
@@ -1844,9 +1844,28 @@ namespace neogfx::DesignStudio
         caddy.bring_to_front();
     }
 
-    void create_caddies(i_project& aProject, i_widget& aWorkspace)
+    bool create_caddy(i_project& aProject, i_element& aElement, i_widget& aWorkspace)
     {
+        // (the outermost design element it is or is in (the project and its user interface aren't design elements))
+        i_element* top = nullptr;
+        for (i_element* e = &aElement; e->has_parent(); e = &e->parent())
+            if (is_design_element(*e))
+                top = e;
+        if (top == nullptr)
+            return false;
+        if (top->has_caddy())
+        {
+            if (top->caddy().has_parent())
+                top->caddy().bring_to_front();
+            return true;
+        }
+        // (each one opened is placed below and to the right of the last)
         point position{ 32.0_dip, 32.0_dip };
+        aProject.root().visit([&](i_element& aOther)
+        {
+            if (&aOther != top && is_design_element(aOther) && aOther.has_caddy() && !aOther.is_nested() && aOther.caddy().has_parent())
+                position += point{ 32.0_dip, 32.0_dip };
+        });
         std::function<void(i_element&)> create_nested = [&](i_element& aParent)
         {
             for (auto& child : aParent.children())
@@ -1863,14 +1882,12 @@ namespace neogfx::DesignStudio
                     create_nested(*child);
                 }
         };
-        auto create_top_level = [&](i_element& aElement)
+        auto create_top_level = [&](i_element& aTop)
         {
-            if (!is_design_element(aElement) || aElement.has_caddy())
-                return;
             // widget(i_widget& aParent) adds itself to its parent with a non-owning reference so, as with a toolbox drop, create 
             // the caddy on the root and then move it to the workspace passing an owning reference (otherwise the caddy (which 
             // is also the window nest) is destroyed when 'caddy' goes out of scope)
-            auto caddy = make_ref<widget_caddy>(aProject, aElement, aWorkspace.root().as_widget(), point{});
+            auto caddy = make_ref<widget_caddy>(aProject, aTop, aWorkspace.root().as_widget(), point{});
             aWorkspace.add(ref_ptr<i_widget>{ caddy });
             caddy->move(position);
             // a window or dialog has its .nrc default_size if it has one, otherwise (as when dropped from the toolbox) its default size, 
@@ -1879,11 +1896,11 @@ namespace neogfx::DesignStudio
             bool const isWindow = caddy->has_item() && caddy->item().is_widget() && caddy->item().as_widget().is_root();
             std::optional<size> nrcDefaultSize;
             if (isWindow)
-                for (auto const& attribute : aElement.attributes())
+                for (auto const& attribute : aTop.attributes())
                     if (attribute.first().to_std_string_view() == "default_size")
                         nrcDefaultSize = nrc_attributes::to_size(static_cast<i_geometry const&>(caddy->item().as_widget()), attribute.second().to_std_string());
             auto const defaultSize = caddy->transformed_ideal_size();
-            create_nested(aElement);
+            create_nested(aTop);
             if (nrcDefaultSize)
                 caddy->resize(*nrcDefaultSize + (caddy->extents() - caddy->client_rect(false).extents())); // (the window's size: the caddy also has its padding)
             else
@@ -1892,18 +1909,10 @@ namespace neogfx::DesignStudio
                 auto const minimumSize = caddy->minimum_size();
                 caddy->resize(size{ std::max(idealSize.cx, minimumSize.cx), std::max(idealSize.cy, minimumSize.cy) });
             }
-            position += point{ 32.0_dip, 32.0_dip };
+            caddy->bring_to_front();
         };
-        for (auto& e : aProject.root().children())
-        {
-            if (e->group() == element_group::UserInterface)
-            {
-                for (auto& uiElement : e->children())
-                    create_top_level(*uiElement);
-            }
-            else
-                create_top_level(*e);
-        }
+        create_top_level(*top);
+        return true;
     }
 
     void remove_caddies(i_project& aProject)

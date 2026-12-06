@@ -44,10 +44,22 @@ namespace neogfx
     public:
         define_declared_event(ButtonPressed, button_pressed, mouse_button)
         define_declared_event(ButtonReleased, button_released, mouse_button)
+        define_declared_event(MovedRelative, moved_relative, delta const&)
     private:
         friend class mouse_grabber;
     public:
         mouse(const i_string& aName = string{ "Generic Mouse" });
+    public:
+        bool cursor_hidden() const override;
+        void hide_cursor() override;
+        void show_cursor() override;
+    public:
+        bool pointer_locked() const override;
+        i_surface& pointer_lock_target() const override;
+        void lock_pointer(i_surface& aTarget) override; // (emulated: see i_mouse)
+        void unlock_pointer() override;
+        // the pointer has moved (over a window of the app): the motion, while an emulated pointer lock is on
+        void emulated_pointer_motion();
     public:
         bool is_mouse_grabbed() const override;
         bool is_mouse_grabbed_by(i_mouse_handler& aMouseHandler) const override;
@@ -55,6 +67,16 @@ namespace neogfx
         void grab_mouse(i_mouse_handler& aMouseHandler) override;
         void ungrab_mouse(i_mouse_handler& aMouseHandler) override;
         i_mouse_handler& grabber() const override;
+    protected:
+        // shows or hides the cursor (see hide_cursor)
+        virtual void show_native_cursor(bool aShow) = 0;
+        // moves the pointer (in the coordinates of position()), if the platform can; false if not
+        virtual bool warp_pointer(point const& aPosition);
+    protected:
+        std::uint32_t iCursorHidden = 0u;
+        i_surface* iPointerLockTarget = nullptr;
+        bool iPointerLockEmulated = false;
+        point iEmulatedPointerPosition;
     private:
         mutable mouse_grabber iGrabber;
         std::deque<i_mouse_handler*> iGrabs;

@@ -180,8 +180,12 @@
                                     text: "2.5D (isometric) game"
                                 }
                                 radio_button: {
-                                    id: type3DGame
-                                    text: "3D game"
+                                    id: type3DFPSGame
+                                    text: "3D FPS game"
+                                }
+                                radio_button: {
+                                    id: type3DTopDownGame
+                                    text: "3D top-down game"
                                 }
                             }
                             vertical_spacer: {}

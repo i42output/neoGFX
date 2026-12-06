@@ -169,7 +169,9 @@ namespace neogfx::DesignStudio
     rect design_rect(i_widget const& aWidget);
     i_element* find_drop_container(i_element& aRoot, i_element const& aDropped, point const& aDropPosition);
     void add_to_container(i_project& aProject, i_element& aElement, optional_point const& aDropPosition = {});
-    void create_caddies(i_project& aProject, i_widget& aWorkspace);
+    // opens (on the design surface) the top level design element (e.g. a window) that aElement is or is in, if it isn't already, 
+    // and brings it to the front; false if aElement isn't a design element or in one
+    bool create_caddy(i_project& aProject, i_element& aElement, i_widget& aWorkspace);
     void show_drop_highlight(i_element& aContainer, i_string const& aChildType, ref_ptr<i_widget>& aHighlight, point const& aDropPosition, i_widget const* aExclude = nullptr);
     void hide_drop_highlight(ref_ptr<i_widget>& aHighlight);
     bool can_be_moved(i_element const& aElement);

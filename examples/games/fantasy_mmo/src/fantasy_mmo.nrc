@@ -1,0 +1,19 @@
+{
+    namespace: fantasy_mmo
+
+    ui: {
+        main_app: {
+            app: {
+                id: fantasyMmoApp
+                name: "neoGFX Fantasy MMO"
+            }
+        }
+        main_window: {
+            window: {
+                id: mainWindow
+                title: "neoGFX Fantasy MMO"
+                default_size: [ 1280dip 720dip ]
+            }
+        }
+    }
+}

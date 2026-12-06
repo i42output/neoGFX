@@ -65,7 +65,8 @@ namespace neogfx::DesignStudio
         Action,
         Widget,
         Layout,
-        Workflow
+        Workflow,
+        Scene       // a 3D scene (a glTF file) edited in its own window
     };
 
     class i_element_library;

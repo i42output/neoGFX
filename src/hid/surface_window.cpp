@@ -536,6 +536,9 @@ namespace neogfx
             release_capture(capturing_widget());
         else
             native_window().release_capture();
+        auto& mouse = service<i_mouse>();
+        if (mouse.pointer_locked() && &mouse.pointer_lock_target() == this)
+            mouse.unlock_pointer();
     }
 
     void surface_window::native_window_resizing()

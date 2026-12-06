@@ -21,6 +21,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/tools/DesignStudio/context_menu.hpp>
 #include <neogfx/tools/DesignStudio/i_node.hpp>
 #include <neogfx/tools/DesignStudio/i_script_highlighter.hpp>
+#include <neogfx/tools/DesignStudio/scene_template.hpp>
+#include <neogfx/support/file/gfx/gltf.hpp>
 #include "main_window.hpp"
 #include "widget_caddy.hpp"
 #include <neogfx/gui/dialog/color_dialog.hpp>
@@ -615,10 +617,10 @@ namespace neogfx::DesignStudio
             {
                 auto& element = *iObjectModel.item(iObjectPresentationModel.to_item_model_index(*aCurrentIndex));
                 element.set_mode(element_mode::Edit);
-                // (sticky notes are workflow annotations, consoles are tools and scripts are files, not objects with properties: they 
-                // aren't shown in the property explorer)
+                // (sticky notes are workflow annotations, consoles are tools and scripts and scenes are files, not objects with properties: 
+                // they aren't shown in the property explorer)
                 if (element.type().to_std_string_view() != "sticky_note" && element.type().to_std_string_view() != "console" && 
-                    element.group() != element_group::Script)
+                    element.group() != element_group::Script && element.group() != element_group::Scene)
                     iPropertyElement = weak_ref_ptr<i_element>{ element };
                 else
                     iPropertyElement = weak_ref_ptr<i_element>{};
@@ -655,11 +657,19 @@ namespace neogfx::DesignStudio
             }
         });
 
-        // double clicking an element whose own window opens in the workspace (it has no caddy: e.g. a script, whose window is its editor) 
-        // opens its window again if it has been closed (as the main window's Open Script opens one), else activates it
+        // double clicking a design element (e.g. a window, or a widget in one) opens the top level one on the design surface (a 
+        // project's aren't opened when it is) or brings it to the front; double clicking an element whose own window opens in the 
+        // workspace (it has no caddy: e.g. a script, whose window is its editor) opens its window again if it has been closed (as the 
+        // main window's Open Script opens one), else activates it
         objectTree.cell_action([this, &objectTree](ng::item_presentation_model_index const& aIndex)
         {
             auto& element = *iObjectModel.item(iObjectPresentationModel.to_item_model_index(aIndex));
+            if (!preview_mode() && iProjectManager.project_active() && 
+                create_caddy(iProjectManager.active_project(), element, iWorkspace.view_stack()))
+            {
+                objectTree.cell_action().accept();
+                return;
+            }
             if (element.needs_caddy() || (element.has_layout_item() && 
                 (!element.layout_item().is_widget() || !element.layout_item().as_widget().is_root())))
                 return;
@@ -766,6 +776,9 @@ namespace neogfx::DesignStudio
             auto& project = iProjectManager.active_project();
             try
             {
+                // (an element moved from a window not yet opened is opened first: moving it moves its widget)
+                if (!aDrop.toProject)
+                    create_caddy(project, aElement, iWorkspace.view_stack());
                 if (aDrop.toProject)
                     project.add_to_project(aElement);
                 else if (aDrop.toCanvas)
@@ -1715,8 +1728,7 @@ namespace neogfx::DesignStudio
                 std::filesystem::path const filePath{ file };
                 if (filePath.extension() == ".dsproj")
                 {
-                    auto& project = aProjectManager.open_project(file);
-                    create_caddies(project, iWorkspace.view_stack());
+                    aProjectManager.open_project(file);
                 }
                 else if (filePath.extension() == ".nrc")
                 {
@@ -1743,9 +1755,7 @@ namespace neogfx::DesignStudio
                     aApp.action_file_new().triggered()();
                 }
             }
-            // (caddies once all of its files are loaded so resources from any of them are available)
-            if (nrcProject != nullptr)
-                create_caddies(*nrcProject, iWorkspace.view_stack());
+            // (its design elements (windows etc.) aren't opened: double-clicking one in Object Explorer opens it)
         };
 
         // File | Recent Projects: the files of the projects most recently opened or saved (the most recent first; up to 10), as saved in 
@@ -1842,10 +1852,11 @@ namespace neogfx::DesignStudio
                 return;
             auto& project = aProjectManager.active_project();
             std::string path;
-            // a project of more than one .nrc file, or with scripts (files) added to it, is saved as a project file (.dsproj) listing them
+            // a project of more than one .nrc file, or with scripts or scenes (files) added to it, is saved as a project file (.dsproj) listing them
             bool needsProjectFile = project.file_count() > 1u;
             for (auto const& e : project.root().children())
-                if (e->group() == element_group::Script && project.in_project(*e) && std::filesystem::path{ e->id().to_std_string() }.is_absolute())
+                if ((e->group() == element_group::Script || e->group() == element_group::Scene) && project.in_project(*e) && 
+                    std::filesystem::path{ e->id().to_std_string() }.is_absolute())
                     needsProjectFile = true;
             if (project.has_path() && (!needsProjectFile || std::filesystem::path{ project.path().to_std_string() }.extension() == ".dsproj"))
                 path = project.path().to_std_string();
@@ -1900,7 +1911,6 @@ namespace neogfx::DesignStudio
                     ng::service<ng::i_surface_manager>().display_error_message("Add .nrc File to Project"_t, ng::string{ e.what() });
                 }
             }
-            create_caddies(project, iWorkspace.view_stack()); // (only for elements that don't already have one)
             iTranslationsNeedUpdate = true; // (the added files' translations)
             // elements already shown may use resources from the added files so apply their attributes again
             project.root().visit([](i_element& aElement) { aElement.apply_attributes(show_ids()); });
@@ -1914,6 +1924,39 @@ namespace neogfx::DesignStudio
                 auto& project = aProjectManager.create_project(dialog.projectName.text(), dialog.projectNamespace.text());
                 project.set_dirty();
                 project.root();
+                // a 3D game's first scene (a glTF file in the project's folder, made for the kind of game unless it is already there), 
+                // added to the project and opened
+                if (dialog.type3DFPSGame.is_checked() || dialog.type3DTopDownGame.is_checked())
+                {
+                    auto const kind = dialog.type3DFPSGame.is_checked() ? scene_template::FPS : scene_template::TopDown;
+                    auto const name = dialog.projectName.text().to_std_string();
+                    auto const folder = std::filesystem::path{ dialog.projectLocation.text().to_std_string() } / name;
+                    auto const scenePath = (folder / (name + ".gltf")).lexically_normal();
+                    try
+                    {
+                        if (!std::filesystem::exists(scenePath))
+                        {
+                            std::filesystem::create_directories(folder);
+                            ng::file::gltf::write(*make_scene(kind, name), scenePath.string());
+                        }
+                        auto& scene = project.create_element(project.root(), "scene"_s, ng::string{ scenePath.string() });
+                        auto& workspace = iWorkspace.view_stack();
+                        auto scratch = ng::make_ref<ng::widget<>>(workspace.root().as_widget());
+                        scene.create_layout_item(*scratch);
+                        if (scene.has_layout_item() && scene.layout_item().is_widget())
+                        {
+                            auto window = ng::ref_ptr<ng::i_widget>{ scene.layout_item().as_widget() };
+                            workspace.add(window);
+                            window->move(ng::point{ 32.0_dip, 32.0_dip });
+                            if (window->is_root() && window->root().is_nested())
+                                ng::service<ng::i_surface_manager>().nest_for(workspace, ng::nest_type::MDI).add(window->root().native_window());
+                        }
+                    }
+                    catch (std::exception const& e)
+                    {
+                        ng::service<ng::i_surface_manager>().display_error_message("New Project"_t, ng::string{ e.what() });
+                    }
+                }
             }
         });
 

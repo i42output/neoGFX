@@ -46,6 +46,14 @@ namespace neogfx
             void capture_raw(i_surface& aTarget, bool aLockCursor = true) override;
             void release_capture() override;
         public:
+            void lock_pointer(i_surface& aTarget) override;
+            void unlock_pointer() override;
+            void update_pointer_lock(); // the target window has moved or been resized
+            void pointer_moved(RAWMOUSE const& aInput); // WM_INPUT while the pointer is locked
+        public:
+        protected:
+            void show_native_cursor(bool aShow) override;
+        public:
             static mouse_button convert_button(virtual_key_code_t aVirtualKeyCode);
             static virtual_key_code_t convert_button(mouse_button aButton);
             static mouse_button button_from_message(WPARAM aWParam);
@@ -53,6 +61,7 @@ namespace neogfx
         private:
             i_surface* iCaptureTarget;
             mouse_capture_type iCaptureType;
+            std::optional<point> iLastAbsolutePosition;
         };
     }
 }

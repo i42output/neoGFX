@@ -38,8 +38,12 @@
 		<target>2D 游戏</target>
 	</text>
 	<text>
-		<source>3D game</source>
-		<target>3D 游戏</target>
+		<source>3D FPS game</source>
+		<target>3D 第一人称射击游戏</target>
+	</text>
+	<text>
+		<source>3D top-down game</source>
+		<target>3D 俯视角游戏</target>
 	</text>
 	<text>
 		<source>A breakpoint: [file:]line [if condition]; a catchpoint: throw [exception] [if condition]</source>
@@ -78,6 +82,14 @@
 		<target>添加语言</target>
 	</text>
 	<text>
+		<source>Add Scene</source>
+		<target>添加场景</target>
+	</text>
+	<text>
+		<source>Add Scene...</source>
+		<target>添加场景...</target>
+	</text>
+	<text>
 		<source>Add Script</source>
 		<target>添加脚本</target>
 	</text>
@@ -92,6 +104,10 @@
 	<text>
 		<source>App</source>
 		<target>应用程序</target>
+	</text>
+	<text>
+		<source>Apply</source>
+		<target>应用</target>
 	</text>
 	<text>
 		<source>Autoscale docks: %?%</source>
@@ -112,6 +128,10 @@
 	<text>
 		<source>Bring To Front</source>
 		<target>置于顶层</target>
+	</text>
+	<text>
+		<source>Brush</source>
+		<target>笔刷</target>
 	</text>
 	<text>
 		<source>Call Stack</source>
@@ -150,6 +170,10 @@
 		<target>调试</target>
 	</text>
 	<text>
+		<source>Delete</source>
+		<target>删除</target>
+	</text>
+	<text>
 		<source>Delete All Breakpoints</source>
 		<target>删除所有断点</target>
 	</text>
@@ -174,12 +198,20 @@
 		<target>文档</target>
 	</text>
 	<text>
+		<source>Duplicate</source>
+		<target>创建副本</target>
+	</text>
+	<text>
 		<source>Edit Scripting Language...</source>
 		<target>编辑脚本语言...</target>
 	</text>
 	<text>
 		<source>Editor font: %?%</source>
 		<target>编辑器字体：%?%</target>
+	</text>
+	<text>
+		<source>Empty</source>
+		<target>空节点</target>
 	</text>
 	<text>
 		<source>Empty project</source>
@@ -210,6 +242,10 @@
 		<target>找不到文件</target>
 	</text>
 	<text>
+		<source>Fly</source>
+		<target>飞行</target>
+	</text>
+	<text>
 		<source>Font...</source>
 		<target>字体...</target>
 	</text>
@@ -218,8 +254,20 @@
 		<target>字体和颜色</target>
 	</text>
 	<text>
+		<source>Frame</source>
+		<target>聚焦</target>
+	</text>
+	<text>
 		<source>Function</source>
 		<target>函数</target>
+	</text>
+	<text>
+		<source>Game components (NEOGFX_game) and other extensions, JSON</source>
+		<target>游戏组件（NEOGFX_game）及其他扩展，JSON</target>
+	</text>
+	<text>
+		<source>Game components applied</source>
+		<target>已应用游戏组件</target>
 	</text>
 	<text>
 		<source>General</source>
@@ -266,6 +314,14 @@
 		<target>按当前缩放将节点图从左到右、从上到下排列，并换行以适应窗口</target>
 	</text>
 	<text>
+		<source>Light</source>
+		<target>灯光</target>
+	</text>
+	<text>
+		<source>Light intensity</source>
+		<target>光照强度</target>
+	</text>
+	<text>
 		<source>Locals</source>
 		<target>局部变量</target>
 	</text>
@@ -294,6 +350,10 @@
 		<target>大小写混合加下划线</target>
 	</text>
 	<text>
+		<source>Move</source>
+		<target>移动</target>
+	</text>
+	<text>
 		<source>Name</source>
 		<target>名称</target>
 	</text>
@@ -312,6 +372,14 @@
 	<text>
 		<source>New Project</source>
 		<target>新建项目</target>
+	</text>
+	<text>
+		<source>New Scene</source>
+		<target>新建场景</target>
+	</text>
+	<text>
+		<source>New Scene...</source>
+		<target>新建场景...</target>
 	</text>
 	<text>
 		<source>New Script...</source>
@@ -346,6 +414,14 @@
 		<target>打开项目</target>
 	</text>
 	<text>
+		<source>Open Scene</source>
+		<target>打开场景</target>
+	</text>
+	<text>
+		<source>Open Scene...</source>
+		<target>打开场景...</target>
+	</text>
+	<text>
 		<source>Open Script</source>
 		<target>打开脚本</target>
 	</text>
@@ -368,6 +444,10 @@
 	<text>
 		<source>Plurality</source>
 		<target>复数</target>
+	</text>
+	<text>
+		<source>Position (m)</source>
+		<target>位置（米）</target>
 	</text>
 	<text>
 		<source>Preview</source>
@@ -406,6 +486,10 @@
 		<target>最近的项目</target>
 	</text>
 	<text>
+		<source>Redo</source>
+		<target>重做</target>
+	</text>
+	<text>
 		<source>Remove</source>
 		<target>移除</target>
 	</text>
@@ -416,6 +500,14 @@
 	<text>
 		<source>Reset the node graph to its automatic layout</source>
 		<target>将节点图重置为自动布局</target>
+	</text>
+	<text>
+		<source>Rotate</source>
+		<target>旋转</target>
+	</text>
+	<text>
+		<source>Rotation (degrees: yaw y, pitch x, roll z)</source>
+		<target>旋转（度：偏航 y，俯仰 x，翻滚 z）</target>
 	</text>
 	<text>
 		<source>Run</source>
@@ -430,12 +522,32 @@
 		<target>正在运行</target>
 	</text>
 	<text>
+		<source>Save</source>
+		<target>保存</target>
+	</text>
+	<text>
 		<source>Save Project</source>
 		<target>保存项目</target>
 	</text>
 	<text>
+		<source>Save Scene</source>
+		<target>保存场景</target>
+	</text>
+	<text>
 		<source>Save Script</source>
 		<target>保存脚本</target>
+	</text>
+	<text>
+		<source>Scale</source>
+		<target>缩放</target>
+	</text>
+	<text>
+		<source>Scale (a brush's size, m)</source>
+		<target>缩放（笔刷的尺寸，米）</target>
+	</text>
+	<text>
+		<source>Scene</source>
+		<target>场景</target>
 	</text>
 	<text>
 		<source>Script</source>
@@ -448,6 +560,10 @@
 	<text>
 		<source>Scripting</source>
 		<target>脚本</target>
+	</text>
+	<text>
+		<source>Select</source>
+		<target>选择</target>
 	</text>
 	<text>
 		<source>Select Color...</source>
@@ -474,6 +590,10 @@
 		<target>显示或隐藏脚本的节点图</target>
 	</text>
 	<text>
+		<source>Snap</source>
+		<target>对齐</target>
+	</text>
+	<text>
 		<source>Source</source>
 		<target>源文本</target>
 	</text>
@@ -484,6 +604,10 @@
 	<text>
 		<source>Source Control</source>
 		<target>源代码管理</target>
+	</text>
+	<text>
+		<source>Spawn Point</source>
+		<target>出生点</target>
 	</text>
 	<text>
 		<source>Standard</source>
@@ -604,6 +728,10 @@
 	<text>
 		<source>Type</source>
 		<target>类型</target>
+	</text>
+	<text>
+		<source>Undo</source>
+		<target>撤销</target>
 	</text>
 	<text>
 		<source>Untranslated</source>

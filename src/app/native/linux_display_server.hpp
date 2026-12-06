@@ -79,8 +79,17 @@ namespace neogfx
             virtual mouse_button pointer_buttons() const = 0;
             virtual i_native_window* window_under_pointer() const = 0;
             virtual void set_cursor(mouse_system_cursor aCursor) = 0;
+            // the cursor shown (as set_cursor's) or hidden, over the app's windows
+            virtual void show_cursor(bool aShow) = 0;
+            // moves the pointer, if the display server lets clients do that (Wayland doesn't); false if not
+            virtual bool warp_pointer(point const& aPosition) = 0;
             virtual void capture_pointer(i_native_window& aWindow) = 0;
             virtual void release_pointer() = 0;
+            // Pointer lock (see i_mouse::lock_pointer): the pointer is hidden and held still over the window, and its own
+            // motion is reported to the mouse's moved_relative event; false if the display server can't. When the system
+            // ends the lock (e.g. the window loses focus) the display server calls i_mouse::unlock_pointer.
+            virtual bool lock_pointer(i_native_window& aWindow) = 0;
+            virtual void unlock_pointer() = 0;
         public:
             virtual i_native_clipboard& clipboard() = 0;
             virtual void beep() = 0;

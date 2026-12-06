@@ -153,12 +153,15 @@ namespace neogfx
     public:
         declare_event(button_pressed, mouse_button)
         declare_event(button_released, mouse_button)
+        declare_event(moved_relative, delta const&) // while the pointer is locked: the device's own motion (unaccelerated, in counts)
     public:
         struct not_capturing : std::logic_error { not_capturing() : std::logic_error{ "neogfx::i_mouse::not_capturing" } {} };
         struct already_capturing : std::logic_error { already_capturing() : std::logic_error{ "neogfx::i_mouse::already_capturing" } {} };
         struct bad_surface : std::logic_error { bad_surface() : std::logic_error{ "neogfx::i_mouse::bad_surface" } {} };
         struct no_grab : std::logic_error { no_grab() : std::logic_error("neogfx::i_mouse::no_grab") {} };
         struct already_grabbed : std::logic_error { already_grabbed() : std::logic_error("neogfx::i_mouse::already_grabbed") {} };
+        struct pointer_not_locked : std::logic_error { pointer_not_locked() : std::logic_error("neogfx::i_mouse::pointer_not_locked") {} };
+        struct pointer_lock_not_supported : std::runtime_error { pointer_lock_not_supported() : std::runtime_error("neogfx::i_mouse::pointer_lock_not_supported") {} };
     public:
         virtual point position() const = 0;
         virtual mouse_button button_state() const = 0;
@@ -169,6 +172,23 @@ namespace neogfx
         virtual void capture(i_surface& aTarget, bool aLockCursor = true) = 0;
         virtual void capture_raw(i_surface& aTarget, bool aLockCursor = true) = 0;
         virtual void release_capture() = 0;
+    public:
+        // The mouse cursor, hidden over every window of the app. Hiding nests: the cursor is shown again once each hide_cursor
+        // has been matched by a show_cursor.
+        virtual bool cursor_hidden() const = 0;
+        virtual void hide_cursor() = 0;
+        virtual void show_cursor() = 0;
+    public:
+        // Pointer lock (for mouse look): the cursor is hidden and held still over the target surface, and the mouse's motion is
+        // reported by moved_relative instead (buttons and the wheel are reported as usual). Independent of capture. The lock is
+        // released by unlock_pointer, or by the system when the target surface loses focus or is destroyed.
+        // Where the system has no pointer lock, neoGFX emulates it: the cursor hidden, the motion the change in the pointer's
+        // position, and the pointer moved back to the target's centre after each move where the system allows that (not
+        // Wayland, where an emulated lock stops at the target's edges).
+        virtual bool pointer_locked() const = 0;
+        virtual i_surface& pointer_lock_target() const = 0;
+        virtual void lock_pointer(i_surface& aTarget) = 0; // throws pointer_lock_not_supported where a platform can't even emulate it
+        virtual void unlock_pointer() = 0;
     public:
         virtual bool is_mouse_grabbed() const = 0;
         virtual bool is_mouse_grabbed_by(i_mouse_handler& aMouseHandler) const = 0;

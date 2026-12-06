@@ -1,0 +1,8 @@
+{
+    nrc: [
+        "src/fantasy_mmo.nrc"
+    ]
+    scenes: [
+        "assets/zone.gltf"
+    ]
+}

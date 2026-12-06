@@ -53,6 +53,10 @@ namespace neogfx::file
 
         // texture coordinate transforms (offset and scale; not rotation): see i_texture_reference::transform
         char const* const sTextureTransformExtension = "KHR_texture_transform";
+        char const* const sLightsExtension = "KHR_lights_punctual";
+        // game components on nodes (kept with a node's other extensions; see neogfx/game/scene_components.hpp)
+        char const* const sGameExtension = "NEOGFX_game";
+        char const* const sLightTypeNames[] = { "directional", "point", "spot" };
         char const* const sInterpolationNames[] = { "LINEAR", "STEP", "CUBICSPLINE" };
 
         char const* const sAccessorTypeNames[] =
@@ -121,6 +125,8 @@ namespace neogfx::file
             json_writer& value(std::string_view aKey, bool aValue) { key(aKey); iOutput << (aValue ? "true" : "false"); return *this; }
             json_writer& value(std::string_view aKey, std::uint64_t aValue) { key(aKey); iOutput << aValue; return *this; }
             json_writer& value(std::string_view aKey, std::uint32_t aValue) { return value(aKey, static_cast<std::uint64_t>(aValue)); }
+            json_writer& value(std::string_view aKey, std::int64_t aValue) { key(aKey); iOutput << aValue; return *this; }
+            json_writer& null_value(std::string_view aKey) { key(aKey); iOutput << "null"; return *this; }
             json_writer& value(std::string_view aKey, double aValue)
             {
                 key(aKey);
@@ -237,6 +243,11 @@ namespace neogfx::file
 
         // aBinaryBuffer: the buffer whose data goes in the GLB BIN chunk (written without a uri); all
         // other buffers are embedded as base64 data URIs so that the output is self-contained
+        // the members of a kept JSON object (a node's extras or extensions) written into the object being written
+        void write_kept_members(json_writer& aWriter, neolib::i_string const& aJson);
+        // the names of a kept JSON object's members (for extensionsUsed)
+        std::vector<std::string> kept_member_names(neolib::i_string const& aJson);
+
         void write_json(std::ostream& aOutput, i_scene_graph const& aGraph, std::optional<index> const& aBinaryBuffer)
         {
             json_writer w{ aOutput };
@@ -262,17 +273,60 @@ namespace neogfx::file
                     &material.normal_texture(), &material.occlusion_texture(), &material.emissive_texture() })
                     textureTransforms = textureTransforms || (reference->has_texture() && reference->transform() != vec4{ 1.0, 1.0, 0.0, 0.0 });
             }
-            if (twoD || textureTransforms)
+            bool const lights = aGraph.light_count() > 0u;
+            // the extensions kept on nodes (e.g. a game's components)
+            std::vector<std::string> nodeExtensions;
+            for (index n = 0u; n < aGraph.node_count(); ++n)
+                for (auto const& name : kept_member_names(aGraph.node(n).extensions()))
+                    if (std::find(nodeExtensions.begin(), nodeExtensions.end(), name) == nodeExtensions.end())
+                        nodeExtensions.push_back(name);
+            if (twoD || textureTransforms || lights || !nodeExtensions.empty())
             {
                 w.begin_array("extensionsUsed");
                 if (twoD)
                     w.value({}, gltf::extension_2d);
                 if (textureTransforms)
                     w.value({}, sTextureTransformExtension);
+                if (lights)
+                    w.value({}, sLightsExtension);
+                for (auto const& name : nodeExtensions)
+                    w.value({}, name);
                 w.end_array();
             }
-            if (twoD)
-                w.begin_object("extensions").begin_object(gltf::extension_2d).end_object().end_object();
+            if (twoD || lights)
+            {
+                w.begin_object("extensions");
+                if (twoD)
+                    w.begin_object(gltf::extension_2d).end_object();
+                if (lights)
+                {
+                    w.begin_object(sLightsExtension).begin_array("lights");
+                    for (index l = 0u; l < aGraph.light_count(); ++l)
+                    {
+                        auto const& light = aGraph.light(l);
+                        w.begin_object().name(light.name());
+                        w.value("type", sLightTypeNames[static_cast<std::uint32_t>(light.type())]);
+                        if (light.color() != vec3{ 1.0, 1.0, 1.0 })
+                            w.numbers("color", std::array<scalar, 3>{ light.color()[0], light.color()[1], light.color()[2] });
+                        if (light.intensity() != 1.0)
+                            w.value("intensity", light.intensity());
+                        if (light.range().has_value() && light.type() != light_type::Directional)
+                            w.value("range", light.range().value());
+                        if (light.type() == light_type::Spot)
+                        {
+                            w.begin_object("spot");
+                            if (light.inner_cone_angle() != 0.0)
+                                w.value("innerConeAngle", light.inner_cone_angle());
+                            if (light.outer_cone_angle() != std::numbers::pi / 4.0)
+                                w.value("outerConeAngle", light.outer_cone_angle());
+                            w.end_object();
+                        }
+                        w.end_object();
+                    }
+                    w.end_array().end_object();
+                }
+                w.end_object();
+            }
 
             if (aGraph.has_default_scene())
                 w.value("scene", aGraph.default_scene());
@@ -331,6 +385,20 @@ namespace neogfx::file
                     }
                     if (!node.weights().empty())
                         w.numbers("weights", node.weights());
+                    if (node.has_light() || !node.extensions().empty())
+                    {
+                        w.begin_object("extensions");
+                        if (node.has_light())
+                            w.begin_object(sLightsExtension).value("light", node.light()).end_object();
+                        write_kept_members(w, node.extensions());
+                        w.end_object();
+                    }
+                    if (!node.extras().empty())
+                    {
+                        w.begin_object("extras");
+                        write_kept_members(w, node.extras());
+                        w.end_object();
+                    }
                     w.end_object();
                 }
                 w.end_array();
@@ -734,6 +802,99 @@ namespace neogfx::file
             return result;
         }
 
+        // the members of an object or the elements of an array
+        std::vector<json_value const*> children(json_value const& aValue)
+        {
+            std::vector<json_value const*> result;
+            if (aValue.type() == neolib::json_type::Array)
+                return elements(&aValue);
+            if (aValue.type() == neolib::json_type::Object && aValue.has_children())
+                for (auto child = aValue.first_child(); child != nullptr; child = child->is_last_sibling() ? nullptr : child->next_sibling())
+                    result.push_back(child);
+            return result;
+        }
+
+        void write_value(json_writer& aWriter, std::string_view aKey, json_value const& aValue)
+        {
+            switch (aValue.type())
+            {
+            case neolib::json_type::Object:
+                aWriter.begin_object(aKey);
+                for (auto member : children(aValue))
+                    write_value(aWriter, member->name().to_std_string_view(), *member);
+                aWriter.end_object();
+                break;
+            case neolib::json_type::Array:
+                aWriter.begin_array(aKey);
+                for (auto element : children(aValue))
+                    write_value(aWriter, {}, *element);
+                aWriter.end_array();
+                break;
+            case neolib::json_type::Double:
+                aWriter.value(aKey, aValue.as<double>());
+                break;
+            case neolib::json_type::Int64:
+                aWriter.value(aKey, static_cast<std::int64_t>(aValue.as<std::int64_t>()));
+                break;
+            case neolib::json_type::Int:
+                aWriter.value(aKey, static_cast<std::int64_t>(aValue.as<std::int32_t>()));
+                break;
+            case neolib::json_type::Uint64:
+                aWriter.value(aKey, static_cast<std::uint64_t>(aValue.as<std::uint64_t>()));
+                break;
+            case neolib::json_type::Uint:
+                aWriter.value(aKey, static_cast<std::uint64_t>(aValue.as<std::uint32_t>()));
+                break;
+            case neolib::json_type::String:
+                aWriter.value(aKey, aValue.text().to_std_string_view());
+                break;
+            case neolib::json_type::Bool:
+                aWriter.value(aKey, aValue.as<bool>());
+                break;
+            default:
+                aWriter.null_value(aKey);
+                break;
+            }
+        }
+
+        // a JSON value as text (to keep it)
+        std::string to_text(json_value const& aValue)
+        {
+            std::ostringstream output;
+            json_writer w{ output };
+            write_value(w, {}, aValue);
+            return output.str();
+        }
+
+        std::unique_ptr<json_document> parse_kept(neolib::i_string const& aJson)
+        {
+            if (aJson.empty())
+                return {};
+            auto document = std::make_unique<json_document>();
+            std::istringstream input{ aJson.to_std_string() };
+            if (!document->read(input) || !document->has_root() || document->root().type() != neolib::json_type::Object)
+                return {};
+            return document;
+        }
+
+        void write_kept_members(json_writer& aWriter, neolib::i_string const& aJson)
+        {
+            auto const document = parse_kept(aJson);
+            if (document)
+                for (auto member : children(document->root()))
+                    write_value(aWriter, member->name().to_std_string_view(), *member);
+        }
+
+        std::vector<std::string> kept_member_names(neolib::i_string const& aJson)
+        {
+            std::vector<std::string> result;
+            auto const document = parse_kept(aJson);
+            if (document)
+                for (auto member : children(document->root()))
+                    result.push_back(member->name().to_std_string());
+            return result;
+        }
+
         template <typename Vector>
         void read_indices(json_value const& aObject, char const* aKey, Vector& aResult)
         {
@@ -991,8 +1152,16 @@ namespace neogfx::file
             {
                 // (see read_texture_reference)
             }
+            else if (extension == sLightsExtension)
+            {
+                // (read below)
+            }
+            else if (extension == sGameExtension)
+            {
+                // (kept on nodes)
+            }
             else
-                iWarnings.push_back("extension '" + extension + "' not supported (ignored)");
+                iWarnings.push_back("extension '" + extension + "' not supported (kept on nodes, ignored elsewhere)");
         }
 
         auto const buffers = elements(member(root, "buffers"));
@@ -1196,6 +1365,27 @@ namespace neogfx::file
             m.add(newSkin);
         }
 
+        if (auto const rootExtensions = member(root, "extensions"))
+            if (auto const lightsExtension = member(*rootExtensions, sLightsExtension))
+                for (auto e : elements(member(*lightsExtension, "lights")))
+                {
+                    auto const type = text(*e, "type").value_or("");
+                    auto const foundType = std::find_if(std::begin(sLightTypeNames), std::end(sLightTypeNames), [&](char const* n) { return type == n; });
+                    if (foundType == std::end(sLightTypeNames))
+                        iWarnings.push_back("light type '" + type + "' not supported (treated as a point light)");
+                    scene_graph::light newLight{ foundType != std::end(sLightTypeNames) ?
+                        static_cast<light_type>(foundType - std::begin(sLightTypeNames)) : light_type::Point };
+                    newLight.set_name(text(*e, "name"));
+                    auto const color = numbers(*e, "color");
+                    if (color.size() == 3u)
+                        newLight.set_color(vec3{ color[0], color[1], color[2] });
+                    newLight.set_intensity(number(*e, "intensity", 1.0));
+                    newLight.set_range(optional_number(*e, "range"));
+                    if (auto const spot = member(*e, "spot"))
+                        newLight.set_cone_angles(number(*spot, "innerConeAngle", 0.0), number(*spot, "outerConeAngle", std::numbers::pi / 4.0));
+                    m.add(newLight);
+                }
+
         for (auto e : elements(member(root, "nodes")))
         {
             scene_graph::node newNode;
@@ -1229,6 +1419,31 @@ namespace neogfx::file
             }
             for (auto w : numbers(*e, "weights"))
                 newNode.weights().push_back(w);
+            // the lights extension is read into the graph; any other extension (e.g. a game's components) and the
+            // extras are kept as they are
+            if (auto const extensions = member(*e, "extensions"))
+            {
+                std::ostringstream kept;
+                json_writer w{ kept };
+                w.begin_object();
+                bool keptAny = false;
+                for (auto extension : children(*extensions))
+                {
+                    if (extension->name().to_std_string_view() == sLightsExtension)
+                        newNode.set_light(index_of(*extension, "light"));
+                    else
+                    {
+                        write_value(w, extension->name().to_std_string_view(), *extension);
+                        keptAny = true;
+                    }
+                }
+                w.end_object();
+                if (keptAny)
+                    newNode.set_extensions(neolib::string{ kept.str() });
+            }
+            if (auto const extras = member(*e, "extras"))
+                if (extras->type() == neolib::json_type::Object)
+                    newNode.set_extras(neolib::string{ to_text(*extras) });
             m.add(newNode);
         }
 

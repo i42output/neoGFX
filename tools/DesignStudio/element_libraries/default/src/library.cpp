@@ -62,11 +62,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/gfx/graphics_context.hpp>
 #include <neogfx/gfx/utility.hpp>
 #include <neogfx/tools/DesignStudio/i_project.hpp>
+#include <neogfx/tools/DesignStudio/i_ide.hpp>
 #include <neogfx/tools/DesignStudio/element.hpp>
 #include "sticky_note.hpp"
 #include "node_widget.hpp"
 #include "script_widget.hpp"
 #include "console_widget.hpp"
+#include "scene_editor.hpp"
 #include "library.hpp"
 
 namespace neogfx::DesignStudio
@@ -83,6 +85,7 @@ namespace neogfx::DesignStudio
         { "sticky_note" },
         { "code" },
         { "script" },
+        { "scene" },
         { "console" },
         { "node" },
         { "user_interface" },
@@ -91,7 +94,8 @@ namespace neogfx::DesignStudio
         { "dialog_app" },
         { "2D_game" },
         { "2.5D_game" },
-        { "3D_game" },
+        { "3D_FPS_game" },
+        { "3D_top_down_game" },
         { "action" },
         { "menu" },
         { "window" },
@@ -136,8 +140,19 @@ namespace neogfx::DesignStudio
         { "vertical_spacer" },
         { "horizontal_spacer" }
     },
-        iElements{ elements_ordered().begin(), elements_ordered().end() }
+        iElements{ elements_ordered().begin(), elements_ordered().end() },
+        iNewScene{ "New Scene..."_t },
+        iOpenScene{ "Open Scene..."_t },
+        iAddScene{ "Add Scene..."_t },
+        iSceneMenu{ "Scene"_t }
     {
+        iNewScene.set_group(library_id());
+        iOpenScene.set_group(library_id());
+        iAddScene.set_group(library_id());
+        iSceneMenu.set_group(library_id());
+        iSceneMenu.add_action(iNewScene);
+        iSceneMenu.add_action(iOpenScene);
+        iSceneMenu.add_action(iAddScene);
     }
 
     default_element_library::~default_element_library()
@@ -151,6 +166,137 @@ namespace neogfx::DesignStudio
 
     void default_element_library::ide_ready(i_ide& aIde)
     {
+        // The Scene menu (enabled while there is an active project): New Scene writes a scene (a glTF file) and opens it, Open Scene opens
+        // scenes beside the project (they aren't part of it: see i_project::open_element), Add Scene adds them to it; each is edited in a
+        // scene editor, a nested window on the IDE's workspace (as a script is)
+        aIde.add_sub_menu(id::MenuBar, iSceneMenu);
+        auto& projectManager = aIde.projects();
+        auto& workspace = aIde.workspace();
+        auto update_menu = [this, &projectManager]()
+        {
+            iSceneMenu.enable(projectManager.project_active());
+            iNewScene.enable(projectManager.project_active());
+            iOpenScene.enable(projectManager.project_active());
+            iAddScene.enable(projectManager.project_active());
+        };
+        iSink += projectManager.project_activated([update_menu](i_project&) { update_menu(); });
+        iSink += projectManager.project_deactivated([update_menu](i_project&) { update_menu(); });
+        update_menu();
+        auto open = [&workspace](i_project& aProject, std::string const& aPath, point const& aPosition)
+        {
+            // (its element: the one it has, if it has one, else one opened beside the project)
+            i_element* existing = nullptr;
+            for (auto const& child : aProject.root().children())
+            {
+                std::error_code ec;
+                if (child->type().to_std_string_view() == "scene" &&
+                    std::filesystem::equivalent(std::filesystem::path{ child->id().to_std_string() }, std::filesystem::path{ aPath }, ec) && !ec)
+                    existing = &*child;
+            }
+            auto& element = existing ? *existing : aProject.open_element("scene"_s, string{ aPath });
+            if (element.has_layout_item() && element.layout_item().is_widget() && element.layout_item().as_widget().is_root() &&
+                !element.layout_item().as_widget().root().is_closed())
+            {
+                element.layout_item().as_widget().root().activate();
+                return;
+            }
+            // (its window is made for a scratch parent and then nested (MDI) in the workspace, as a script's is)
+            auto scratch = make_ref<widget<>>(workspace.root().as_widget());
+            element.create_layout_item(*scratch);
+            if (!element.has_layout_item() || !element.layout_item().is_widget())
+                return;
+            auto window = ref_ptr<i_widget>{ element.layout_item().as_widget() };
+            workspace.add(window);
+            window->move(aPosition);
+            if (window->is_root() && window->root().is_nested())
+                service<i_surface_manager>().nest_for(workspace, nest_type::MDI).add(window->root().native_window());
+            if (window->is_root())
+                window->root().activate();
+        };
+        iSink += iNewScene.triggered([&projectManager, &workspace, open]()
+        {
+            if (!projectManager.project_active())
+                return;
+            auto& project = projectManager.active_project();
+            std::string folder;
+            if (project.has_path())
+                folder = std::filesystem::path{ project.path().to_std_string() }.parent_path().string();
+            auto file = save_file_dialog(workspace.root().as_widget(), file_dialog_spec{ "New Scene", 
+                (std::filesystem::path{ folder } / "scene.gltf").string(), { "*.gltf", "*.glb" }, "Scenes (glTF)" });
+            if (!file)
+                return;
+            auto path = std::filesystem::path{ *file };
+            if (path.extension().empty())
+                path += ".gltf";
+            try
+            {
+                // (an empty scene: a 3D project's first scene is made for its kind of game, see the New Project dialog)
+                neogfx::file::gltf::write(*make_scene(scene_template::Empty, path.stem().string()), path.string());
+                project.create_element(project.root(), "scene"_s, string{ path.string() });
+                open(project, path.string(), point{ 32.0_dip, 32.0_dip });
+            }
+            catch (std::exception const& e)
+            {
+                service<i_surface_manager>().display_error_message("New Scene"_t, string{ e.what() });
+            }
+        });
+        auto choose_scenes = [&workspace](char const* aTitle)
+        {
+            return open_file_dialog(workspace.root().as_widget(), file_dialog_spec{ aTitle, {}, { "*.gltf", "*.glb" }, "Scenes (glTF)" }, true);
+        };
+        iSink += iOpenScene.triggered([&projectManager, open, choose_scenes]()
+        {
+            if (!projectManager.project_active())
+                return;
+            auto files = choose_scenes("Open Scene");
+            if (!files)
+                return;
+            point position{ 32.0_dip, 32.0_dip };
+            for (auto const& file : files.value())
+            {
+                try
+                {
+                    open(projectManager.active_project(), file, position);
+                    position += point{ 32.0_dip, 32.0_dip };
+                }
+                catch (std::exception const& e)
+                {
+                    service<i_surface_manager>().display_error_message("Open Scene"_t, string{ e.what() });
+                }
+            }
+        });
+        iSink += iAddScene.triggered([&projectManager, choose_scenes]()
+        {
+            if (!projectManager.project_active())
+                return;
+            auto files = choose_scenes("Add Scene");
+            if (!files)
+                return;
+            auto& project = projectManager.active_project();
+            for (auto const& file : files.value())
+            {
+                try
+                {
+                    // (a scene already opened beside the project is added to it; one already in it isn't added again)
+                    i_element* existing = nullptr;
+                    for (auto const& child : project.root().children())
+                    {
+                        std::error_code ec;
+                        if (child->type().to_std_string_view() == "scene" &&
+                            std::filesystem::equivalent(std::filesystem::path{ child->id().to_std_string() }, std::filesystem::path{ file }, ec) && !ec)
+                            existing = &*child;
+                    }
+                    if (existing != nullptr)
+                        project.add_to_project(*existing);
+                    else
+                        project.create_element(project.root(), "scene"_s, string{ file });
+                }
+                catch (std::exception const& e)
+                {
+                    service<i_surface_manager>().display_error_message("Add Scene"_t, string{ e.what() });
+                }
+            }
+        });
     }
 
     const default_element_library::elements_t& default_element_library::elements() const
@@ -199,7 +345,10 @@ namespace neogfx::DesignStudio
             MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(dialog_app, app)
             MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(2D_game, app)
             MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(2.5D_game, app)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(3D_game, app)
+            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(3D_game, app) // (projects made before the 3D project types)
+            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(3D_FPS_game, app)
+            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(3D_top_down_game, app)
+            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(scene, scene_editor)
             MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(script, script_widget)
             MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(node, node_widget)
             MAKE_ELEMENT_FACTORY_FUNCTION(action)
@@ -275,6 +424,9 @@ namespace neogfx::DesignStudio
             { "2D_game", DesignStudio::element_group::App },
             { "2.5D_game", DesignStudio::element_group::App },
             { "3D_game", DesignStudio::element_group::App },
+            { "3D_FPS_game", DesignStudio::element_group::App },
+            { "3D_top_down_game", DesignStudio::element_group::App },
+            { "scene", DesignStudio::element_group::Scene },
             { "action", DesignStudio::element_group::Action },
             { "window", DesignStudio::element_group::Widget },
             { "dialog", DesignStudio::element_group::Widget },
@@ -442,6 +594,27 @@ namespace neogfx::DesignStudio
                 [](texture& aTexture)
                 {
                     aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/gamepad.png" }, color::BlanchedAlmond);
+                }
+            },
+            {
+                "3D_FPS_game",
+                [](texture& aTexture)
+                {
+                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/gamepad.png" }, color::BlanchedAlmond);
+                }
+            },
+            {
+                "3D_top_down_game",
+                [](texture& aTexture)
+                {
+                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/gamepad.png" }, color::BlanchedAlmond);
+                }
+            },
+            {
+                "scene",
+                [](texture& aTexture)
+                {
+                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/perspective.png" }, color::PaleGreen);
                 }
             },
             {

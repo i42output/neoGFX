@@ -9,6 +9,7 @@ neogfx_add_plugin(DesignStudio_default_elements default .nel
     src/node_widget.hpp
     src/script_graph.hpp
     src/script_widget.hpp
+    src/scene_editor.hpp
     src/ssh.hpp
     src/sticky_note.hpp
     src/telnet.hpp)

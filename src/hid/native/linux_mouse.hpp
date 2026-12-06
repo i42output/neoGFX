@@ -43,6 +43,12 @@ namespace neogfx
             void capture(i_surface& aTarget, bool aLockCursor = true) override;
             void capture_raw(i_surface& aTarget, bool aLockCursor = true) override;
             void release_capture() override;
+        public:
+            void lock_pointer(i_surface& aTarget) override;
+            void unlock_pointer() override;
+        protected:
+            void show_native_cursor(bool aShow) override;
+            bool warp_pointer(point const& aPosition) override;
         private:
             i_surface* iCaptureTarget;
             mouse_capture_type iCaptureType;

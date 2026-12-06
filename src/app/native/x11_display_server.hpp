@@ -120,8 +120,12 @@ namespace neogfx
             mouse_button pointer_buttons() const final;
             i_native_window* window_under_pointer() const final;
             void set_cursor(mouse_system_cursor aCursor) final;
+            void show_cursor(bool aShow) final;
+            bool warp_pointer(point const& aPosition) final;
             void capture_pointer(i_native_window& aWindow) final;
             void release_pointer() final;
+            bool lock_pointer(i_native_window& aWindow) final;
+            void unlock_pointer() final;
         public:
             i_native_clipboard& clipboard() final;
             void beep() final;
@@ -148,6 +152,9 @@ namespace neogfx
             void update_outputs() const;
             void apply_cursor(XID aWindow);
             void update_modifier_state(unsigned int aState);
+            XID blank_cursor();
+            void centre_pointer_lock();
+            void raw_event(XEvent& aEvent);
         private:
             Display* iDisplay = nullptr;
             int iScreen = 0;
@@ -170,7 +177,12 @@ namespace neogfx
             unsigned long iInputTime = 0ul;
             bool iCapturing = false;
             mouse_system_cursor iCursor = mouse_system_cursor::Arrow;
+            bool iCursorHidden = false;
             std::map<mouse_system_cursor, XID> iCursors;
+            int iXInput2 = -1; // (XInput's major opcode; -1 if the X server hasn't XInput 2.1)
+            window* iPointerLock = nullptr;
+            XID iPointerLockConfine = 0ul;
+            XID iBlankCursor = 0ul;
             // clipboard
             std::unique_ptr<native_clipboard> iClipboard;
         };

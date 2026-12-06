@@ -36,8 +36,10 @@ namespace neogfx::file
 {
     // glTF 2.0 file: .gltf (JSON, buffers embedded as base64 data URIs when written) or .glb (binary
     // container, buffer 0 in the BIN chunk). The document is held as a scene graph model.
-    // Not supported (dropped on load with a warning): extensions other than
-    // NEOGFX_scene_2d and vertex attributes other than those in scene_graph::vertex_attribute.
+    // Extensions read: NEOGFX_scene_2d, KHR_texture_transform and KHR_lights_punctual (scene_graph::light).
+    // A node's other extensions (e.g. NEOGFX_game, see neogfx/game/scene_components.hpp) and its extras are kept as
+    // JSON text (i_node::extensions() and extras()) and written back; other extensions elsewhere, and vertex attributes
+    // other than those in scene_graph::vertex_attribute, are dropped on load with a warning.
     class gltf
     {
     public:

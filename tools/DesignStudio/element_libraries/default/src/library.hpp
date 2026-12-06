@@ -30,6 +30,8 @@
 #include <neolib/app/version.hpp>
 
 #include <neogfx/gfx/texture.hpp>
+#include <neogfx/app/action.hpp>
+#include <neogfx/gui/widget/menu.hpp>
 #include <neogfx/tools/DesignStudio/i_element_library.hpp>
 
 namespace neogfx::DesignStudio
@@ -79,5 +81,11 @@ namespace neogfx::DesignStudio
         elements_ordered_t iElementsOrdered;
         elements_t iElements;
         mutable std::map<color, std::map<string, texture>> iIcons;
+        // the Scene menu (see ide_ready)
+        neogfx::action iNewScene;
+        neogfx::action iOpenScene;
+        neogfx::action iAddScene;
+        neogfx::menu iSceneMenu;
+        sink iSink;
     };
 }

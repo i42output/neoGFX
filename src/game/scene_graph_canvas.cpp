@@ -143,6 +143,26 @@ namespace neogfx::game
             return result;
         }
 
+        // the scene's (first) directional light (glTF KHR_lights_punctual): the direction towards it (its node's +z,
+        // as it shines along -z) and its radiance (colour times intensity)
+        std::optional<std::pair<vec3, vec3>> scene_directional_light(sg::i_scene_graph const& aGraph, std::vector<std::optional<mat44>> const& aWorld)
+        {
+            for (sg::index n = 0u; n < aWorld.size() && n < aGraph.node_count(); ++n)
+            {
+                if (!aWorld[n] || !aGraph.node(n).has_light() || aGraph.node(n).light() >= aGraph.light_count())
+                    continue;
+                auto const& light = aGraph.light(aGraph.node(n).light());
+                if (light.type() != sg::light_type::Directional)
+                    continue;
+                auto const& nodeWorld = *aWorld[n];
+                vec3 const towards{ nodeWorld[2][0], nodeWorld[2][1], nodeWorld[2][2] };
+                if (towards.magnitude() < 1e-9)
+                    continue;
+                return std::make_pair(towards.normalized(), light.color() * light.intensity());
+            }
+            return {};
+        }
+
         mat44 orthographic_matrix(scalar aXmag, scalar aYmag, scalar aZnear, scalar aZfar)
         {
             mat44 result = mat44::identity();
@@ -902,6 +922,9 @@ namespace neogfx::game
         scalar const width = std::max(extents.cx, 1.0);
         scalar const height = std::max(extents.cy, 1.0);
         auto const cameraNode = find_camera_node(world);
+        // a directional light in the scene (glTF KHR_lights_punctual) is used in place of light_direction()
+        auto const sceneSun = scene_directional_light(g, world);
+        vec3 const lightDirection = sceneSun ? sceneSun->first : iLightDirection;
 
         // entity vertices are cached in model space: the model (or skin joint) matrices, view, projection and
         // lighting are applied on the GPU so the vertices don't change as the scene animates or the camera moves
@@ -910,8 +933,10 @@ namespace neogfx::game
             auto& renderers = ecs().component<mesh_renderer>();
             auto& cache = ecs().component<mesh_render_cache>();
             auto& models = ecs().component<model_transformation>();
-            vec3 const light = iLightDirection;
+            vec3 const light = lightDirection;
             bool const lit = iLighting && !twoD && iLightingModel != scene_lighting::None;
+            if (lit && sceneSun && iLightingModel == scene_lighting::PhysicallyBased)
+                service<i_rendering_engine>().default_shader_program().pbr_shader().set_pbr_light_radiance(sceneSun->second);
             service<i_rendering_engine>().default_shader_program().standard_vertex_shader().set_scene_light(
                 lit ? std::optional<vec3>{ light } : std::nullopt, lit ? iLightingModel : scene_lighting::None);
             // n.b. the camera position is set when the camera is known (below)
@@ -927,6 +952,19 @@ namespace neogfx::game
                         auto const& nodeWorld = *world[pointLight.node];
                         tPointLights.push_back(scene_point_light{ vec3{ nodeWorld[3][0], nodeWorld[3][1], nodeWorld[3][2] },
                             pointLight.radiance, pointLight.range, pointLight.castsShadows, pointLight.size });
+                    }
+            // and the scene's point and spot lights (glTF KHR_lights_punctual; spot lights lit as point lights, without
+            // their cones)
+            if (lit)
+                for (sg::index n = 0u; n < world.size() && n < g.node_count(); ++n)
+                    if (world[n] && g.node(n).has_light() && g.node(n).light() < g.light_count())
+                    {
+                        auto const& sceneLight = g.light(g.node(n).light());
+                        if (sceneLight.type() == sg::light_type::Directional)
+                            continue;
+                        auto const& nodeWorld = *world[n];
+                        tPointLights.push_back(scene_point_light{ vec3{ nodeWorld[3][0], nodeWorld[3][1], nodeWorld[3][2] },
+                            sceneLight.color() * sceneLight.intensity(), sceneLight.range().has_value() ? sceneLight.range().value() : 0.0, true, 0.0 });
                     }
             service<i_rendering_engine>().default_shader_program().standard_vertex_shader().set_scene_point_lights(tPointLights);
             // n.b. shadows are set when the camera is known (below)
@@ -1062,7 +1100,14 @@ namespace neogfx::game
             cameraWorld = sg::i_node::to_matrix(sg::i_node::trs_transform{ eye, sg::scene_graph_3d::look_at(eye, centre) });
             projection = perspective_matrix(aspectRatio, iLastYfov, radius * 0.05, radius * 10.0);
         }
-        if (iOrbit)
+        if (iCameraView)
+        {
+            // the owner's camera
+            cameraWorld = iCameraView->world;
+            iLastYfov = iCameraView->yfov;
+            projection = perspective_matrix(aspectRatio, iCameraView->yfov, iCameraView->znear, iCameraView->zfar);
+        }
+        else if (iOrbit)
         {
             // mouse controlled camera: the projection is kept (but for the default camera's clipping planes)
             cameraWorld = orbit_camera_world(*iOrbit);
@@ -1071,6 +1116,7 @@ namespace neogfx::game
                     iOrbit->distance + (iOrbit->target - centre).magnitude() + radius * 4.0);
         }
         iLastCameraWorld = cameraWorld;
+        iLastProjection = projection;
         if (iLighting && iLightingModel == scene_lighting::PhysicallyBased && iShadows && iBounds)
             service<i_rendering_engine>().default_shader_program().pbr_shader().set_pbr_shadows(
                 shadow_bounds(centre, radius * 1.1 /* (room for animation) */, cameraWorld, projection, iShadowAlgorithm, iShadowDistance));
@@ -1079,7 +1125,7 @@ namespace neogfx::game
                 pbr_background{ *iEnvironmentBackground, iEnvironmentBackgroundBlur, inverse(projection * inverse(cameraWorld)) });
         if (iLighting && iLightingModel == scene_lighting::PhysicallyBased)
             service<i_rendering_engine>().default_shader_program().pbr_shader().set_pbr_light(
-                iLightDirection, vec3{ cameraWorld[3][0], cameraWorld[3][1], cameraWorld[3][2] });
+                lightDirection, vec3{ cameraWorld[3][0], cameraWorld[3][1], cameraWorld[3][2] });
         // NDC to canvas coordinates (y up, nearer is greater z): affine, so it composes with the projection
         // ahead of the GPU's perspective divide
         scalar const depthScale = 0.45 * std::max(width, height);
@@ -1105,6 +1151,91 @@ namespace neogfx::game
     {
         iMouseCameraControl = aEnable;
         iDragButton = std::nullopt;
+    }
+
+    std::optional<scene_graph_canvas::camera_view> const& scene_graph_canvas::camera_view_override() const
+    {
+        return iCameraView;
+    }
+
+    void scene_graph_canvas::set_camera_view(std::optional<camera_view> const& aView)
+    {
+        iCameraView = aView;
+        update();
+    }
+
+    mat44 const& scene_graph_canvas::last_camera_world() const
+    {
+        return iLastCameraWorld;
+    }
+
+    mat44 const& scene_graph_canvas::last_projection() const
+    {
+        return iLastProjection;
+    }
+
+    std::optional<std::pair<vec3, vec3>> scene_graph_canvas::ray(point const& aPosition) const
+    {
+        auto const extents = client_rect().extents();
+        scalar const width = std::max(extents.cx, 1.0);
+        scalar const height = std::max(extents.cy, 1.0);
+        auto const& world = iCameraView ? iCameraView->world : iLastCameraWorld;
+        auto const projection = iCameraView ?
+            perspective_matrix(width / height, iCameraView->yfov, iCameraView->znear, iCameraView->zfar) : iLastProjection;
+        if (projection[0][0] == 0.0 || projection[1][1] == 0.0)
+            return {};
+        // normalized device coordinates (y up)
+        scalar const x = aPosition.x / width * 2.0 - 1.0;
+        scalar const y = 1.0 - aPosition.y / height * 2.0;
+        vec3 origin;
+        vec3 direction;
+        if (projection[2][3] == -1.0)
+        {
+            // perspective: from the eye
+            direction = vec3{ x / projection[0][0], y / projection[1][1], -1.0 };
+        }
+        else
+        {
+            // orthographic: parallel to the camera's -z
+            origin = vec3{ (x - projection[3][0]) / projection[0][0], (y - projection[3][1]) / projection[1][1], 0.0 };
+            direction = vec3{ 0.0, 0.0, -1.0 };
+        }
+        auto const transform_point = [&](vec3 const& p)
+        {
+            return vec3{
+                world[0][0] * p.x + world[1][0] * p.y + world[2][0] * p.z + world[3][0],
+                world[0][1] * p.x + world[1][1] * p.y + world[2][1] * p.z + world[3][1],
+                world[0][2] * p.x + world[1][2] * p.y + world[2][2] * p.z + world[3][2] };
+        };
+        auto const worldOrigin = transform_point(origin);
+        auto const worldDirection = transform_point(origin + direction) - worldOrigin;
+        if (worldDirection.magnitude() == 0.0)
+            return {};
+        return std::make_pair(worldOrigin, worldDirection.normalized());
+    }
+
+    std::optional<point> scene_graph_canvas::project(vec3 const& aPoint) const
+    {
+        auto const extents = client_rect().extents();
+        scalar const width = std::max(extents.cx, 1.0);
+        scalar const height = std::max(extents.cy, 1.0);
+        auto const& world = iCameraView ? iCameraView->world : iLastCameraWorld;
+        auto const projection = iCameraView ?
+            perspective_matrix(width / height, iCameraView->yfov, iCameraView->znear, iCameraView->zfar) : iLastProjection;
+        auto const view = inverse(world);
+        vec4 const p{ aPoint.x, aPoint.y, aPoint.z, 1.0 };
+        auto const multiply = [](mat44 const& m, vec4 const& v)
+        {
+            return vec4{
+                m[0][0] * v.x + m[1][0] * v.y + m[2][0] * v.z + m[3][0] * v.w,
+                m[0][1] * v.x + m[1][1] * v.y + m[2][1] * v.z + m[3][1] * v.w,
+                m[0][2] * v.x + m[1][2] * v.y + m[2][2] * v.z + m[3][2] * v.w,
+                m[0][3] * v.x + m[1][3] * v.y + m[2][3] * v.z + m[3][3] * v.w };
+        };
+        auto const clip = multiply(projection, multiply(view, p));
+        if (clip.w <= 1e-9)
+            return {};
+        return point{ (clip.x / clip.w + 1.0) / 2.0 * width, (1.0 - clip.y / clip.w) / 2.0 * height };
     }
 
     void scene_graph_canvas::reset_view()

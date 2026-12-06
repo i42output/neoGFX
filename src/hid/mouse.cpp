@@ -20,6 +20,7 @@
 #include <neogfx/neogfx.hpp>
 
 #include <neogfx/hid/mouse.hpp>
+#include <neogfx/hid/i_surface.hpp>
 
 namespace neogfx
 {
@@ -39,6 +40,86 @@ namespace neogfx
         hid_device<i_mouse>{ hid_device_type::Input, hid_device_class::Mouse, hid_device_subclass::Mouse },
         iGrabber{ *this }
     {
+    }
+
+    bool mouse::cursor_hidden() const
+    {
+        return iCursorHidden > 0u;
+    }
+
+    void mouse::hide_cursor()
+    {
+        if (iCursorHidden++ == 0u)
+            show_native_cursor(false);
+    }
+
+    void mouse::show_cursor()
+    {
+        if (iCursorHidden > 0u && --iCursorHidden == 0u)
+            show_native_cursor(true);
+    }
+
+    bool mouse::pointer_locked() const
+    {
+        return iPointerLockTarget != nullptr;
+    }
+
+    i_surface& mouse::pointer_lock_target() const
+    {
+        if (iPointerLockTarget == nullptr)
+            throw pointer_not_locked();
+        return *iPointerLockTarget;
+    }
+
+    namespace
+    {
+        point centre_of(i_surface const& aSurface)
+        {
+            auto const position = aSurface.surface_position();
+            auto const extents = aSurface.surface_extents();
+            return point{ position.x + extents.cx / 2.0, position.y + extents.cy / 2.0 };
+        }
+    }
+
+    void mouse::lock_pointer(i_surface& aTarget)
+    {
+        if (iPointerLockTarget == &aTarget)
+            return;
+        unlock_pointer();
+        iPointerLockTarget = &aTarget;
+        iPointerLockEmulated = true;
+        hide_cursor();
+        iEmulatedPointerPosition = warp_pointer(centre_of(aTarget)) ? centre_of(aTarget) : position();
+    }
+
+    void mouse::unlock_pointer()
+    {
+        if (iPointerLockTarget == nullptr)
+            return;
+        iPointerLockTarget = nullptr;
+        if (iPointerLockEmulated)
+        {
+            iPointerLockEmulated = false;
+            show_cursor();
+        }
+    }
+
+    void mouse::emulated_pointer_motion()
+    {
+        if (!iPointerLockEmulated)
+            return;
+        auto const pointerPosition = position();
+        delta const motion{ pointerPosition.x - iEmulatedPointerPosition.x, pointerPosition.y - iEmulatedPointerPosition.y };
+        // back to the centre (the move that makes is no motion), so that the pointer doesn't stop at an edge
+        auto const centre = centre_of(*iPointerLockTarget);
+        iEmulatedPointerPosition = (motion.dx != 0.0 || motion.dy != 0.0) && warp_pointer(centre) ? centre : pointerPosition;
+        if (motion.dx != 0.0 || motion.dy != 0.0)
+            MovedRelative.trigger(motion);
+    }
+
+    bool mouse::warp_pointer(point const&)
+    {
+        return false;
     }
 
     bool mouse::is_mouse_grabbed() const
