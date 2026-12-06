@@ -19,6 +19,8 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <algorithm>
+
 #include <neogfx/gfx/i_texture_manager.hpp>
 #include <neogfx/gfx/i_rendering_engine.hpp>
 #include "opengl_error.hpp"
@@ -113,6 +115,28 @@ namespace neogfx
                 result *= 2;
             return result;
         }
+
+        // a mipmapped texture's padding (its storage around the image: the bleed guard and up to the power of two) filled with
+        // the image's edge texels (as clamp to edge sampling would give): left transparent, the mipmaps (built over the whole
+        // storage) would average the image's texels with it, so that the image would be partly transparent when drawn small
+        // (e.g. at a distance)
+        template <typename Texel>
+        void pad_with_edges(std::vector<Texel>& aData, size_u32 const& aStorage, std::uint32_t aInset, size_u32 const& aExtents)
+        {
+            if (aExtents.cx == 0u || aExtents.cy == 0u)
+                return;
+            auto const x0 = aInset;
+            auto const y0 = aInset;
+            auto const x1 = aInset + aExtents.cx - 1u;
+            auto const y1 = aInset + aExtents.cy - 1u;
+            for (std::uint32_t y = 0u; y < aStorage.cy; ++y)
+            {
+                auto const sy = std::clamp(y, y0, y1);
+                for (std::uint32_t x = 0u; x < aStorage.cx; ++x)
+                    if (x < x0 || x > x1 || y < y0 || y > y1)
+                        aData[static_cast<std::size_t>(y) * aStorage.cx + x] = aData[static_cast<std::size_t>(sy) * aStorage.cx + std::clamp(x, x0, x1)];
+            }
+        }
     }
 
     template <typename T>
@@ -152,8 +176,12 @@ namespace neogfx
 
             if (!multisample)
             {
-                glCheck(glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER));
-                glCheck(glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER));
+                // n.b. clamped to a transparent border, but mipmapped textures to their edges (a smaller mip's texels at the
+                // image's edges would otherwise be averaged with the border, so that the image would be partly transparent when
+                // drawn small; cf. pad_with_edges)
+                auto const wrap = (sampling() == texture_sampling::NormalMipmap ? GL_CLAMP_TO_EDGE : GL_CLAMP_TO_BORDER);
+                glCheck(glTexParameteri(target, GL_TEXTURE_WRAP_S, wrap));
+                glCheck(glTexParameteri(target, GL_TEXTURE_WRAP_T, wrap));
 
                 switch (sampling())
                 {
@@ -297,8 +325,12 @@ namespace neogfx
                 bind();
                 bound = true;
 
-                glCheck(glTexParameteri(target, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER));
-                glCheck(glTexParameteri(target, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER));
+                // n.b. clamped to a transparent border, but mipmapped textures to their edges (a smaller mip's texels at the
+                // image's edges would otherwise be averaged with the border, so that the image would be partly transparent when
+                // drawn small; cf. pad_with_edges)
+                auto const wrap = (sampling() == texture_sampling::NormalMipmap ? GL_CLAMP_TO_EDGE : GL_CLAMP_TO_BORDER);
+                glCheck(glTexParameteri(target, GL_TEXTURE_WRAP_S, wrap));
+                glCheck(glTexParameteri(target, GL_TEXTURE_WRAP_T, wrap));
 
                 switch (sampling())
                 {
@@ -355,6 +387,9 @@ namespace neogfx
                         }
                     }
                 }
+
+                if (sampling() == texture_sampling::NormalMipmap)
+                    pad_with_edges(data, iStorageSize, bleedGuard, partExtents);
 
                 glCheck(glTexImage2D(target, 0, internalformat,
                     static_cast<GLsizei>(iStorageSize.cx), static_cast<GLsizei>(iStorageSize.cy),

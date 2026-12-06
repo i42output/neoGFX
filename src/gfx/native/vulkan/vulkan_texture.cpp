@@ -19,6 +19,8 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <algorithm>
+
 #include <cmath>
 #include <cstring>
 
@@ -77,14 +79,16 @@ namespace neogfx
 
         inline vulkan_sampler_state sampler_state(texture_sampling aSampling)
         {
-            // n.b. as opengl_texture: clamped to a transparent border
+            // n.b. as opengl_texture: clamped to a transparent border, but mipmapped textures to their edges (a smaller mip's
+            // texels at the image's edges would otherwise be averaged with the border, so that the image would be partly
+            // transparent when drawn small; cf. pad_with_edges)
             switch (aSampling)
             {
             case texture_sampling::Normal:
             default:
                 return { true, true, false, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER };
             case texture_sampling::NormalMipmap:
-                return { true, true, true, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER };
+                return { true, true, true, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE };
             case texture_sampling::Nearest:
             case texture_sampling::Scaled:
             case texture_sampling::Data:
@@ -105,6 +109,28 @@ namespace neogfx
             while (result < aValue)
                 result *= 2;
             return result;
+        }
+
+        // a mipmapped texture's padding (its storage around the image: the bleed guard and up to the power of two) filled with
+        // the image's edge texels (as clamp to edge sampling would give): left transparent, the mipmaps (built over the whole
+        // storage) would average the image's texels with it, so that the image would be partly transparent when drawn small
+        // (e.g. at a distance)
+        template <typename Texel>
+        void pad_with_edges(std::vector<Texel>& aData, size_u32 const& aStorage, std::uint32_t aInset, size_u32 const& aExtents)
+        {
+            if (aExtents.cx == 0u || aExtents.cy == 0u)
+                return;
+            auto const x0 = aInset;
+            auto const y0 = aInset;
+            auto const x1 = aInset + aExtents.cx - 1u;
+            auto const y1 = aInset + aExtents.cy - 1u;
+            for (std::uint32_t y = 0u; y < aStorage.cy; ++y)
+            {
+                auto const sy = std::clamp(y, y0, y1);
+                for (std::uint32_t x = 0u; x < aStorage.cx; ++x)
+                    if (x < x0 || x > x1 || y < y0 || y > y1)
+                        aData[static_cast<std::size_t>(y) * aStorage.cx + x] = aData[static_cast<std::size_t>(sy) * aStorage.cx + std::clamp(x, x0, x1)];
+            }
         }
 
         inline std::uint32_t mip_levels(texture_sampling aSampling, size_u32 const& aExtents)
@@ -225,6 +251,9 @@ namespace neogfx
                     }
                 }
             }
+
+            if (sampling() == texture_sampling::NormalMipmap)
+                pad_with_edges(data, iStorageSize, bleedGuard, partExtents);
 
             auto const format = to_vk_format(iDataFormat, kDataType);
             iImage = backend().create_image(iStorageSize.cx, iStorageSize.cy, format.format, format.texelSize,
