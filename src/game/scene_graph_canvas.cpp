@@ -526,8 +526,16 @@ namespace neogfx::game
             {
                 // the shader program's scene state (lights, shadows, camera, background), set by update_entities, is read when queued
                 // drawing is done, so what is already queued (e.g. another canvas's scene, in the same window) is drawn first, in its
-                // own canvas's state
-                aGc.flush();
+                // own canvas's state. Flushing processes the queue's logical coordinate system changes, setting the system on the
+                // render target, which painting still under way (this canvas's and the widgets painted after it) reads as its own
+                // when it hasn't set one itself: it is put back as it was, so that the flush, made mid paint, doesn't change it
+                // for painting (else e.g. textures drawn after it are drawn upside down, in this canvas's game coordinate system)
+                {
+                    auto const& target = aGc.render_target();
+                    auto const system = target.logical_coordinate_system();
+                    aGc.flush();
+                    target.set_logical_coordinate_system(system);
+                }
                 // animation is sampled now, as the frame is rendered, rather than when a timer happened to fire
                 Animating();
                 advance_animation();
