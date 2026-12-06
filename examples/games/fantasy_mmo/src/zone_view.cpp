@@ -109,7 +109,10 @@ namespace fantasy_mmo
         // lit physically (by the zone's sun and its sky, once that has been read: see the frame timer), with shadows
         set_lighting_model(neogfx::scene_lighting::PhysicallyBased);
         set_shadows(true);
-        set_shadow_algorithm(neogfx::game::scene_shadow_algorithm::Cascaded);
+        // (one shadow map, following the camera: seen from above, the camera sees little more than the ground around the hero, so
+        // cascades (four maps) would cost more for no better shadows)
+        set_shadow_algorithm(neogfx::game::scene_shadow_algorithm::Camera);
+        set_shadow_distance(80.0);
         set_focus_policy(neogfx::focus_policy::ClickFocus);
         set_background_color(color{ 0x9C, 0xC4, 0xE4 });
         // (the camera looks down as steeply as the zone's editor component says the zone is designed to be seen)
@@ -309,9 +312,10 @@ namespace fantasy_mmo
             iStatistics = !iStatistics;
         if (pressed(9u, neogfx::ScanCode_F4))
         {
-            iShadowMode = (iShadowMode + 1) % 3;
-            set_shadows(iShadowMode != 2);
-            set_shadow_algorithm(iShadowMode == 0 ? neogfx::game::scene_shadow_algorithm::Cascaded : neogfx::game::scene_shadow_algorithm::Scene);
+            iShadowMode = (iShadowMode + 1) % 4;
+            set_shadows(iShadowMode != 3);
+            set_shadow_algorithm(iShadowMode == 0 ? neogfx::game::scene_shadow_algorithm::Camera : iShadowMode == 1 ?
+                neogfx::game::scene_shadow_algorithm::Cascaded : neogfx::game::scene_shadow_algorithm::Scene);
         }
         if (pressed(10u, neogfx::ScanCode_F5))
             set_point_lights(!iPointLights);
@@ -652,7 +656,7 @@ namespace fantasy_mmo
             "frame " + number(iFrameMs, 2) + " ms   world step " + number(iTickMs, 2) + " ms   HUD (queued) " + number(iHudMs, 2) + " ms   view " +
                 std::to_string(static_cast<int>(window.device_metrics().horizontal_dpi() / 96.0 * area.width())) + " x " +
                 std::to_string(static_cast<int>(window.device_metrics().vertical_dpi() / 96.0 * area.height())) + " px",
-            std::string{ "F4 shadows " } + (iShadowMode == 0 ? "cascaded" : iShadowMode == 1 ? "one map" : "off") + "   F5 point lights " + on(iPointLights) +
+            std::string{ "F4 shadows " } + (iShadowMode == 0 ? "camera" : iShadowMode == 1 ? "cascaded" : iShadowMode == 2 ? "world" : "off") + "   F5 point lights " + on(iPointLights) +
                 " (" + std::to_string(iPointLightNodes.size()) + ")   F6 PBR " + on(iPhysicallyBased),
             std::string{ "F7 sky " } + on(iSkyShown) + "   F8 HUD " + on(iHudShown) + "   F9 monsters " + on(iMonstersShown) + " (" +
                 std::to_string(iWorld.monsters().size()) + ")   F11 zones " + (iZonesShown == 0 ? "all" : iZonesShown == 1 ? "the hero's" : "none") };

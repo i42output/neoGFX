@@ -46,7 +46,7 @@ namespace fantasy_mmo
     //   wheel zoom, F2 change class (from level 1), F1 help
     //
     // and, to find what a frame spends its time on, features turned on and off: F3 statistics (frame rate and times), F4 shadows
-    // (cascaded, one map, none), F5 point lights, F6 physically based shading (else per vertex), F7 sky, F8 HUD, F9 monsters,
+    // (following the camera, cascaded, one map for the world, none), F5 point lights, F6 physically based shading (else per vertex), F7 sky, F8 HUD, F9 monsters,
     // F11 zones (all of them, the hero's, none)
     class zone_view : public neogfx::scene_graph_canvas
     {
@@ -92,7 +92,7 @@ namespace fantasy_mmo
         bool iKeys[16] = {};                    // (keys acted on when pressed: 1-4, Tab, Esc, F1, F2, F3-F9, F11)
         // the features turned on and off (see above)
         bool iStatistics = false;
-        int iShadowMode = 0;                    // (0 cascaded, 1 one map, 2 none)
+        int iShadowMode = 0;                    // (0 following the camera, 1 cascaded, 2 one map for the world, 3 none)
         bool iPointLights = true;
         bool iPhysicallyBased = true;
         bool iSkyShown = true;

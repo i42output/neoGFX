@@ -1028,6 +1028,26 @@ namespace neogfx
         // slope scaled depth bias against shadow acne
         glCheck(glEnable(GL_POLYGON_OFFSET_FILL));
         glCheck(glPolygonOffset(1.5f, 2.0f));
+        // the uniforms are set when they change (for meshes with alpha tests) and the vertex attributes and index buffer by the first
+        // draw; meshes drawn with those set already are drawn by the draw call alone, one for those whose indices follow on from each
+        // other's
+        bool prepared = false;
+        std::optional<GLint> alphaTestSet;
+        std::optional<std::pair<std::uint32_t, std::uint32_t>> pending;
+        auto const draw = [&](std::uint32_t aStart, std::uint32_t aEnd)
+        {
+            if (!prepared)
+                aSceneBuffer.draw_depth(aStart, aEnd - aStart);
+            else
+                draw_elements(gpu_primitive::Triangles, aStart, aEnd - aStart);
+            prepared = true;
+        };
+        auto const draw_pending = [&]()
+        {
+            if (pending)
+                draw(pending->first, pending->second);
+            pending = std::nullopt;
+        };
         for (std::uint32_t view = 0u; view < aViews.size(); ++view)
         {
             // (unused cascades)
@@ -1045,17 +1065,37 @@ namespace neogfx
                 if (!mesh || aCasters[view * aMeshes.size() + meshIndex] == 0u)
                     continue;
                 auto const& alphaTest = aAlphaTests[meshIndex];
-                glCheck(glUniform1i(resources.alphaTest, alphaTest ? 1 : 0));
-                if (alphaTest)
+                if (!alphaTest)
                 {
-                    auto const& [texture, transform, cutoff, wrapS, wrapT] = *alphaTest;
-                    glCheck(glBindTextureUnit(static_cast<GLuint>(reserved_texture_unit::Pbr0), static_cast<GLuint>(texture->native_handle())));
-                    glCheck(glUniform4f(resources.textureTransform, transform.x, transform.y, transform.z, transform.w));
-                    glCheck(glUniform1f(resources.alphaCutoff, cutoff));
-                    glCheck(glUniform2i(resources.textureWrap, static_cast<GLint>(wrapS), static_cast<GLint>(wrapT)));
+                    if (alphaTestSet != 0)
+                    {
+                        draw_pending();
+                        glCheck(glUniform1i(resources.alphaTest, 0));
+                        alphaTestSet = 0;
+                    }
+                    if (pending && pending->second == mesh->indexStart)
+                        pending->second = mesh->indexEnd;
+                    else
+                    {
+                        draw_pending();
+                        pending = std::make_pair(mesh->indexStart, mesh->indexEnd);
+                    }
+                    continue;
                 }
-                aSceneBuffer.draw_depth(mesh->indexStart, mesh->indexEnd - mesh->indexStart);
+                draw_pending();
+                if (alphaTestSet != 1)
+                {
+                    glCheck(glUniform1i(resources.alphaTest, 1));
+                    alphaTestSet = 1;
+                }
+                auto const& [texture, transform, cutoff, wrapS, wrapT] = *alphaTest;
+                glCheck(glBindTextureUnit(static_cast<GLuint>(reserved_texture_unit::Pbr0), static_cast<GLuint>(texture->native_handle())));
+                glCheck(glUniform4f(resources.textureTransform, transform.x, transform.y, transform.z, transform.w));
+                glCheck(glUniform1f(resources.alphaCutoff, cutoff));
+                glCheck(glUniform2i(resources.textureWrap, static_cast<GLint>(wrapS), static_cast<GLint>(wrapT)));
+                draw(mesh->indexStart, mesh->indexEnd);
             }
+            draw_pending();
         }
 
         glCheck(glBindFramebuffer(GL_DRAW_FRAMEBUFFER, static_cast<GLuint>(previousDrawFramebuffer)));

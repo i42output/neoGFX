@@ -3104,6 +3104,17 @@ namespace neogfx
             vkCmdClearAttachments(commandBuffer, 1u, &clearAttachment, 1u, &clearRect);
             auto const viewProjection = aViews[view].as<float>();
             std::memcpy(parameters.viewProjection, viewProjection.data(), sizeof(parameters.viewProjection));
+            // the descriptors and parameters are pushed when they change (for each view, and for meshes with alpha tests); meshes drawn
+            // with those pushed already are drawn by the draw call alone, one for those whose indices follow on from each other's
+            vulkan_image const* pushedTexture = nullptr;
+            std::optional<shadow_parameters> pushedParameters;
+            std::optional<std::pair<std::uint32_t, std::uint32_t>> pending;
+            auto const draw_pending = [&]()
+            {
+                if (pending)
+                    vkCmdDrawIndexed(commandBuffer, pending->second - pending->first, 1u, pending->first, 0, 0u);
+                pending = std::nullopt;
+            };
             for (std::size_t meshIndex = 0u; meshIndex < aMeshes.size(); ++meshIndex)
             {
                 auto const& mesh = aMeshes[meshIndex];
@@ -3125,6 +3136,20 @@ namespace neogfx
                     parameters.textureWrap[0] = static_cast<std::int32_t>(wrapS);
                     parameters.textureWrap[1] = static_cast<std::int32_t>(wrapT);
                 }
+                if (baseTexture == pushedTexture && pushedParameters && std::memcmp(&*pushedParameters, &parameters, sizeof(parameters)) == 0)
+                {
+                    if (pending && pending->second == mesh->indexStart)
+                        pending->second = mesh->indexEnd;
+                    else
+                    {
+                        draw_pending();
+                        pending = std::make_pair(mesh->indexStart, mesh->indexEnd);
+                    }
+                    continue;
+                }
+                draw_pending();
+                pushedTexture = baseTexture;
+                pushedParameters = parameters;
                 VkDescriptorImageInfo const baseTextureInfo{ sampler(baseTexture->sampler, baseTexture->mipLevels), baseTexture->view, VK_IMAGE_LAYOUT_GENERAL };
                 VkWriteDescriptorSet writes[3] = { { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET }, { VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET } };
                 writes[0].dstBinding = 0u;
@@ -3141,8 +3166,9 @@ namespace neogfx
                 writes[2].pBufferInfo = &table;
                 iCmdPushDescriptorSet(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, resources.pipelineLayout, 0u, 3u, writes);
                 vkCmdPushConstants(commandBuffer, resources.pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(parameters), &parameters);
-                vkCmdDrawIndexed(commandBuffer, mesh->indexEnd - mesh->indexStart, 1u, mesh->indexStart, 0, 0u);
+                pending = std::make_pair(mesh->indexStart, mesh->indexEnd);
             }
+            draw_pending();
         }
         vkCmdEndRendering(commandBuffer);
         // n.b. the target is rendered to again (after a barrier) by the next draw, with the state rebound

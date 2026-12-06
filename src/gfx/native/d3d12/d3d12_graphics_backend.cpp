@@ -3166,6 +3166,18 @@ namespace neogfx
             commandList->ClearDepthStencilView(resources.atlas->dsv.cpu, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0u, 1u, &scissor);
             auto const viewProjection = aViews[view].as<float>();
             std::memcpy(parameters.viewProjection, viewProjection.data(), sizeof(parameters.viewProjection));
+            // the constants and tables are set when they change (for each view, and for meshes with alpha tests); meshes drawn with
+            // those set already are drawn by the draw call alone, one for those whose indices follow on from each other's
+            d3d12_image* boundTexture = nullptr;
+            std::optional<UINT64> boundSamplers;
+            std::optional<shadow_parameters> boundParameters;
+            std::optional<std::pair<std::uint32_t, std::uint32_t>> pending;
+            auto const draw_pending = [&]()
+            {
+                if (pending)
+                    commandList->DrawIndexedInstanced(pending->second - pending->first, 1u, pending->first, 0, 0u);
+                pending = std::nullopt;
+            };
             for (std::size_t meshIndex = 0u; meshIndex < aMeshes.size(); ++meshIndex)
             {
                 auto const& mesh = aMeshes[meshIndex];
@@ -3184,6 +3196,22 @@ namespace neogfx
                     parameters.textureWrap[0] = static_cast<std::int32_t>(wrapS);
                     parameters.textureWrap[1] = static_cast<std::int32_t>(wrapT);
                 }
+                if (baseTextures[meshIndex] == boundTexture && boundSamplers == samplerTables[meshIndex].ptr && boundParameters &&
+                    std::memcmp(&*boundParameters, &parameters, sizeof(parameters)) == 0)
+                {
+                    if (pending && pending->second == mesh->indexStart)
+                        pending->second = mesh->indexEnd;
+                    else
+                    {
+                        draw_pending();
+                        pending = std::make_pair(mesh->indexStart, mesh->indexEnd);
+                    }
+                    continue;
+                }
+                draw_pending();
+                boundTexture = baseTextures[meshIndex];
+                boundSamplers = samplerTables[meshIndex].ptr;
+                boundParameters = parameters;
                 auto const uniforms = allocate_transient(256u, D3D12_CONSTANT_BUFFER_DATA_PLACEMENT_ALIGNMENT);
                 std::memcpy(uniforms.mapping, &parameters, sizeof(parameters));
                 auto const textureTable = texture_table({ baseTextures[meshIndex] });
@@ -3192,8 +3220,9 @@ namespace neogfx
                 commandList->SetGraphicsRootConstantBufferView(0u, uniforms.address);
                 commandList->SetGraphicsRootDescriptorTable(3u, textureTable);
                 commandList->SetGraphicsRootDescriptorTable(4u, samplerTables[meshIndex]);
-                commandList->DrawIndexedInstanced(mesh->indexEnd - mesh->indexStart, 1u, mesh->indexStart, 0, 0u);
+                pending = std::make_pair(mesh->indexStart, mesh->indexEnd);
             }
+            draw_pending();
         }
         // n.b. the next draw binds its target and state again
         invalidate_bindings();
