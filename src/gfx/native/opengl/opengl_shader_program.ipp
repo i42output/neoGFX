@@ -21,6 +21,8 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <regex>
+
 #include <neolib/core/set.hpp>
 
 #include "opengl_shader_program.hpp"
@@ -39,6 +41,10 @@ namespace neogfx
     template <typename Base>
     basic_opengl_shader_program<Base>::~basic_opengl_shader_program()
     {
+        if (iPerPixelProgram != 0u)
+            glCheck(glDeleteProgram(iPerPixelProgram));
+        if (iPerPixelShader != 0u)
+            glCheck(glDeleteShader(iPerPixelShader));
         this->stages().clear();
     }
 
@@ -130,6 +136,34 @@ namespace neogfx
             if (std::find(attachedShaderHandles.begin(), attachedShaderHandles.end(), 
                 shaderHandle) == attachedShaderHandles.end())
                 glCheck(glAttachShader(gl_handle(), shaderHandle));
+            if (stage->type() == shader_type::Fragment)
+            {
+                // the per pixel variant (see iPerPixelShader)
+                if (iPerPixelShader != 0u)
+                {
+                    glCheck(glDeleteShader(iPerPixelShader));
+                    iPerPixelShader = 0u;
+                }
+                if (glsl.find("gl_SampleID") != std::string::npos || glsl.find("gl_SamplePosition") != std::string::npos)
+                {
+                    static std::regex const sSampleId{ R"(\bgl_SampleID\b)" };
+                    static std::regex const sSamplePosition{ R"(\bgl_SamplePosition\b)" };
+                    auto const perPixel = std::regex_replace(std::regex_replace(glsl, sSampleId, "0"), sSamplePosition, "vec2(0.5)");
+                    iPerPixelShader = glCreateShader(GL_FRAGMENT_SHADER);
+                    const char* perPixelCodeArray[] = { perPixel.c_str() };
+                    glCheck(glShaderSource(iPerPixelShader, 1, perPixelCodeArray, NULL));
+                    glCheck(glCompileShader(iPerPixelShader));
+                    GLint perPixelResult;
+                    glCheck(glGetShaderiv(iPerPixelShader, GL_COMPILE_STATUS, &perPixelResult));
+                    if (GL_FALSE == perPixelResult)
+                    {
+                        // n.b. not an error: the program's fragment shader (per sample) is used instead
+                        service<debug::logger>() << neolib::logger::severity::Debug << "Per pixel fragment shader compilation failed" << std::endl;
+                        glCheck(glDeleteShader(iPerPixelShader));
+                        iPerPixelShader = 0u;
+                    }
+                }
+            }
         }
     }
 
@@ -151,14 +185,63 @@ namespace neogfx
             std::string error(&buf[0]);
             throw failed_to_create_shader_program(error);
         }
+
+        // the per pixel variant's program (see iPerPixelShader): the program's shaders but its fragment shader
+        iInUse = 0u;
+        iPerPixelLocations.clear();
+        if (iPerPixelProgram != 0u)
+        {
+            glCheck(glDeleteProgram(iPerPixelProgram));
+            iPerPixelProgram = 0u;
+        }
+        if (iPerPixelShader != 0u)
+        {
+            GLuint fragmentShader = 0u;
+            for (auto const& stage : this->stages())
+                if (stage->type() == shader_type::Fragment && !stage->shaders().empty())
+                    fragmentShader = to_gl_handle<GLuint>(stage->shaders()[0]->handle(*this));
+            GLint attachedShaderCount = 0;
+            glCheck(glGetProgramiv(gl_handle(), GL_ATTACHED_SHADERS, &attachedShaderCount));
+            std::vector<GLuint> attachedShaderHandles(static_cast<std::size_t>(attachedShaderCount));
+            if (attachedShaderCount != 0)
+                glCheck(glGetAttachedShaders(gl_handle(), attachedShaderCount, NULL, &attachedShaderHandles[0]));
+            iPerPixelProgram = glCreateProgram();
+            for (auto const shaderHandle : attachedShaderHandles)
+                if (shaderHandle != fragmentShader)
+                    glCheck(glAttachShader(iPerPixelProgram, shaderHandle));
+            glCheck(glAttachShader(iPerPixelProgram, iPerPixelShader));
+            glCheck(glLinkProgram(iPerPixelProgram));
+            GLint perPixelResult;
+            glCheck(glGetProgramiv(iPerPixelProgram, GL_LINK_STATUS, &perPixelResult));
+            if (GL_FALSE == perPixelResult)
+            {
+                // n.b. not an error: the program (per sample) is used instead
+                service<debug::logger>() << neolib::logger::severity::Debug << "Per pixel shader program link failed" << std::endl;
+                glCheck(glDeleteProgram(iPerPixelProgram));
+                iPerPixelProgram = 0u;
+            }
+            else
+            {
+                // its uniform blocks at the program's binding points (see update_uniforms)
+                for (auto const& stage : this->stages())
+                {
+                    GLuint const uniformBlockIndex = glGetUniformBlockIndex(iPerPixelProgram, (enum_to_string(stage->type()) + "Uniforms").c_str());
+                    if (uniformBlockIndex != GL_INVALID_INDEX)
+                        glCheck(glUniformBlockBinding(iPerPixelProgram, uniformBlockIndex, static_cast<GLuint>(stage->type())));
+                }
+            }
+        }
     }
 
     template <typename Base>
     inline void basic_opengl_shader_program<Base>::use()
     {
-        if (!this->active())
+        auto const handle = (iPerPixelProgram != 0u && static_cast<opengl_graphics_backend&>(graphics_backend()).per_pixel_shading()) ?
+            iPerPixelProgram : gl_handle();
+        if (!this->active() || iInUse != handle)
         {
-            glCheck(glUseProgram(gl_handle()));
+            glCheck(glUseProgram(handle));
+            iInUse = handle;
             this->set_active();
         }
     }
@@ -223,7 +306,10 @@ namespace neogfx
                 for (auto& uniform : shader->uniforms())
                     if (uniform.singular())
                     {
-                        shader->update_uniform_location(uniform.id(), glGetUniformLocation(gl_handle(), uniform.name().c_str()));
+                        auto const location = glGetUniformLocation(gl_handle(), uniform.name().c_str());
+                        shader->update_uniform_location(uniform.id(), location);
+                        if (iPerPixelProgram != 0u)
+                            iPerPixelLocations[location] = glGetUniformLocation(iPerPixelProgram, uniform.name().c_str());
 #ifndef NDEBUG
                         GLenum errorCode =  glGetError();
                         if (errorCode != GL_NO_ERROR)
@@ -306,15 +392,21 @@ namespace neogfx
                         else
                         {
                             auto const location = uniform.location();
-                            std::visit([this, location](auto&& v)
+                            // n.b. set in both the program and its per pixel variant's (see iPerPixelProgram), whichever is in use
+                            auto const perPixelLocation = (iPerPixelProgram != 0u && iPerPixelLocations.contains(location) ?
+                                iPerPixelLocations[location] : -1);
+                            std::visit([this, location, perPixelLocation](auto&& v)
                             {
                                 typedef std::decay_t<decltype(v)> data_type;
-                                if constexpr (std::is_same_v<sampler2D, data_type>)
-                                    glCheck(glUniform1i(location, v.handle))
-                                else if constexpr (std::is_same_v<sampler2DMS, data_type>)
-                                    glCheck(glUniform1i(location, v.handle))
-                                else if constexpr (std::is_same_v<sampler2DRect, data_type>)
-                                    glCheck(glUniform1i(location, v.handle))
+                                if constexpr (
+                                    std::is_same_v<sampler2D, data_type> ||
+                                    std::is_same_v<sampler2DMS, data_type> ||
+                                    std::is_same_v<sampler2DRect, data_type>)
+                                {
+                                    glCheck(glProgramUniform1i(gl_handle(), location, v.handle))
+                                    if (perPixelLocation != -1)
+                                        glCheck(glProgramUniform1i(iPerPixelProgram, perPixelLocation, v.handle))
+                                }
                             }, uniform.value());
                         }
                     }
@@ -423,6 +515,7 @@ namespace neogfx
         if (this->active())
         {
             glCheck(glUseProgram(0));
+            iInUse = 0u;
             this->set_inactive();
         }
     }

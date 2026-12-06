@@ -86,7 +86,7 @@ namespace shooter
             // (not while painting)
             iSky.apply_when_ready(*this);
             update();
-        }, std::chrono::milliseconds{ 8 });
+        }, std::chrono::milliseconds{ 1 });
     }
 
     arena_view::~arena_view()

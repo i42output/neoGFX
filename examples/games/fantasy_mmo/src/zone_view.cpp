@@ -143,7 +143,7 @@ namespace fantasy_mmo
             // (not while painting)
             iSky.apply_when_ready(*this);
             update();
-        }, std::chrono::milliseconds{ 8 });
+        }, std::chrono::milliseconds{ 1 });
     }
 
     zone_view::~zone_view()

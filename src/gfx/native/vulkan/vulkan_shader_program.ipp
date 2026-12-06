@@ -162,6 +162,26 @@ namespace neogfx
             backend().destroy_shader_module(shaderObject.module);
             shaderObject.spirv = std::move(spirv);
             shaderObject.module = backend().create_shader_module(optimizedSpirv);
+            // a fragment stage using per sample built-ins runs for each sample: the same without them (each sample index 0), run
+            // once for each pixel, for drawing that doesn't use them (see i_graphics_backend::set_per_pixel_shading)
+            backend().destroy_shader_module(shaderObject.perPixelModule);
+            shaderObject.perPixelModule = VK_NULL_HANDLE;
+            static std::regex const sSampleId{ R"(\bgl_SampleID\b)" };
+            static std::regex const sSamplePosition{ R"(\bgl_SamplePosition\b)" };
+            if (stage->type() == shader_type::Fragment && (std::regex_search(vulkanCode, sSampleId) || std::regex_search(vulkanCode, sSamplePosition)))
+            {
+                auto const perPixelCode = std::regex_replace(std::regex_replace(vulkanCode, sSampleId, "0"), sSamplePosition, "vec2(0.5)");
+                try
+                {
+                    auto const shaderName = this->name().to_std_string() + "." + enum_to_string<shader_type, std::string>(stage->type()) + ".per_pixel";
+                    shaderObject.perPixelModule = backend().create_shader_module(backend().compile_shader(stage->type(), perPixelCode, shaderName, true));
+                }
+                catch (std::exception const& e)
+                {
+                    // (drawn for each sample then)
+                    service<debug::logger>() << neolib::logger::severity::Debug << "neogfx: per pixel fragment shader not compiled: " << e.what() << std::endl;
+                }
+            }
         }
     }
 
@@ -180,6 +200,7 @@ namespace neogfx
         backend().release_program(program);
 
         program.modules = {};
+        program.perPixelFragmentModule = VK_NULL_HANDLE;
         program.uniformBlocks.clear();
         program.samplers.clear();
         program.storageBuffers.clear();
@@ -196,6 +217,8 @@ namespace neogfx
             if (shaderObject->module == VK_NULL_HANDLE)
                 continue;
             program.modules[stageIndex] = shaderObject->module;
+            if (stage->type() == shader_type::Fragment)
+                program.perPixelFragmentModule = shaderObject->perPixelModule;
             auto const vkStage = to_vk_shader_stage(stage->type());
             allStages |= vkStage;
             // the stage's uniform block (see shader.glsl: its binding is its stage)

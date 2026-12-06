@@ -207,6 +207,8 @@ namespace neogfx
             shaderObject.name = this->name().to_std_string() + "." + enum_to_string<shader_type, std::string>(stage->type());
             shaderObject.glsl = dxCode;
             shaderObject.usesNumSamples = (dxCode.find("neogfx_NumSamples") != std::string::npos);
+            shaderObject.usesSampleIndex = (stage->type() == shader_type::Fragment &&
+                (dxCode.find("gl_SampleID") != std::string::npos || dxCode.find("gl_SamplePosition") != std::string::npos));
             shaderObject.bytecode.clear();
             try
             {

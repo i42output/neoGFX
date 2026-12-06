@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <regex>
 #include <sstream>
 #include <shaderc/shaderc.hpp>
 
@@ -1626,6 +1627,10 @@ namespace neogfx
         // n.b. the winding of a triangle as OpenGL sees it (window y up) is the opposite of the winding Direct3D sees for the same
         // render target coordinates (y down)
         key.frontCounterClockwise = (iState.frontFace == neogfx::front_face::Clockwise);
+        {
+            auto const fragment = aProgram.shaders[static_cast<std::size_t>(shader_type::Fragment)];
+            key.perPixel = (iState.perPixelShading && fragment != nullptr && fragment->usesSampleIndex);
+        }
         auto existing = aProgram.pipelines.find(key);
         if (existing != aProgram.pipelines.end())
             return existing->second.Get();
@@ -1636,7 +1641,7 @@ namespace neogfx
         if (vertexShader == nullptr)
             throw no_program();
         auto const vs = shader_bytecode(*vertexShader, key.samples, aInputLayout.scaledLocations);
-        auto const ps = (fragmentShader != nullptr ? shader_bytecode(*fragmentShader, key.samples, 0u) : d3d12_bytecode{});
+        auto const ps = (fragmentShader != nullptr ? shader_bytecode(*fragmentShader, key.samples, 0u, key.perPixel) : d3d12_bytecode{});
         auto const gs = (geometryShader != nullptr ? shader_bytecode(*geometryShader, key.samples, 0u) : d3d12_bytecode{});
 
         std::vector<D3D12_INPUT_ELEMENT_DESC> elements;
@@ -1987,6 +1992,12 @@ namespace neogfx
         // n.b. Direct3D 12 has no minimum sample shading rate: a pixel shader runs per sample if it reads the sample index
         // (gl_SampleID: SV_SampleIndex), as the glyph and shape shaders do
         iState.sampleShading = aSampleShadingRate;
+    }
+
+    void d3d12_graphics_backend::set_per_pixel_shading(bool aPerPixel)
+    {
+        // n.b. the pipeline (chosen as each draw is made) is the one with the pixel shader's per pixel variant
+        iState.perPixelShading = aPerPixel;
     }
 
     void d3d12_graphics_backend::set_front_face(neogfx::front_face aFrontFace)
@@ -2628,18 +2639,27 @@ namespace neogfx
         return bytecode;
     }
 
-    d3d12_bytecode d3d12_graphics_backend::shader_bytecode(d3d12_shader_object& aShader, std::uint32_t aSamples, std::uint32_t aScaledLocations)
+    d3d12_bytecode d3d12_graphics_backend::shader_bytecode(d3d12_shader_object& aShader, std::uint32_t aSamples, std::uint32_t aScaledLocations, bool aPerPixel)
     {
-        auto const key = std::make_pair(aShader.usesNumSamples ? aSamples : 0u, aShader.type == shader_type::Vertex ? aScaledLocations : 0u);
+        auto const key = std::make_tuple(aShader.usesNumSamples ? aSamples : 0u, aShader.type == shader_type::Vertex ? aScaledLocations : 0u,
+            aPerPixel && aShader.usesSampleIndex);
         auto existing = aShader.bytecode.find(key);
         if (existing != aShader.bytecode.end())
             return existing->second;
         std::string hlsl;
-        if (key.second == 0u)
+        if (std::get<2>(key))
+        {
+            // the per pixel variant: the per sample built-ins (which make it run for each sample) replaced by sample 0's
+            static std::regex const sSampleId{ R"(\bgl_SampleID\b)" };
+            static std::regex const sSamplePosition{ R"(\bgl_SamplePosition\b)" };
+            auto const perPixel = std::regex_replace(std::regex_replace(aShader.glsl, sSampleId, "0"), sSamplePosition, "vec2(0.5)");
+            hlsl = spirv_to_hlsl(compile_spirv(aShader.type, perPixel, aShader.name + ".per_pixel"));
+        }
+        else if (std::get<1>(key) == 0u)
             hlsl = spirv_to_hlsl(aShader.spirv);
         else
-            hlsl = spirv_to_hlsl(compile_spirv(aShader.type, d3d12_glsl_scaled_inputs(aShader.glsl, key.second), aShader.name));
-        auto const bytecode = compile_hlsl(aShader.type, hlsl, aShader.name, key.first);
+            hlsl = spirv_to_hlsl(compile_spirv(aShader.type, d3d12_glsl_scaled_inputs(aShader.glsl, std::get<1>(key)), aShader.name));
+        auto const bytecode = compile_hlsl(aShader.type, hlsl, aShader.name, std::get<0>(key));
         aShader.bytecode.emplace(key, bytecode);
         return bytecode;
     }

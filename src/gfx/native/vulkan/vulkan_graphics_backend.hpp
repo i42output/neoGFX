@@ -112,6 +112,9 @@ namespace neogfx
         shader_type type;
         std::vector<std::uint32_t> spirv;
         VkShaderModule module = VK_NULL_HANDLE;
+        // a fragment stage that uses per sample built-ins (gl_SampleID, gl_SamplePosition), which make it run for each sample: the
+        // same without them (each sample index 0), run once for each pixel (see i_graphics_backend::set_per_pixel_shading)
+        VkShaderModule perPixelModule = VK_NULL_HANDLE;
     };
 
     struct vulkan_vertex_input_layout
@@ -138,6 +141,7 @@ namespace neogfx
         std::uint32_t blend = 0u;       // see vulkan_graphics_backend::blend_key
         bool colorWrite = true;
         float sampleShading = 0.0f;
+        bool perPixel = false;          // the fragment stage's per pixel module (see vulkan_shader_object::perPixelModule)
         auto operator<=>(vulkan_pipeline_key const&) const = default;
     };
 
@@ -172,6 +176,7 @@ namespace neogfx
 
         bool linked = false;
         std::array<VkShaderModule, static_cast<std::size_t>(shader_type::COUNT)> modules = {};
+        VkShaderModule perPixelFragmentModule = VK_NULL_HANDLE;
         VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;
         VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
         std::vector<uniform_block_binding> uniformBlocks;
@@ -264,6 +269,7 @@ namespace neogfx
         void set_scissor(std::int32_t aX, std::int32_t aY, std::int32_t aWidth, std::int32_t aHeight) final;
         void enable_multisample(bool aEnable) final;
         void set_sample_shading(std::optional<double> const& aSampleShadingRate) final;
+        void set_per_pixel_shading(bool aPerPixel) final;
         void set_front_face(neogfx::front_face aFrontFace) final;
         void set_face_culling(neogfx::face_culling aCulling, bool aFlipped) final;
         void set_blending_mode(neogfx::blending_mode aBlendingMode) final;
@@ -365,6 +371,7 @@ namespace neogfx
             VkViewport viewport = {};
             bool multisample = true;
             std::optional<double> sampleShading;
+            bool perPixelShading = false;
             neogfx::front_face frontFace = neogfx::front_face::CounterClockwise;
             neogfx::face_culling faceCulling = neogfx::face_culling::None;
             bool faceCullingFlipped = false;

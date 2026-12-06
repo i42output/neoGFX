@@ -566,7 +566,12 @@ namespace hover_racer
 
         // the scene is posed as each frame is rendered; the timer just requests frames
         Animating([this]() { animate(); });
-        Painted([this](ng::i_graphics_context& aGc) { paint_hud(aGc); });
+        Painted([this](ng::i_graphics_context& aGc)
+        {
+            paint_hud(aGc);
+            if (iStatistics)
+                paint_statistics(aGc);
+        });
         iFrameTimer.emplace(*this, [this](ng::widget_timer& aTimer)
         {
             if (iQuitRequested)
@@ -578,7 +583,7 @@ namespace hover_racer
             }
             aTimer.again();
             update();
-        }, std::chrono::milliseconds{ 8 });
+        }, std::chrono::milliseconds{ 1 });
     }
 
     race_view::~race_view()
@@ -1156,6 +1161,8 @@ namespace hover_racer
         auto const now = std::chrono::steady_clock::now();
         scalar dt = iLastFrame ? std::chrono::duration<scalar>(now - *iLastFrame).count() : 0.0;
         iLastFrame = now;
+        if (dt > 0.0)
+            iFrameMs = (iFrameMs == 0.0 ? dt * 1000.0 : iFrameMs * 0.95 + dt * 1000.0 * 0.05);
         dt = std::clamp(dt, 0.0, 0.1);
         auto const input = read_controls();
         if (iPaused || iSuspended)
@@ -1235,6 +1242,8 @@ namespace hover_racer
             iPhysicallyBased = !iPhysicallyBased;
             set_lighting_model(iPhysicallyBased ? ng::scene_lighting::PhysicallyBased : ng::scene_lighting::PerVertex);
         }
+        if (iStatisticsKey(key(ng::ScanCode_F3)))
+            iStatistics = !iStatistics;
         if (iLiveryKey(key(ng::ScanCode_V)))
         {
             // n.b. changing a node's mesh doesn't change the graph's revision: the canvas rebuilds just that node's entities
@@ -1484,6 +1493,43 @@ namespace hover_racer
         g.set_transform(iCameraNode, cameraEye, ng::scene_graph_3d::look_at(cameraEye, iCameraTarget + shake, iCameraUp));
     }
 
+    // the frame rate and times (plain text: no outline, as it shouldn't cost much itself), at the top centre (clear of the HUD's
+    // position, lap and times)
+    void race_view::paint_statistics(ng::i_graphics_context& aGc) const
+    {
+        auto const area = client_rect();
+        ng::font const font{ ng::font{}, ng::font_style::Bold, 12.0 };
+        auto const number = [](scalar aValue, int aDecimals)
+        {
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(aDecimals) << aValue;
+            return oss.str();
+        };
+        auto const& window = root();
+        std::vector<std::string> const lines = {
+            "FPS " + number(window.fps(), 1) + " (rendering alone: " + number(window.potential_fps(), 1) + ")",
+            "frame " + number(iFrameMs, 2) + " ms   view " +
+                std::to_string(static_cast<int>(window.device_metrics().horizontal_dpi() / 96.0 * area.width())) + " x " +
+                std::to_string(static_cast<int>(window.device_metrics().vertical_dpi() / 96.0 * area.height())) + " px",
+            std::string{ "shadows " } + (iShadowMode == shadow_mode::Off ? "off" : iShadowMode == shadow_mode::Scene ? "scene" :
+                iShadowMode == shadow_mode::Cascaded ? "cascaded" : "camera") + "   lighting " + (iPhysicallyBased ? "PBR" : "per vertex") };
+        scalar width = 0.0;
+        for (auto const& line : lines)
+            width = std::max(width, aGc.text_extent(ng::string{ line }, font).cx);
+        scalar const lineHeight = aGc.text_extent(ng::string{ "0" }, font).cy;
+        // (y up)
+        scalar const margin = 8.0;
+        ng::rect const box{ ng::point{ (area.width() - width) / 2.0 - margin, area.height() - lineHeight * lines.size() - margin * 3.0 },
+            ng::size{ width + margin * 2.0, lineHeight * lines.size() + margin * 2.0 } };
+        aGc.fill_rect(box, ng::color{ 0x00, 0x00, 0x00, 0xB0 });
+        scalar y = box.bottom() - margin - lineHeight;
+        for (auto const& line : lines)
+        {
+            aGc.draw_text(ng::point{ box.x + margin, y }, ng::string{ line }, font, ng::text_format{ ng::color::White });
+            y -= lineHeight;
+        }
+    }
+
     void race_view::paint_hud(ng::i_graphics_context& aGc) const
     {
         if (iScreen != screen::Race)
@@ -1563,7 +1609,7 @@ namespace hover_racer
         {
             auto const count = static_cast<int>(std::ceil(iRace.countdown()));
             text(std::to_string(std::max(count, 1)), *iHugeFont, accent, w / 2.0, centreY, align::Centre);
-            text("Arrows/WASD: fly   Z/X: airbrakes   Space: turbo   C: camera   P: pause   R: restart   L: lighting   V: livery   Esc: menu", *iSmallFont, hudColor, w / 2.0, centreY - smallHeight * 3.0, align::Centre);
+            text("Arrows/WASD: fly   Z/X: airbrakes   Space: turbo   C: camera   P: pause   R: restart   L: lighting   V: livery   F3: statistics   Esc: menu", *iSmallFont, hudColor, w / 2.0, centreY - smallHeight * 3.0, align::Centre);
         }
         else if (iRace.race_time() < 1.0 && iRace.current_phase() == race::phase::Racing)
             text("GO!", *iHugeFont, ng::color{ 0x3C, 0xF0, 0x7A }, w / 2.0, centreY, align::Centre);

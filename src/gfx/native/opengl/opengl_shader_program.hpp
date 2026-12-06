@@ -84,6 +84,15 @@ namespace neogfx
             mutable std::optional<GLuint> uboHandle;
         } iUbos[static_cast<std::size_t>(shader_type::COUNT)];
         neolib::std_vector_jar<weak_ref_ptr<i_ssbo>> iSsbos;
+        // the fragment shader's per pixel variant, if it uses per sample built-ins (gl_SampleID, gl_SamplePosition), which make
+        // it run for each sample: the same without them (each sample index 0), linked with the other stages' shaders into a
+        // second program, used instead when per pixel shading is set (see i_graphics_backend::set_per_pixel_shading); its
+        // uniform blocks are the program's (bound at the same binding points: their layout, "shared", is the same) and its
+        // singular uniforms (samplers) are set with the program's
+        GLuint iPerPixelShader = 0u;
+        GLuint iPerPixelProgram = 0u;
+        std::unordered_map<GLint, GLint> iPerPixelLocations; // by the program's location
+        GLuint iInUse = 0u;
     };
 
     using opengl_shader_program = basic_opengl_shader_program<>;

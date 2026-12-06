@@ -953,6 +953,8 @@ namespace neogfx
             return;
         if (alive() && shader->module != VK_NULL_HANDLE)
             defer([device = iDevice, module = shader->module]() { vkDestroyShaderModule(device, module, nullptr); });
+        if (alive() && shader->perPixelModule != VK_NULL_HANDLE)
+            defer([device = iDevice, module = shader->perPixelModule]() { vkDestroyShaderModule(device, module, nullptr); });
         delete shader;
     }
 
@@ -1470,6 +1472,7 @@ namespace neogfx
         key.colorWrite = iState.colorWrite;
         key.sampleShading = (iState.sampleShading && iSampleRateShading && key.samples != VK_SAMPLE_COUNT_1_BIT ?
             static_cast<float>(*iState.sampleShading) : 0.0f);
+        key.perPixel = (iState.perPixelShading && aProgram.perPixelFragmentModule != VK_NULL_HANDLE);
         auto existing = aProgram.pipelines.find(key);
         if (existing != aProgram.pipelines.end())
             return existing->second;
@@ -1484,7 +1487,7 @@ namespace neogfx
             {
                 VkPipelineShaderStageCreateInfo stageInfo{ VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO };
                 stageInfo.stage = to_vk_stage(static_cast<shader_type>(stage));
-                stageInfo.module = aProgram.modules[stage];
+                stageInfo.module = (key.perPixel && static_cast<shader_type>(stage) == shader_type::Fragment ? aProgram.perPixelFragmentModule : aProgram.modules[stage]);
                 stageInfo.pName = "main";
                 stageInfo.pSpecializationInfo = &specializationInfo;
                 stages.push_back(stageInfo);
@@ -1884,6 +1887,12 @@ namespace neogfx
     void vulkan_graphics_backend::set_sample_shading(std::optional<double> const& aSampleShadingRate)
     {
         iState.sampleShading = aSampleShadingRate;
+    }
+
+    void vulkan_graphics_backend::set_per_pixel_shading(bool aPerPixel)
+    {
+        // n.b. the pipeline (chosen as each draw is made) is the program's per pixel one
+        iState.perPixelShading = aPerPixel;
     }
 
     void vulkan_graphics_backend::set_front_face(neogfx::front_face aFrontFace)

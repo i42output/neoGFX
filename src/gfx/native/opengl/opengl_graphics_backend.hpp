@@ -83,6 +83,8 @@ namespace neogfx
         void set_scissor(std::int32_t aX, std::int32_t aY, std::int32_t aWidth, std::int32_t aHeight) final;
         void enable_multisample(bool aEnable) final;
         void set_sample_shading(std::optional<double> const& aSampleShadingRate) final;
+        void set_per_pixel_shading(bool aPerPixel) final;
+        bool per_pixel_shading() const;
         void set_front_face(neogfx::front_face aFrontFace) final;
         void set_face_culling(neogfx::face_culling aCulling, bool aFlipped) final;
         void set_blending_mode(neogfx::blending_mode aBlendingMode) final;
@@ -111,5 +113,6 @@ namespace neogfx
         neogfx::renderer iRenderer;
         bool iTextureBarrier = true;
         bool iTextureBarrierNV = false;
+        bool iPerPixelShading = false;
     };
 }

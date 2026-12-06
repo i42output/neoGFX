@@ -28,6 +28,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -147,8 +148,12 @@ namespace neogfx
         std::string glsl;
         std::vector<std::uint32_t> spirv;
         bool usesNumSamples = false;
-        // keyed by sample count (if gl_NumSamples is used, else 0) and the scaled vertex inputs (see d3d12_glsl_scaled_inputs)
-        std::map<std::pair<std::uint32_t, std::uint32_t>, d3d12_bytecode> bytecode;
+        // a fragment shader using per sample built-ins (gl_SampleID, gl_SamplePosition), which make it run for each sample: it has a
+        // per pixel variant, the same without them (each sample index 0; see i_graphics_backend::set_per_pixel_shading)
+        bool usesSampleIndex = false;
+        // keyed by sample count (if gl_NumSamples is used, else 0), the scaled vertex inputs (see d3d12_glsl_scaled_inputs) and
+        // whether the per pixel variant
+        std::map<std::tuple<std::uint32_t, std::uint32_t, bool>, d3d12_bytecode> bytecode;
     };
 
     struct d3d12_input_layout
@@ -185,6 +190,7 @@ namespace neogfx
         std::uint8_t stencilWriteMask = 0xFFu;
         D3D12_CULL_MODE cullMode = D3D12_CULL_MODE_NONE;
         bool frontCounterClockwise = false;
+        bool perPixel = false;          // the pixel shader's per pixel variant (see d3d12_shader_object::usesSampleIndex)
         auto operator<=>(d3d12_pipeline_key const&) const = default;
     };
 
@@ -310,6 +316,7 @@ namespace neogfx
         void set_scissor(std::int32_t aX, std::int32_t aY, std::int32_t aWidth, std::int32_t aHeight) final;
         void enable_multisample(bool aEnable) final;
         void set_sample_shading(std::optional<double> const& aSampleShadingRate) final;
+        void set_per_pixel_shading(bool aPerPixel) final;
         void set_front_face(neogfx::front_face aFrontFace) final;
         void set_face_culling(neogfx::face_culling aCulling, bool aFlipped) final;
         void set_blending_mode(neogfx::blending_mode aBlendingMode) final;
@@ -366,7 +373,7 @@ namespace neogfx
         // GLSL (Vulkan/Direct3D 12) to SPIR-V (unoptimized); throws (i_rendering_engine::shader_program_error) on failure
         std::vector<std::uint32_t> compile_spirv(shader_type aType, std::string const& aSource, std::string const& aName) const;
         // the DXBC of a shader object's variant (compiled when first needed); throws on failure
-        d3d12_bytecode shader_bytecode(d3d12_shader_object& aShader, std::uint32_t aSamples, std::uint32_t aScaledLocations);
+        d3d12_bytecode shader_bytecode(d3d12_shader_object& aShader, std::uint32_t aSamples, std::uint32_t aScaledLocations, bool aPerPixel = false);
         // the program's root signature (see d3d12_program), created when it is linked
         void create_root_signature(d3d12_program& aProgram);
         // n.b. the program's pipelines and root signature (it is about to be (re)linked or destroyed)
@@ -421,6 +428,7 @@ namespace neogfx
             std::array<std::int32_t, 4> viewport = {};  // x, y, width, height
             bool multisample = true;
             std::optional<double> sampleShading;
+            bool perPixelShading = false;
             neogfx::front_face frontFace = neogfx::front_face::CounterClockwise;
             neogfx::face_culling faceCulling = neogfx::face_culling::None;
             bool faceCullingFlipped = false;

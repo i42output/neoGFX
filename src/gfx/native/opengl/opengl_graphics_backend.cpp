@@ -778,6 +778,18 @@ namespace neogfx
         }
     }
 
+    void opengl_graphics_backend::set_per_pixel_shading(bool aPerPixel)
+    {
+        // n.b. the program used (see basic_opengl_shader_program::use, called as each draw is made) is the one with the fragment
+        // shader's per pixel variant
+        iPerPixelShading = aPerPixel;
+    }
+
+    bool opengl_graphics_backend::per_pixel_shading() const
+    {
+        return iPerPixelShading;
+    }
+
     void opengl_graphics_backend::set_front_face(neogfx::front_face aFrontFace)
     {
         switch (aFrontFace)

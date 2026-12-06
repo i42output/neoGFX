@@ -184,6 +184,10 @@ namespace neogfx
         virtual void set_scissor(std::int32_t aX, std::int32_t aY, std::int32_t aWidth, std::int32_t aHeight) = 0;
         virtual void enable_multisample(bool aEnable) = 0;
         virtual void set_sample_shading(std::optional<double> const& aSampleShadingRate) = 0;
+        // the standard program's fragment shader once for each pixel: as compiled, its per sample built-ins (gl_SampleID, used
+        // by the shape, glyph, filter and texture shaders' multisample paths) make it run for each sample, which the scene meshes
+        // (see native_rendering_context::draw_scene_meshes), which don't use those paths, don't need
+        virtual void set_per_pixel_shading(bool aPerPixel) = 0;
         virtual void set_front_face(neogfx::front_face aFrontFace) = 0;
         // n.b. aFlipped: the projection is flipped so the face culled is the opposite of the one requested
         virtual void set_face_culling(neogfx::face_culling aCulling, bool aFlipped) = 0;

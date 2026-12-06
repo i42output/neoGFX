@@ -3347,6 +3347,14 @@ namespace neogfx
 
         neolib::scoped_flag snap{ iSnapToPixel, false };
 
+        // the standard program's fragment shader once for each pixel, not each sample (the meshes don't use its per sample
+        // paths), but for a multisample texture drawn to a multisample target (see below)
+        struct per_pixel_shading
+        {
+            per_pixel_shading() { graphics_backend().set_per_pixel_shading(true); }
+            ~per_pixel_shading() { graphics_backend().set_per_pixel_shading(false); }
+        } perPixelShading;
+
         auto& program = rendering_engine().default_shader_program();
         auto& vertexBuffer = static_cast<native_vertex_buffer<>&>(service<i_rendering_engine>().vertex_buffer(aVertexProvider));
         auto& sceneBuffer = vertexBuffer.scene_buffer();
@@ -3622,7 +3630,10 @@ namespace neogfx
                 program.texture_shader().set_effect(material.shaderEffect != std::nullopt ? *material.shaderEffect : shader_effect::None);
                 program.texture_shader().set_effect_gain(material.shaderEffectGain != std::nullopt ? *material.shaderEffectGain : vec4{ 1.0, 1.0, 1.0, 1.0 });
                 if (texture.sampling() == texture_sampling::Multisample && render_target().target_texture().sampling() == texture_sampling::Multisample)
+                {
                     enable_sample_shading(1.0);
+                    graphics_backend().set_per_pixel_shading(false);
+                }
             }
             else
             {
@@ -3732,6 +3743,7 @@ namespace neogfx
             sceneBuffer.draw(*this, program, transformation, range->indexStart, range->indexEnd - range->indexStart);
 
             disable_sample_shading();
+            graphics_backend().set_per_pixel_shading(true);
             stateOf = &meshDrawable;
         }
         draw_pending();

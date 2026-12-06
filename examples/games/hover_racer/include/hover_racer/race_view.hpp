@@ -122,6 +122,8 @@ namespace hover_racer
         void paint_hud(ng::i_graphics_context& aGc) const;
         void paint_menu(ng::i_graphics_context& aGc) const;
         void paint_minimap(ng::i_graphics_context& aGc, ng::rect const& aArea) const;
+        // F3: the frame rate and times (as fantasy_mmo's zone_view)
+        void paint_statistics(ng::i_graphics_context& aGc) const;
     private:
         hover_racer::track iTrack;
         hover_racer::race iRace;
@@ -154,6 +156,9 @@ namespace hover_racer
         press iCameraKey;
         press iLightingKey;
         press iLiveryKey;
+        press iStatisticsKey;
+        bool iStatistics = false;
+        scalar iFrameMs = 0.0;      // the time between frames (smoothed)
         press iUpKey;
         press iDownKey;
         press iLeftKey;
