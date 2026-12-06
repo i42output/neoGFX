@@ -377,9 +377,11 @@ namespace neogfx
         void draw_meshes(optional_ecs_render_lock& aLock, i_vertex_provider& aVertexProvider, game::scene_layer aLayer, mesh_drawable* aFirst, mesh_drawable* aLast, const mat44& aTransformation);
         void draw_patch(patch_drawable& aPatch, const mat44& aTransformation);
         void draw_scene_meshes(i_vertex_provider& aVertexProvider, game::scene_layer aLayer, mesh_drawable* aFirst, mesh_drawable* aLast, const mat44& aTransformation, std::uint32_t aModelTableBase);
-        // the scene meshes' point lights (see i_standard_shader_program::scene_lights) and shadow maps (see i_pbr_shader::set_pbr_shadows)
+        // the scene meshes' point lights (see i_standard_shader_program::scene_lights) and shadow maps (see i_pbr_shader::set_pbr_shadows);
+        // aBounds: the meshes' bounds (their cached vertices', see draw_scene_meshes)
         void draw_scene_lights_and_shadows(i_standard_shader_program& aProgram, native_scene_buffer& aSceneBuffer,
-            mesh_drawable const* aDrawables, std::vector<std::optional<native_scene_buffer::mesh_range>> const& aMeshes, std::uint32_t aModelTableBase);
+            mesh_drawable const* aDrawables, std::vector<std::optional<native_scene_buffer::mesh_range>> const& aMeshes,
+            std::vector<std::optional<std::pair<vec3f, vec3f>>> const& aBounds, std::uint32_t aModelTableBase);
         // the scene's background (see i_pbr_shader::set_background), drawn behind the scene meshes
         void draw_scene_background(i_standard_shader_program& aProgram, optional_mat44 const& aTransformation);
         void draw_texture(const rect& aRect, const i_texture& aTexture, const rect& aTextureRect, const optional_color& aColor = {}, shader_effect aShaderEffect = shader_effect::None);

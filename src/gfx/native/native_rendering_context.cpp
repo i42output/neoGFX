@@ -19,6 +19,8 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <map>
+
 #include <neolib/core/thread_local.hpp>
 #include <neolib/app/i_power.hpp>
 
@@ -3394,9 +3396,13 @@ namespace neogfx
         thread_local std::vector<scene_vertex> tVertices;
         thread_local std::vector<std::uint32_t> tIndices;
 
-        // the meshes' vertices and indices (uploaded if not cached), then any shadow maps, then the meshes drawn
+        // the meshes' vertices and indices (uploaded if not cached), then any shadow maps, then the meshes drawn; and the cached
+        // vertices' bounds (for the shadow maps), found when they are cached and kept with them (by vertex provider and entity)
         thread_local std::vector<std::optional<native_scene_buffer::mesh_range>> tRanges;
+        thread_local std::vector<std::optional<std::pair<vec3f, vec3f>>> tBounds;
+        thread_local std::map<std::pair<i_vertex_provider const*, game::entity_id>, std::pair<vec3f, vec3f>> tCachedBounds;
         tRanges.assign(static_cast<std::size_t>(aLast - aFirst), std::nullopt);
+        tBounds.assign(static_cast<std::size_t>(aLast - aFirst), std::nullopt);
         for (auto md = aFirst; md != aLast; ++md)
         {
             auto& meshDrawable = *md;
@@ -3468,11 +3474,13 @@ namespace neogfx
                 }
 
                 tVertices.resize(vertexCount);
+                std::pair<vec3f, vec3f> bounds;
                 for (std::uint32_t vertexIndex = 0u; vertexIndex < vertexCount; ++vertexIndex)
                 {
                     auto const& v = mesh.vertices[vertexIndex];
                     auto& vertex = tVertices[vertexIndex];
                     vertex.xyz = (itemTransformation ? *itemTransformation * v : v);
+                    bounds = vertexIndex == 0u ? std::make_pair(vertex.xyz, vertex.xyz) : std::make_pair(bounds.first.min(vertex.xyz), bounds.second.max(vertex.xyz));
                     vertex.rgba = rgba;
                     // n.b. meshes with glTF (PBR) materials keep their own texture coordinates, which are wrapped and transformed
                     // to each texture's when drawn (see i_texture_shader::set_wrap); as do untextured meshes
@@ -3500,6 +3508,9 @@ namespace neogfx
                     for (auto faceVertexIndex : face)
                         tIndices.push_back(range->vertexStart + static_cast<std::uint32_t>(faceVertexIndex));
                 sceneBuffer.write(*range, tVertices.data(), tIndices.data());
+                if (meshDrawable.entity != game::null_entity)
+                    tCachedBounds[std::make_pair(&aVertexProvider, meshDrawable.entity)] = bounds;
+                tBounds[static_cast<std::size_t>(md - aFirst)] = bounds;
 
                 meshRenderCache.meshVertexArrayIndices = vec2u32{ range->vertexStart, range->vertexEnd };
                 if (meshDrawable.animationFilter == nullptr || !meshDrawable.animationFilter->any_active_tweens())
@@ -3508,11 +3519,17 @@ namespace neogfx
                     meshRenderCache.state = game::cache_state::Dirty;
             }
             tRanges[static_cast<std::size_t>(md - aFirst)] = range;
+            if (!tBounds[static_cast<std::size_t>(md - aFirst)] && meshDrawable.entity != game::null_entity)
+            {
+                auto existing = tCachedBounds.find(std::make_pair(&aVertexProvider, meshDrawable.entity));
+                if (existing != tCachedBounds.end())
+                    tBounds[static_cast<std::size_t>(md - aFirst)] = existing->second;
+            }
         }
 
         if (pbrShader.background())
             draw_scene_background(program, transformation);
-        draw_scene_lights_and_shadows(program, sceneBuffer, aFirst, tRanges, aModelTableBase);
+        draw_scene_lights_and_shadows(program, sceneBuffer, aFirst, tRanges, tBounds, aModelTableBase);
 
         // meshes drawn in the same state as the mesh before them (untextured, without per-mesh shader state of their own: their colour
         // is in their vertices and their transformation in the model table) set no state up again: they are drawn by the draw call
@@ -3735,7 +3752,8 @@ namespace neogfx
     }
 
     void native_rendering_context::draw_scene_lights_and_shadows(i_standard_shader_program& aProgram, native_scene_buffer& aSceneBuffer,
-        mesh_drawable const* aDrawables, std::vector<std::optional<native_scene_buffer::mesh_range>> const& aMeshes, std::uint32_t aModelTableBase)
+        mesh_drawable const* aDrawables, std::vector<std::optional<native_scene_buffer::mesh_range>> const& aMeshes,
+        std::vector<std::optional<std::pair<vec3f, vec3f>>> const& aBounds, std::uint32_t aModelTableBase)
     {
         // the point lights and shadow views are in the space of the model transformed vertices, which includes the context
         // origin (see draw_entities)
@@ -3872,24 +3890,21 @@ namespace neogfx
                     continue;
                 auto const& drawable = aDrawables[meshIndex];
                 if (drawable.model == nullptr || !drawable.model->joints.empty() || drawable.animationFilter != nullptr ||
-                    (rigidBodies != nullptr && rigidBodies->has_entity_record_no_lock(drawable.entity)))
+                    (rigidBodies != nullptr && rigidBodies->has_entity_record_no_lock(drawable.entity)) || !aBounds[meshIndex])
                     continue;
-                auto const& mesh = drawable.meshFilter->mesh != std::nullopt ? *drawable.meshFilter->mesh : *drawable.meshFilter->sharedMesh;
-                if (mesh.vertices.empty())
-                    continue;
-                // its bounds (a sphere about its box), where it is drawn: as the model matrices (see draw_entities) and cached vertices
-                // (see draw_scene_meshes)
+                // its bounds (a sphere about its box), where it is drawn: its cached vertices' bounds (see draw_scene_meshes) through its
+                // model matrix (see draw_entities)
                 auto matrix = drawable.model->matrix;
                 if (drawable.meshFilter->transformation)
                     matrix = *drawable.meshFilter->transformation * matrix;
+                auto const& [boundsLow, boundsHigh] = *aBounds[meshIndex];
                 vec3 low, high;
-                bool first = true;
-                for (auto const& v : mesh.vertices)
+                for (std::uint32_t corner = 0u; corner < 8u; ++corner)
                 {
-                    auto const p = (matrix * (drawable.transformation ? *drawable.transformation * v : v)).as<scalar>();
-                    low = first ? p : low.min(p);
-                    high = first ? p : high.max(p);
-                    first = false;
+                    vec3f const c{ (corner & 1u) ? boundsHigh.x : boundsLow.x, (corner & 2u) ? boundsHigh.y : boundsLow.y, (corner & 4u) ? boundsHigh.z : boundsLow.z };
+                    auto const p = (matrix * c).as<scalar>();
+                    low = corner == 0u ? p : low.min(p);
+                    high = corner == 0u ? p : high.max(p);
                 }
                 auto const centre = (low + high) / 2.0 + originOffset;
                 auto const radius = (high - low).magnitude() / 2.0;
