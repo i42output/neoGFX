@@ -22,6 +22,7 @@
 #include <neogfx/neogfx.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <locale>
@@ -40,7 +41,8 @@ namespace neogfx::DesignStudio::editor_panels
     // that kind was last closed, for each project: kept between sessions in a file of the project's own in the app's data folder (by 
     // the project's path), as lines: a header, the project's path, then for each kind of editor its name and its panes' widths. A 
     // project that hasn't been saved (it has no path yet) has none. (If the file cannot be written the widths are not kept: they 
-    // are only a convenience.)
+    // are only a convenience.) Other numbers an editor keeps between sessions (e.g. a scene editor's camera, for each scene: see 
+    // key) are kept the same way.
     static constexpr std::string_view Header = "DesignStudio editor panels 1";
 
     inline std::string project_path(i_project const& aProject)
@@ -67,6 +69,36 @@ namespace neogfx::DesignStudio::editor_panels
         return std::filesystem::path{ service<i_app>().info().data_folder().to_std_string() } / "projects" / name.str();
     }
 
+    // a name (without spaces) for what aPrefix names for aText (e.g. a scene's camera, for the scene's path)
+    inline std::string key(std::string_view aPrefix, std::string_view aText)
+    {
+        std::uint64_t hash = 14695981039346656037ull; // (FNV-1a: the same in every build)
+        for (unsigned char ch : aText)
+        {
+            hash ^= ch;
+            hash *= 1099511628211ull;
+        }
+        std::ostringstream name;
+        name << aPrefix << '-' << std::hex << hash;
+        return name.str();
+    }
+
+    // where a project's editors' numbers are kept (the file and the project's path), found while the project is open: an editor 
+    // keeps it so that it can save its numbers when it is closed after its project (and its element) have gone (e.g. as the app closes)
+    struct location
+    {
+        std::filesystem::path file;
+        std::string projectPath;
+    };
+
+    inline std::optional<location> locate(i_project const& aProject)
+    {
+        auto const panelsFile = file(aProject);
+        if (!panelsFile)
+            return {};
+        return location{ *panelsFile, project_path(aProject) };
+    }
+
     // (each line after the project's path: an editor's name and its panes' widths)
     inline std::vector<std::pair<std::string, std::vector<scalar>>> read(std::filesystem::path const& aFile, std::string const& aProjectPath)
     {
@@ -91,26 +123,31 @@ namespace neogfx::DesignStudio::editor_panels
     }
 
     // the widths of an editor's panes (empty if they aren't known)
-    inline std::vector<scalar> load(i_project const& aProject, std::string_view aEditor)
+    inline std::vector<scalar> load(std::optional<location> const& aLocation, std::string_view aEditor)
     {
-        auto const panelsFile = file(aProject);
-        if (!panelsFile)
+        if (!aLocation)
             return {};
-        for (auto const& [editor, widths] : read(*panelsFile, project_path(aProject)))
+        for (auto const& [editor, widths] : read(aLocation->file, aLocation->projectPath))
             if (editor == aEditor)
                 return widths;
         return {};
     }
 
-    inline void save(i_project const& aProject, std::string_view aEditor, std::vector<scalar> const& aWidths)
+    inline std::vector<scalar> load(i_project const& aProject, std::string_view aEditor)
     {
-        auto const panelsFile = file(aProject);
-        if (!panelsFile)
+        return load(locate(aProject), aEditor);
+    }
+
+    // (aWidths: widths, so not kept unless all are positive (else the editor wasn't laid out); else any numbers)
+    inline void save(std::optional<location> const& aLocation, std::string_view aEditor, std::vector<scalar> const& aWidths, bool aAreWidths = true)
+    {
+        if (!aLocation)
             return;
         for (auto width : aWidths)
-            if (!(width > 0.0))
+            if (aAreWidths ? !(width > 0.0) : !std::isfinite(width))
                 return; // (not laid out)
-        auto const projectPath = project_path(aProject);
+        auto const* const panelsFile = &aLocation->file;
+        auto const& projectPath = aLocation->projectPath;
         auto entries = read(*panelsFile, projectPath);
         auto existing = std::find_if(entries.begin(), entries.end(), [&](auto const& aEntry) { return aEntry.first == aEditor; });
         if (existing != entries.end())
@@ -130,5 +167,10 @@ namespace neogfx::DesignStudio::editor_panels
                 output << ' ' << width;
             output << '\n';
         }
+    }
+
+    inline void save(i_project const& aProject, std::string_view aEditor, std::vector<scalar> const& aWidths, bool aAreWidths = true)
+    {
+        save(locate(aProject), aEditor, aWidths, aAreWidths);
     }
 }

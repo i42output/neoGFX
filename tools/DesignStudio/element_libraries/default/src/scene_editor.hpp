@@ -525,6 +525,25 @@ namespace neogfx::DesignStudio
             iMode = aMode;
             apply_camera();
         }
+        // the camera as numbers (kept between sessions: see scene_editor::save_camera): its mode (0: orbit, 1: fly), orbit target 
+        // and distance, fly eye, yaw and pitch
+        std::vector<scalar> camera_state() const
+        {
+            return { iMode == camera_mode::Fly ? 1.0 : 0.0, iTarget.x, iTarget.y, iTarget.z, iDistance, iEye.x, iEye.y, iEye.z, iYaw, iPitch };
+        }
+        bool set_camera_state(std::vector<scalar> const& aState)
+        {
+            if (aState.size() != 10u || !std::all_of(aState.begin(), aState.end(), [](scalar aValue) { return std::isfinite(aValue); }))
+                return false;
+            iMode = (aState[0] != 0.0 ? camera_mode::Fly : camera_mode::Orbit);
+            iTarget = vec3{ aState[1], aState[2], aState[3] };
+            iDistance = std::max(aState[4], 0.05);
+            iEye = vec3{ aState[5], aState[6], aState[7] };
+            iYaw = aState[8];
+            iPitch = std::clamp(aState[9], -1.55, 1.55);
+            apply_camera();
+            return true;
+        }
         // orbit: looking at aTarget from aDistance, aYaw about +y (0: from +z) and aPitch down
         void set_orbit(vec3 const& aTarget, scalar aDistance, scalar aYaw, scalar aPitch)
         {
@@ -987,7 +1006,8 @@ namespace neogfx::DesignStudio
             iViewport.set_weight(size{ 0.57, 1.0 });
             iInspector.set_weight(size{ 0.25, 1.0 });
             // the panes' widths as they were when the project's scene editors' panes were last resized (or one was last closed)
-            if (auto const widths = editor_panels::load(aElement.project(), "scene"); widths.size() == 3u)
+            iPanels = editor_panels::locate(aElement.project());
+            if (auto const widths = editor_panels::load(iPanels, "scene"); widths.size() == 3u)
             {
                 iHierarchy.set_weight(size{ widths[0], 1.0 });
                 iViewport.set_weight(size{ widths[1], 1.0 });
@@ -996,9 +1016,22 @@ namespace neogfx::DesignStudio
             iSink += iSplitter.Mouse([this](neogfx::mouse_event const& aEvent)
             {
                 if (aEvent.type() == neogfx::mouse_event_type::ButtonReleased)
+                {
+                    iPanels = editor_panels::locate(iElement.project());
                     save_panel_widths();
+                }
             });
-            iSink += closed([this]() { save_panel_widths(); });
+            // (when closed, possibly after the project (and this editor's element) have gone, e.g. as the app closes: so only what 
+            // the editor keeps itself is used (see iPanels), and as these are only conveniences, nothing they throw is let out)
+            iSink += closed([this]()
+            {
+                try
+                {
+                    save_panel_widths();
+                    save_camera();
+                }
+                catch (...) {}
+            });
 
             load();
 
@@ -1038,6 +1071,8 @@ namespace neogfx::DesignStudio
                 iModified = false;
                 update_title();
                 status_bar().set_message(string{ "Saved " + iPath });
+                iPanels = editor_panels::locate(iElement.project());
+                save_camera();
                 return true;
             }
             catch (std::exception const& e)
@@ -1191,13 +1226,29 @@ namespace neogfx::DesignStudio
             iViewport.set_graph(std::static_pointer_cast<scene_graph::i_scene_graph>(iModel));
             iViewport.set_lighting(true);
             apply_editor_component();
+            restore_camera();
             rebuild_hierarchy();
             select(std::nullopt);
             update_title();
         }
         void save_panel_widths()
         {
-            editor_panels::save(iElement.project(), "scene", { iHierarchy.extents().cx, iViewport.extents().cx, iInspector.extents().cx });
+            editor_panels::save(iPanels, "scene", { iHierarchy.extents().cx, iViewport.extents().cx, iInspector.extents().cx });
+        }
+        // the camera, as it was when this scene's editor was last closed (for each scene, kept as the panes' widths are), in place
+        // of the scene's editor component's
+        std::string camera_key() const
+        {
+            return editor_panels::key("scene-camera", iPath);
+        }
+        void save_camera()
+        {
+            editor_panels::save(iPanels, camera_key(), iViewport.camera_state(), false);
+        }
+        void restore_camera()
+        {
+            if (iViewport.set_camera_state(editor_panels::load(iPanels, camera_key())))
+                iFly.set_checked(iViewport.mode() == scene_viewport::camera_mode::Fly);
         }
         // the scene's "editor" component (on its first root node): the camera and grid to start with
         void apply_editor_component()
@@ -2111,6 +2162,9 @@ namespace neogfx::DesignStudio
     private:
         i_element& iElement;
         std::string iPath;
+        // where the project keeps its editors' numbers (pane widths, cameras: see editor_panels), as last found (the project may have 
+        // gone when the editor is closed)
+        std::optional<editor_panels::location> iPanels;
         std::shared_ptr<scene_graph::scene_graph_3d> iModel;
         std::vector<scene_graph::scene_graph_3d> iUndo_;
         std::vector<scene_graph::scene_graph_3d> iRedo_;

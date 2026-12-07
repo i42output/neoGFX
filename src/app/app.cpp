@@ -210,6 +210,8 @@ namespace neogfx
 
     app::loader::~loader()
     {
+        // (this module's layout caches emptied while the plugins whose items they may refer to are still loaded: see layout_cache_base)
+        layout_cache_base::empty_all();
         iApp.plugin_manager().plugin_unloaded([&](auto& plugin) 
             { 
                 iApp.iThread->cancel_io_context(plugin.module_services()); 

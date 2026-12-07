@@ -18,6 +18,7 @@
 */
 
 #include <neogfx/tools/DesignStudio/DesignStudio.hpp>
+#include <filesystem>
 #include "object_model.hpp"
 
 namespace neogfx::DesignStudio
@@ -35,6 +36,7 @@ namespace neogfx::DesignStudio
             case element_group::Menu:
             case element_group::Node:
             case element_group::Script:
+            case element_group::Scene:
             case element_group::Widget:
             case element_group::Layout:
             case element_group::Workflow:
@@ -42,6 +44,18 @@ namespace neogfx::DesignStudio
             default:
                 return false;
             }
+        }
+
+        // the text an element's node shows: its id, but a script's or a scene's (a file: its id is its path) file name
+        string node_text(i_element const& aElement)
+        {
+            if (aElement.group() == element_group::Script || aElement.group() == element_group::Scene)
+            {
+                auto const name = std::filesystem::path{ aElement.id().to_std_string() }.filename().u8string();
+                if (!name.empty())
+                    return string{ std::string{ name.begin(), name.end() } };
+            }
+            return string{ aElement.id() };
         }
 
         // (an element opened beside the project rather than added to it (see i_project::open_element): one of the root's children whose 
@@ -118,7 +132,7 @@ namespace neogfx::DesignStudio
             for (auto& child : aElement)
                 if (shown(*child) && !beside_project(*child))
                 {
-                    auto const childNode = aModel.append_item(aNode, &*child, child->id());
+                    auto const childNode = aModel.append_item(aNode, &*child, node_text(*child));
                     aModel.insert_cell_data(childNode, 1u, child->type());
                     add_child_nodes(aModel, childNode, *child);
                 }
@@ -136,8 +150,8 @@ namespace neogfx::DesignStudio
                 if (position != end && position->value == &aElement)
                     return; // (already shown)
                 auto const node = position != end ?
-                    aModel.insert_item(object_model::base_iterator{ position }, &aElement, aElement.id()) :
-                    aModel.insert_item(aModel.send(), &aElement, aElement.id());
+                    aModel.insert_item(object_model::base_iterator{ position }, &aElement, node_text(aElement)) :
+                    aModel.insert_item(aModel.send(), &aElement, node_text(aElement));
                 aModel.insert_cell_data(node, 1u, aElement.type());
                 add_child_nodes(aModel, node, aElement);
                 return;
@@ -160,8 +174,8 @@ namespace neogfx::DesignStudio
             if (position != end && position->value == &aElement)
                 return; // (already shown: e.g. added with its parent)
             auto const node = position != end ?
-                aModel.insert_item(object_model::base_iterator{ position }, &aElement, aElement.id()) :
-                aModel.append_item(*parentNode, &aElement, aElement.id());
+                aModel.insert_item(object_model::base_iterator{ position }, &aElement, node_text(aElement)) :
+                aModel.append_item(*parentNode, &aElement, node_text(aElement));
             aModel.insert_cell_data(node, 1u, aElement.type());
             add_child_nodes(aModel, node, aElement);
         }
@@ -188,13 +202,14 @@ namespace neogfx::DesignStudio
                     case element_group::Menu:
                     case element_group::Node:
                     case element_group::Script:
+                    case element_group::Scene:
                     case element_group::Widget:
                     case element_group::Layout:
                     case element_group::Workflow:
                     {
                         auto node = aElement.group() != element_group::Project && !beside_project(aElement) ?
-                            item_model().append_item(aPosition, &aElement, aElement.id()) :
-                            item_model().insert_item(aPosition, &aElement, aElement.id());
+                            item_model().append_item(aPosition, &aElement, node_text(aElement)) :
+                            item_model().insert_item(aPosition, &aElement, node_text(aElement));
                         item_model().insert_cell_data(node, 1u, aElement.type());
                         for (auto& child : aElement)
                             if (!beside_project(*child))

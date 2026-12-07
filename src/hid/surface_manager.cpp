@@ -92,6 +92,8 @@ namespace neogfx
                 {
                     auto& childSurface = **s;
                     iSurfaces.erase(s);
+                    // (disconnected here too: as it is no longer in iSurfaces, its own removal, as it closes, finds nothing to do)
+                    iSurfaceSinks.erase(&childSurface);
                     childSurface.close();
                     // reset iterator as this function is re-entrant...
                     s = iSurfaces.begin();

@@ -86,8 +86,40 @@ namespace neogfx
         Result result = {};
     };
 
+    // the layout caches (thread locals) of this module and thread: emptied (empty_all) by the app before it unloads plugins, as
+    // their entries' destroyed flags may belong to items made in plugins, whose control blocks, if released only when the caches 
+    // are destroyed (at exit, after the plugins have been unloaded), would be released through code no longer loaded
+    class layout_cache_base
+    {
+    public:
+        layout_cache_base()
+        {
+            caches().push_back(this);
+        }
+        layout_cache_base(layout_cache_base const&) = delete;
+        virtual ~layout_cache_base()
+        {
+            std::erase(caches(), this);
+        }
+    public:
+        virtual void empty() = 0;
+    public:
+        static void empty_all()
+        {
+            for (auto* cache : caches())
+                cache->empty();
+        }
+    private:
+        // (constructed before the first cache, so destroyed after the last)
+        static std::vector<layout_cache_base*>& caches()
+        {
+            thread_local std::vector<layout_cache_base*> tCaches;
+            return tCaches;
+        }
+    };
+
     template <typename Key, typename Arg, typename Result>
-    class layout_cache
+    class layout_cache : public layout_cache_base
     {
     public:
         using value_type = layout_cache_entry<Arg, Result>;
@@ -120,6 +152,10 @@ namespace neogfx
             cacheEntry.result = {};
 
             return return_type{ cacheEntry, true };
+        }
+        void empty() final
+        {
+            iEntries.clear();
         }
     private:
         container_type iEntries;

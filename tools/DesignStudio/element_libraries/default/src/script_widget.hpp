@@ -360,7 +360,8 @@ namespace neogfx::DesignStudio
             // last closed)
             if (is_file(aElement.id().to_std_string()))
             {
-                if (auto const widths = editor_panels::load(aElement.project(), "script"); widths.size() == 2u)
+                iPanels = editor_panels::locate(aElement.project());
+                if (auto const widths = editor_panels::load(iPanels, "script"); widths.size() == 2u)
                 {
                     iEditor.set_weight(size{ widths[0], 1.0 });
                     iGraph.set_weight(size{ widths[1], 1.0 });
@@ -368,9 +369,21 @@ namespace neogfx::DesignStudio
                 iSink += iSplitter.Mouse([this](neogfx::mouse_event const& aEvent)
                 {
                     if (aEvent.type() == neogfx::mouse_event_type::ButtonReleased)
+                    {
+                        iPanels = editor_panels::locate(iElement.project());
                         save_panel_widths();
+                    }
                 });
-                iSink += closed([this]() { save_panel_widths(); });
+                // (when closed, possibly after the project (and this editor's element) have gone, e.g. as the app closes: so only 
+                // what the editor keeps itself is used (see iPanels), and as the widths are only a convenience, nothing thrown is let out)
+                iSink += closed([this]()
+                {
+                    try
+                    {
+                        save_panel_widths();
+                    }
+                    catch (...) {}
+                });
             }
             iToolbar.add_action(iDebug);
             iToolbar.add_action(iRun);
@@ -651,7 +664,7 @@ namespace neogfx::DesignStudio
         void save_panel_widths()
         {
             if (iGraph.visible())
-                editor_panels::save(iElement.project(), "script", { iEditor.extents().cx, iGraph.extents().cx });
+                editor_panels::save(iPanels, "script", { iEditor.extents().cx, iGraph.extents().cx });
         }
         // (where a script's window is in the workspace, and its size, when it is closed: kept between sessions, as its node graph's 
         // layout is (beside it), as lines: a header, its path, then its position and its size; not while it is maximized or iconized 
@@ -1233,6 +1246,9 @@ namespace neogfx::DesignStudio
         };
     private:
         i_element& iElement;
+        // where the project keeps its editors' pane widths (see editor_panels), as last found (the project may have gone when the 
+        // editor is closed)
+        std::optional<editor_panels::location> iPanels;
         neogfx::toolbar iToolbar;
         splitter iSplitter;
         script_editor iEditor;
