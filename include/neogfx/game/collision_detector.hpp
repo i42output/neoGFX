@@ -60,6 +60,9 @@ namespace neogfx::game
         using base_type = game::system<ColliderType>;
     public:
         define_event(Collision, collision, entity_id, entity_id)
+        // (3D) after each Collision: how far (depth) and which way (normal: a unit vector) the first entity would have to move
+        // to touch the second without overlapping it (see colliders_penetration)
+        define_event(Contact, contact, entity_id, entity_id, vec3 const&, scalar)
     public:
         using typename base_type::cannot_apply;
         using box_collider_type = ColliderType;

@@ -217,13 +217,16 @@ namespace neogfx::game
         scoped_component_lock lock{ iBoxColliders, iInfos };
         if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
         {
-            // (their boxes overlap: do their shapes?)
+            // (their boxes overlap: do their shapes, and by how much?)
             iBroadphaseTree.collisions([&](entity_id e1, entity_id e2)
             {
                 auto const& first = iBoxColliders.entity_record_no_lock(e1);
                 auto const& second = iBoxColliders.entity_record_no_lock(e2);
-                if (colliders_overlap(first, current_transformation(first), second, current_transformation(second)))
+                if (auto const penetration = colliders_penetration(first, current_transformation(first), second, current_transformation(second)))
+                {
                     Collision(e1, e2);
+                    Contact(e1, e2, penetration->normal, penetration->depth);
+                }
             });
         }
         else

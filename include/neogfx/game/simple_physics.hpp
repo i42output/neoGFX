@@ -31,6 +31,9 @@
 #include <neogfx/game/clock.hpp>
 #include <neogfx/game/game_world.hpp>
 
+#include <mutex>
+#include <vector>
+
 namespace neogfx::game
 {
     template <typename ColliderType> struct collision_detector_type {};
@@ -64,9 +67,25 @@ namespace neogfx::game
         void enable_universal_gravitation();
         void disable_universal_gravitation();
     public:
+        // Collision response (3D; off by default, e.g. for a game that resolves its own collisions): each step, colliding bodies
+        // (see collision_detector::Contact) are pushed apart (by their masses: an entity without a rigid body (e.g. a scene's 
+        // collider) or a massless one isn't moved) and their speed into each other is stopped, aRestitution of it bounced back
+        // (0: none, 1: all), and their speed along each other slowed by friction (aFriction: the Coulomb coefficient).
+        bool collision_response_enabled() const;
+        void enable_collision_response(float aRestitution = 0.0f, float aFriction = 0.5f);
+        void disable_collision_response();
+    public:
         void yield_after(std::chrono::duration<double, std::milli> aTime);
     private:
         bool step_until(step_time aTime);
+        struct contact
+        {
+            entity_id first;
+            entity_id second;
+            vec3f normal;
+            float depth;
+        };
+        void respond(std::vector<contact> const& aContacts);
     public:
         struct meta
         {
@@ -107,6 +126,15 @@ namespace neogfx::game
         neolib::ecs::component<neolib::ecs::entity_info>& iInfos;
         neolib::ecs::component<rigid_body>& iRigidBodies;
         neolib::ecs::component<collider_type>& iColliders;
+        struct response
+        {
+            float restitution;
+            float friction;
+        };
+        std::optional<response> iResponse;
+        std::mutex iContactsMutex;
+        std::vector<contact> iContacts;
+        neolib::sink iSink;
     };
 
     using simple_physics_2d = simple_physics<box_collider_2d>;

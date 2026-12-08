@@ -337,6 +337,38 @@ namespace neogfx::game
         });
     }
 
+    // If two 3D colliders' shapes overlap, how much (see shape_penetration: the first moved along normal by depth separates
+    // them)? (a Triangles collider: its triangle most overlapping)
+    inline std::optional<shape_penetration> colliders_penetration(box_collider_3d const& aFirst, std::optional<mat44> const& aFirstTransformation,
+        box_collider_3d const& aSecond, std::optional<mat44> const& aSecondTransformation)
+    {
+        using namespace collider_detail;
+        std::optional<shape_penetration> result;
+        auto const secondBounds = support_aabb(aSecond, aSecondTransformation, 0u, aSecond.hull.size());
+        any_part(aFirst, [&](std::size_t aFirstStart, std::size_t aFirstCount)
+        {
+            auto const firstBounds = support_aabb(aFirst, aFirstTransformation, aFirstStart, aFirstCount);
+            if (!intersects(firstBounds, secondBounds))
+                return false;
+            any_part(aSecond, [&](std::size_t aSecondStart, std::size_t aSecondCount)
+            {
+                auto const partBounds = aSecond.shape == collider_shape::Triangles ? 
+                    support_aabb(aSecond, aSecondTransformation, aSecondStart, aSecondCount) : secondBounds;
+                if (!intersects(firstBounds, partBounds))
+                    return false;
+                auto const penetration = gjk_penetration(
+                    [&](vec3 const& aDirection) { return support(aFirst, aFirstTransformation, aFirstStart, aFirstCount, aDirection); },
+                    [&](vec3 const& aDirection) { return support(aSecond, aSecondTransformation, aSecondStart, aSecondCount, aDirection); },
+                    (firstBounds.min + firstBounds.max) / 2.0 - (partBounds.min + partBounds.max) / 2.0);
+                if (penetration && (!result || penetration->depth > result->depth))
+                    result = penetration;
+                return false;
+            });
+            return false;
+        });
+        return result;
+    }
+
     // is a (world) point in (or on) a 3D collider's shape? (a Triangles collider's surface is thin: made round by its radius)
     inline bool collider_contains(box_collider_3d const& aCollider, std::optional<mat44> const& aTransformation, vec3 const& aPoint)
     {

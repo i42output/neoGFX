@@ -47,6 +47,13 @@ namespace neogfx::game
         iRigidBodies{ aEcs.component<rigid_body>() },
         iColliders{ aEcs.component<collider_type>() }
     {
+        iSink += iCollisionDetector.Contact([this](entity_id aFirst, entity_id aSecond, vec3 const& aNormal, scalar aDepth)
+        {
+            if (!iResponse)
+                return;
+            std::scoped_lock lock{ iContactsMutex };
+            iContacts.push_back(contact{ aFirst, aSecond, aNormal.as<float>(), static_cast<float>(aDepth) });
+        });
         this->start_thread_if();
     }
 
@@ -158,6 +165,15 @@ namespace neogfx::game
             this->end_update(2);
             {
                 iCollisionDetector.apply();
+                if (iResponse)
+                {
+                    std::vector<contact> contacts;
+                    {
+                        std::scoped_lock lock{ iContactsMutex };
+                        contacts.swap(iContacts);
+                    }
+                    respond(contacts);
+                }
                 iTime.apply();
             }
             if (didWork)
@@ -192,6 +208,78 @@ namespace neogfx::game
     void simple_physics<ColliderType>::disable_universal_gravitation()
     {
         return this->ecs().template system<game_world>().disable_universal_gravitation();
+    }
+
+    template <typename ColliderType>
+    bool simple_physics<ColliderType>::collision_response_enabled() const
+    {
+        return iResponse.has_value();
+    }
+
+    template <typename ColliderType>
+    void simple_physics<ColliderType>::enable_collision_response(float aRestitution, float aFriction)
+    {
+        iResponse = response{ aRestitution, aFriction };
+    }
+
+    template <typename ColliderType>
+    void simple_physics<ColliderType>::disable_collision_response()
+    {
+        iResponse = std::nullopt;
+        std::scoped_lock lock{ iContactsMutex };
+        iContacts.clear();
+    }
+
+    template <typename ColliderType>
+    void simple_physics<ColliderType>::respond(std::vector<contact> const& aContacts)
+    {
+        // (overlaps this small are left: resting bodies don't jitter)
+        constexpr float Slop = 0.0005f;
+        for (auto const& c : aContacts)
+        {
+            auto const body = [&](entity_id aEntity) -> rigid_body*
+            {
+                if (!iRigidBodies.has_entity_record_no_lock(aEntity) || iInfos.entity_record_no_lock(aEntity).destroyed)
+                    return nullptr;
+                return &iRigidBodies.entity_record_no_lock(aEntity);
+            };
+            auto* const first = body(c.first);
+            auto* const second = body(c.second);
+            // (inverse masses: an immovable body's zero)
+            float const w1 = first && first->mass > 0.0f ? 1.0f / first->mass : 0.0f;
+            float const w2 = second && second->mass > 0.0f ? 1.0f / second->mass : 0.0f;
+            if (w1 + w2 <= 0.0f)
+                continue;
+            // apart
+            auto const correction = std::max(c.depth - Slop, 0.0f) / (w1 + w2);
+            if (first && w1 > 0.0f && correction > 0.0f)
+            {
+                first->position = first->position + c.normal * (correction * w1);
+                set_render_cache_dirty_no_lock(this->ecs(), c.first);
+            }
+            if (second && w2 > 0.0f && correction > 0.0f)
+            {
+                second->position = second->position - c.normal * (correction * w2);
+                set_render_cache_dirty_no_lock(this->ecs(), c.second);
+            }
+            // their speed into each other: stopped (bounced back by the restitution); along each other: slowed (friction)
+            auto const v1 = first ? first->velocity : vec3f{};
+            auto const v2 = second ? second->velocity : vec3f{};
+            auto const relative = v1 - v2;
+            auto const into = relative.dot(c.normal);
+            if (into >= 0.0f)
+                continue;
+            auto const j = -(1.0f + iResponse->restitution) * into / (w1 + w2);
+            auto impulse = c.normal * j;
+            auto const along = relative - c.normal * into;
+            auto const alongSpeed = along.magnitude();
+            if (alongSpeed > 1e-6f)
+                impulse = impulse - along * (std::min(iResponse->friction * j, alongSpeed / (w1 + w2)) / alongSpeed);
+            if (first && w1 > 0.0f)
+                first->velocity = first->velocity + impulse * w1;
+            if (second && w2 > 0.0f)
+                second->velocity = second->velocity - impulse * w2;
+        }
     }
 
     template <typename ColliderType>
