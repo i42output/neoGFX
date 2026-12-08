@@ -81,6 +81,9 @@ namespace neogfx::file
         scene_graph::scene_graph_model& model();
         std::shared_ptr<scene_graph::scene_graph_model> const& shared_model() const;
         std::vector<std::string> const& warnings() const;
+        // the document's extensions as read (JSON text; empty if none), e.g. the shapes of physics extensions (see 
+        // neogfx::game::apply_physics_colliders); not part of the model, so not written
+        std::string const& extensions() const;
     public:
         // format chosen from the extension (.glb is binary, anything else JSON)
         void save(std::string const& aUri) const;
@@ -98,5 +101,6 @@ namespace neogfx::file
     private:
         std::shared_ptr<scene_graph::scene_graph_model> iModel;
         std::vector<std::string> iWarnings;
+        std::string iExtensions;
     };
 }

@@ -1018,6 +1018,11 @@ namespace neogfx::file
         return iWarnings;
     }
 
+    std::string const& gltf::extensions() const
+    {
+        return iExtensions;
+    }
+
     void gltf::save(std::string const& aUri) const
     {
         write(model(), aUri);
@@ -1365,6 +1370,8 @@ namespace neogfx::file
             m.add(newSkin);
         }
 
+        if (auto const rootExtensions = member(root, "extensions"))
+            iExtensions = to_text(*rootExtensions);
         if (auto const rootExtensions = member(root, "extensions"))
             if (auto const lightsExtension = member(*rootExtensions, sLightsExtension))
                 for (auto e : elements(member(*lightsExtension, "lights")))

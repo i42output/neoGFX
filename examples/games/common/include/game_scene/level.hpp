@@ -21,13 +21,29 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 // A level: a glTF scene (as made in Design Studio, Blender or code) and what the example games need from its game
 // components (neogfx/game/scene_components.hpp), for a server (no rendering) as much as a client:
 //
-//   "collider": {}                       the node's mesh, as a box in world space, blocks movement and shots; or
-//               { "extents": [x, y, z] } a box of those extents centred on the node
+//   "collider": {}                       the box bounding the node's mesh (in the node's space: turned with it) blocks
+//                                        movement and shots (a node with no mesh (e.g. one referring to a model): each
+//                                        of its descendants'); or a shape (in the node's space, centred on it, or on
+//                                        "centre": [x, y, z]; heights along its y):
+//               { "extents": [x, y, z] } a box ("shape": "box")
+//               { "shape": "sphere", "radius": r }
+//               { "shape": "capsule", "radius": r, "height": h }    (h: between the ends' centres)
+//               { "shape": "cylinder", "radius": r, "height": h }
+//               { "shape": "plane", "size": [x, z], "doubleSided": b } (normal y; without a size, infinite: a one-sided
+//                                        plane is solid behind it, a double-sided one can't be crossed)
+//               { "shape": "convex", "mesh": m }   the convex hull of a mesh (by default the node's)
+//               { "shape": "mesh", "mesh": m }     a mesh's triangles (by default the node's)
+//   (glTF physics extensions' colliders (KHR_physics_rigid_bodies, OMI_physics_body) are read as "collider"s: see
+//   neogfx::game::apply_physics_colliders)
 //   "spawn_point": { "team": "<team>" }  where a player (of that team, or of any if no team) appears, facing the
 //                                        node's -z
+//   "model": { "uri": "<file>" }         a model (a .gltf or .glb, relative to the level's file) added as the node's
+//                                        children when the level is loaded (see neogfx::game::model_component); its 
+//                                        own components count, its colliders unless "colliders": false
 //
 // y is up (glTF). Boxes are axis aligned in world space: a rotated collider is bounded by its axis aligned box.
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -51,6 +67,29 @@ namespace neogames::scene
 
         bool contains(vec3 const& aPoint) const;
         bool intersects(box const& aOther) const;
+    };
+
+    // a solid's exact shape, in world space (its box (see level::solids()) bounds it)
+    struct shape
+    {
+        enum class kind
+        {
+            Box,        // centre +/- each of axes (each half its size): a box (a parallelepiped, if sheared)
+            Sphere,     // centre, radius
+            Capsule,    // radius about the segment centre +/- axes[1]
+            Cylinder,   // radius about the segment centre +/- axes[1] (its ends' centres)
+            HalfSpace,  // behind the plane through centre with normal: an infinite one-sided plane
+            Slab,       // the plane through centre with normal, as a wall: an infinite double-sided plane
+            Convex,     // the convex hull of points (and triangles: its surface, for ray casts)
+            Triangles   // triangles (three points each): a mesh's surface
+        };
+        kind type = kind::Box;
+        vec3 centre;
+        std::array<vec3, 3> axes;
+        scalar radius = 0.0;
+        vec3 normal;
+        std::vector<vec3> points;
+        std::vector<vec3> triangles;
     };
 
     struct spawn_point
@@ -82,7 +121,10 @@ namespace neogames::scene
         std::string const& uri() const;
         std::shared_ptr<neogfx::scene_graph::scene_graph_model> const& shared_model() const;
         std::vector<std::string> const& warnings() const;
+        // the solids' boxes (bounding their shapes: see shapes())
         std::vector<box> const& solids() const;
+        // the solids' shapes (as solids())
+        std::vector<shape> const& shapes() const;
         // all of them (aTeam empty), else those of the team and those of no team
         std::vector<spawn_point> spawn_points(std::string_view aTeam = {}) const;
         // the bounds of the solids
@@ -98,12 +140,16 @@ namespace neogames::scene
         vec3 move(vec3 const& aFeet, vec3 const& aDelta, scalar aRadius, scalar aHeight, scalar aStepHeight, bool& aGrounded) const;
     private:
         void build();
+        void add_solid(shape aShape, std::string const& aName);
         static box body(vec3 const& aFeet, scalar aRadius, scalar aHeight);
+        // the lowest height of an upright box's feet, from aFeet up to aLimit higher, at which it is clear
+        std::optional<scalar> lowest_clear(vec3 const& aFeet, scalar aRadius, scalar aHeight, scalar aLimit) const;
     private:
         std::string iUri;
         std::shared_ptr<neogfx::scene_graph::scene_graph_model> iModel;
         std::vector<std::string> iWarnings;
         std::vector<box> iSolids;
+        std::vector<shape> iShapes;
         std::vector<spawn_point> iSpawnPoints;
         box iBounds;
     };

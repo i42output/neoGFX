@@ -34,18 +34,14 @@ namespace neogames::scene
         iWidth = std::max(1, static_cast<int>(std::ceil((bounds.max.x - bounds.min.x) / iCell)));
         iDepth = std::max(1, static_cast<int>(std::ceil((bounds.max.z - bounds.min.z) / iCell)));
         iOpen.assign(static_cast<std::size_t>(iWidth) * iDepth, 0u);
-        // (only the colliders that reach the body above the floor can block it)
-        std::vector<box> blockers;
-        for (auto const& s : aLevel.solids())
-            if (s.max.y > iFloor + aStepHeight + 1e-6 && s.min.y < iFloor + aHeight)
-                blockers.push_back(s);
+        // (only the colliders that reach the body above the floor (and its step height) can block it)
         for (int z = 0; z < iDepth; ++z)
             for (int x = 0; x < iWidth; ++x)
             {
                 auto const centre = centre_of(cell{ x, z }, iFloor);
                 box const body{ vec3{ centre.x - aRadius, iFloor + aStepHeight, centre.z - aRadius },
                     vec3{ centre.x + aRadius, iFloor + aHeight, centre.z + aRadius }, {} };
-                bool const clear = std::none_of(blockers.begin(), blockers.end(), [&](box const& b) { return b.intersects(body); });
+                bool const clear = aLevel.clear(body);
                 iOpen[static_cast<std::size_t>(z) * iWidth + x] = clear ? 1u : 0u;
             }
     }

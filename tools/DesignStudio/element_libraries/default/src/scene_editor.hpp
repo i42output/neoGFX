@@ -24,7 +24,10 @@
 #include <array>
 #include <cmath>
 #include <filesystem>
+#include <cctype>
 #include <functional>
+#include <map>
+#include <string_view>
 #include <limits>
 #include <numbers>
 #include <optional>
@@ -41,6 +44,9 @@
 #include <neogfx/app/action.hpp>
 #include <neogfx/gui/window/window.hpp>
 #include <neogfx/gui/widget/toolbar.hpp>
+#include <neogfx/app/file_dialog.hpp>
+#include <neogfx/gui/widget/check_box.hpp>
+#include <neogfx/gui/widget/group_box.hpp>
 #include <neogfx/gui/widget/splitter.hpp>
 #include "editor_panels.hpp"
 #include <neogfx/gui/widget/tree_view.hpp>
@@ -956,13 +962,16 @@ namespace neogfx::DesignStudio
             iRotationLabel{ iInspectorLayout, "Rotation (degrees: pitch x, yaw y, roll z)"_t },
             iRotationRow{ iInspectorLayout },
             iRotation{ { double_spin_box{ iRotationRow }, double_spin_box{ iRotationRow }, double_spin_box{ iRotationRow } } },
-            iScaleLabel{ iInspectorLayout, "Scale (a brush's size, m)"_t },
+            iScaleLabel{ iInspectorLayout, "Scale (m)"_t },
             iScaleRow{ iInspectorLayout },
             iScale{ { double_spin_box{ iScaleRow }, double_spin_box{ iScaleRow }, double_spin_box{ iScaleRow } } },
             iLightRow{ iInspectorLayout },
             iLightLabel{ iLightRow, "Light intensity"_t },
             iLightIntensity{ iLightRow },
-            iComponentsLabel{ iInspectorLayout, "Game components (NEOGFX_game) and other extensions, JSON"_t },
+            iColliderGroup{ iInspectorLayout, "Collider"_t },
+            iColliderMesh{ iColliderGroup.item_layout(), "Mesh"_t },
+            iColliderModel{ iColliderGroup.item_layout(), "Model"_t },
+            iComponentsLabel{ iInspectorLayout, "Components"_t },
             iComponents{ iInspectorLayout },
             iApplyComponents{ iInspectorLayout, "Apply"_t },
             iSave{ "Save"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/save.svg" },
@@ -980,6 +989,7 @@ namespace neogfx::DesignStudio
             iAddSpawn{ "Spawn Point"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/spawn_point.svg" },
             iAddLight{ "Light"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/light.svg" },
             iAddEmpty{ "Empty"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/empty.svg" },
+            iAddModel{ "Model"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/model.svg" },
             iDuplicate{ "Duplicate"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/duplicate.svg" },
             iDelete{ "Delete"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/delete.svg" },
             iCollapseAll{ "Collapse All"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/collapse_all.svg" },
@@ -1144,6 +1154,38 @@ namespace neogfx::DesignStudio
             select(n);
             return n;
         }
+        // nodes referring to models (.gltf or .glb files: see game::model_component), chosen in a dialog, side by side at the 
+        // focus of the view, made the selection
+        void add_models()
+        {
+            auto const folder = std::filesystem::path{ iPath }.parent_path();
+            auto const files = open_file_dialog(*this, file_dialog_spec{ "Add Model", folder.string() + "/", { "*.gltf", "*.glb" }, "Models (glTF)" }, true);
+            if (!files || files->empty())
+                return;
+            begin_change();
+            auto at = new_node_position();
+            std::vector<node_index> added;
+            for (auto const& file : *files)
+            {
+                // (relative to the scene's file, if it can be)
+                std::filesystem::path const path{ file };
+                std::error_code ec;
+                auto const relative = std::filesystem::relative(path, folder, ec);
+                auto const uri = (ec || relative.empty() ? path : relative).generic_string();
+                auto const n = iModel->add_node(unique_name(path.stem().string()), at, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 }, new_node_parent());
+                iModel->node(n).set_extensions(scene_template_detail::components("\"model\":{\"uri\":" + game::to_json_string(uri) + "}"));
+                attach_root(n);
+                added.push_back(n);
+                at.x += std::max(grid(), 1.0) * 4.0;
+            }
+            end_change(true);
+            // (solid: by the model's own colliders, if it has them (read by end_change: see update_display), else (as a brush 
+            // is) by its meshes, as boxes (see game_scene::level))
+            for (auto const n : added)
+                if (!model_has_colliders(n))
+                    iModel->node(n).set_extensions(string{ game::with_scene_component(iModel->node(n).extensions().to_std_string(), "collider", true) });
+            select(added.back(), added, true);
+        }
         node_index add_light()
         {
             begin_change();
@@ -1255,6 +1297,15 @@ namespace neogfx::DesignStudio
                 else
                     include(scene_editing::translation_of(*world[n]));
             }
+            // (the models referred to)
+            for_each_model_mesh([&](node_index aOwner, mat44 const& aWorld, std::pair<vec3, vec3> const& aBounds)
+            {
+                if (!iSelected.empty() && std::none_of(iSelected.begin(), iSelected.end(), [&](node_index s) { return is_self_or_descendant(aOwner, s); }))
+                    return;
+                for (int corner = 0; corner < 8; ++corner)
+                    include(scene_editing::transform_point(aWorld, vec3{ (corner & 1) ? aBounds.second.x : aBounds.first.x,
+                        (corner & 2) ? aBounds.second.y : aBounds.first.y, (corner & 4) ? aBounds.second.z : aBounds.first.z }));
+            });
             if (bounds)
                 iViewport.frame((bounds->first + bounds->second) / 2.0, std::max((bounds->second - bounds->first).magnitude() / 2.0, 1.0));
         }
@@ -1285,7 +1336,8 @@ namespace neogfx::DesignStudio
             iModel = model;
             if (iModel->active_scene() == scene_graph::invalid_index)
                 iModel->add_scene("scene", {});
-            iViewport.set_graph(std::static_pointer_cast<scene_graph::i_scene_graph>(iModel));
+            iDisplay = nullptr;
+            update_display(true);
             iViewport.set_lighting(true);
             apply_editor_component();
             restore_camera();
@@ -1402,6 +1454,7 @@ namespace neogfx::DesignStudio
             iAddSpawn.set_tool_tip_text("Add a spawn point"_t);
             iAddLight.set_tool_tip_text("Add a point light"_t);
             iAddEmpty.set_tool_tip_text("Add an empty node"_t);
+            iAddModel.set_tool_tip_text("Add a model (a node referring to a .gltf or .glb file)"_t);
             iDuplicate.set_tool_tip_text("Duplicate (Ctrl+D)"_t);
             iDelete.set_tool_tip_text("Delete (Delete)"_t);
             iCollapseAll.set_tool_tip_text("Collapse the hierarchy"_t);
@@ -1428,6 +1481,7 @@ namespace neogfx::DesignStudio
             iToolbar.add_action(iAddSpawn);
             iToolbar.add_action(iAddLight);
             iToolbar.add_action(iAddEmpty);
+            iToolbar.add_action(iAddModel);
             iToolbar.add_separator();
             iToolbar.add_action(iDuplicate);
             iToolbar.add_action(iDelete);
@@ -1460,6 +1514,7 @@ namespace neogfx::DesignStudio
             iSink += iAddSpawn.triggered([this]() { add_marker("spawn point", "\"spawn_point\":{}"); });
             iSink += iAddLight.triggered([this]() { add_light(); });
             iSink += iAddEmpty.triggered([this]() { add_marker("node", {}); });
+            iSink += iAddModel.triggered([this]() { add_models(); });
             iSink += iDuplicate.triggered([this]() { duplicate(); });
             iSink += iDelete.triggered([this]() { remove_selection(); });
             iSink += iCollapseAll.triggered([this]() { collapse_hierarchy(); });
@@ -1562,6 +1617,39 @@ namespace neogfx::DesignStudio
                 iModel->light(iModel->node(*iSelection).light()).set_intensity(iLightIntensity.value());
                 end_change(false);
             });
+            // (the selection's "collider" game components: see game_scene::level)
+            iSink += iColliderMesh.Toggled([this]()
+            {
+                if (iUpdatingInspector || iSelected.empty())
+                    return;
+                begin_change();
+                bool const collider = iColliderMesh.is_checked();
+                for (auto const n : iSelected)
+                    iModel->node(n).set_extensions(string{ game::with_scene_component(iModel->node(n).extensions().to_std_string(), "collider", collider) });
+                end_change(false);
+                update_inspector();
+                update_selection_info();
+            });
+            // (the selection's models' own colliders: see game::model_component)
+            iSink += iColliderModel.Toggled([this]()
+            {
+                if (iUpdatingInspector || iSelected.empty())
+                    return;
+                begin_change();
+                bool const colliders = iColliderModel.is_checked();
+                for (auto const n : iSelected)
+                {
+                    auto const reference = game::find_scene_component(iModel->node(n), game::model_component);
+                    if (!reference || !model_has_colliders(n))
+                        continue;
+                    auto const properties = "{\"uri\":" + game::to_json_string(reference->text("uri")) + (colliders ? "" : ",\"colliders\":false") + "}";
+                    auto extensions = game::with_scene_component(iModel->node(n).extensions().to_std_string(), game::model_component, false);
+                    iModel->node(n).set_extensions(string{ game::with_scene_component(extensions, game::model_component, true, properties) });
+                }
+                // (structural: the models are read again, with or without their colliders)
+                end_change(true);
+                update_inspector();
+            });
             iSink += iApplyComponents.Clicked([this]() { apply_components(); });
         }
         void init_hierarchy()
@@ -1620,6 +1708,7 @@ namespace neogfx::DesignStudio
             if (!iDrag)
                 iInChange = false;
             modified();
+            update_display(aStructural);
             if (aStructural)
                 rebuild_hierarchy();
             update_actions();
@@ -1630,11 +1719,67 @@ namespace neogfx::DesignStudio
             if (iSelection && *iSelection >= iModel->node_count())
                 iSelection = std::nullopt;
             std::erase_if(iSelected, [&](node_index n) { return n >= iModel->node_count(); });
+            update_display(true);
             iViewport.rebuild();
             rebuild_hierarchy();
             modified();
             update_actions();
             select(iSelection, iSelected, true);
+        }
+        // The viewport's graph: the scene itself or, if it refers to models (see game::model_component), a copy with them; made 
+        // again when the scene's structure (or its components, e.g. a reference) changes, else kept in step: its nodes' 
+        // transformations and lights copied.
+        void update_display(bool aStructural)
+        {
+            if (aStructural || !iDisplay)
+            {
+                std::shared_ptr<scene_graph::scene_graph_3d> display = iModel;
+                iDisplayFirst = iModel->node_count();
+                iDisplayOwners.clear();
+                iModelsWithColliders.clear();
+                if (!game::nodes_with_scene_component(*iModel, game::model_component).empty())
+                {
+                    display = std::make_shared<scene_graph::scene_graph_3d>(*iModel);
+                    std::vector<std::string> warnings;
+                    iDisplayOwners = game::resolve_model_references(*display, std::filesystem::path{ iPath }.parent_path(), &warnings, &iModelCache, 
+                        &iModelsWithColliders);
+                    if (!warnings.empty())
+                        status_bar().set_message(string{ warnings.back() });
+                }
+                if (display != iDisplay)
+                {
+                    iDisplay = display;
+                    iViewport.set_graph(std::static_pointer_cast<scene_graph::i_scene_graph>(iDisplay));
+                }
+                return;
+            }
+            if (iDisplay == iModel)
+                return;
+            for (node_index n = 0u; n < iModel->node_count() && n < iDisplayFirst; ++n)
+                iDisplay->node(n).set_trs(scene_editing::node_trs(iModel->node(n)));
+            for (scene_graph::index l = 0u; l < iModel->light_count() && l < iDisplay->light_count(); ++l)
+                iDisplay->light(l).set_intensity(iModel->light(l).intensity());
+        }
+        // does a node refer to a model with colliders of its own (as last read: see update_display)?
+        bool model_has_colliders(node_index aNode) const
+        {
+            return std::find(iModelsWithColliders.begin(), iModelsWithColliders.end(), aNode) != iModelsWithColliders.end();
+        }
+        // the meshes the models referred to are shown with (see update_display): each's referring node, world transformation 
+        // and (local) bounds
+        void for_each_model_mesh(std::function<void(node_index, mat44 const&, std::pair<vec3, vec3> const&)> const& aFunction) const
+        {
+            if (!iDisplay || iDisplay == iModel || iDisplayOwners.empty())
+                return;
+            auto const world = scene_graph::world_transformations(*iDisplay, iDisplay->active_scene());
+            for (std::size_t i = 0u; i < iDisplayOwners.size(); ++i)
+            {
+                auto const n = static_cast<node_index>(iDisplayFirst + i);
+                if (n >= world.size() || !world[n] || !iDisplay->node(n).has_mesh())
+                    continue;
+                if (auto const bounds = scene_editing::mesh_bounds(*iDisplay, iDisplay->node(n).mesh()))
+                    aFunction(iDisplayOwners[i], *world[n], *bounds);
+            }
         }
         void modified()
         {
@@ -1856,6 +2001,7 @@ namespace neogfx::DesignStudio
                     box.enable(selected);
             iComponents.enable(selected);
             iApplyComponents.enable(selected);
+            iColliderMesh.enable(selected);
             if (selected)
             {
                 auto const& node = iModel->node(*iSelection);
@@ -1874,6 +2020,12 @@ namespace neogfx::DesignStudio
                 iLightIntensity.enable(light);
                 iLightIntensity.set_value(light ? iModel->light(node.light()).intensity() : 0.0, false);
                 iComponents.set_text(string{ pretty_json(node.extensions().to_std_string()) });
+                iColliderMesh.set_checked(game::find_scene_component(node, "collider").has_value());
+                // (a model's own colliders: only if it has some)
+                auto const reference = game::find_scene_component(node, game::model_component);
+                bool const modelColliders = reference && model_has_colliders(*iSelection);
+                iColliderModel.enable(modelColliders);
+                iColliderModel.set_checked(modelColliders && reference->boolean("colliders", true));
             }
             else
             {
@@ -1883,6 +2035,9 @@ namespace neogfx::DesignStudio
                         box.text_box().set_text(string{});
                 iLightIntensity.enable(false);
                 iComponents.set_text(string{});
+                iColliderMesh.set_checked(false);
+                iColliderModel.enable(false);
+                iColliderModel.set_checked(false);
             }
             update_actions();
             iUpdatingInspector = false;
@@ -1925,7 +2080,8 @@ namespace neogfx::DesignStudio
             }
             begin_change();
             iModel->node(*iSelection).set_extensions(string{ text });
-            end_change(false);
+            // (structural: a component may refer to a model (see update_display))
+            end_change(true);
             status_bar().set_message("Game components applied"_t);
             iViewport.update();
         }
@@ -1999,6 +2155,21 @@ namespace neogfx::DesignStudio
                 if (distance && (!nearest || *distance < nearest->first))
                     nearest.emplace(*distance, n);
             }
+            // (the models referred to: picking their referring nodes)
+            for_each_model_mesh([&](node_index aOwner, mat44 const& aWorld, std::pair<vec3, vec3> const& aBounds)
+            {
+                auto const inverse = scene_editing::inverse(aWorld);
+                if (!inverse)
+                    return;
+                auto const localOrigin = scene_editing::transform_point(*inverse, ray->first);
+                auto const localDirection = scene_editing::transform_direction(*inverse, ray->second);
+                if (auto const t = scene_editing::ray_box(localOrigin, localDirection, aBounds.first, aBounds.second))
+                {
+                    auto const distance = (scene_editing::transform_point(aWorld, localOrigin + localDirection * *t) - ray->first).magnitude();
+                    if (!nearest || distance < nearest->first)
+                        nearest.emplace(distance, aOwner);
+                }
+            });
             if (nearest)
                 return nearest->second;
             return {};
@@ -2181,6 +2352,7 @@ namespace neogfx::DesignStudio
                     if (iSelected[i] != *iSelection && is_root(iSelected[i]))
                         iModel->node(iSelected[i]).set_trs(others(iSelected[i], i));
             update_inspector_transform();
+            update_display(false);
             iViewport.update();
         }
         void left_released()
@@ -2316,7 +2488,33 @@ namespace neogfx::DesignStudio
                     }
                 }
             }
-            // the selection's boxes
+            // the selection's boxes (a selected node referring to a model: one around the model, in the world's axes)
+            std::map<node_index, std::pair<vec3, vec3>> modelBounds;
+            for_each_model_mesh([&](node_index aOwner, mat44 const& aWorld, std::pair<vec3, vec3> const& aBounds)
+            {
+                if (!std::any_of(iSelected.begin(), iSelected.end(), [&](node_index s) { return is_self_or_descendant(aOwner, s); }))
+                    return;
+                for (int corner = 0; corner < 8; ++corner)
+                {
+                    auto const point = scene_editing::transform_point(aWorld, vec3{ (corner & 1) ? aBounds.second.x : aBounds.first.x,
+                        (corner & 2) ? aBounds.second.y : aBounds.first.y, (corner & 4) ? aBounds.second.z : aBounds.first.z });
+                    auto [existing, added] = modelBounds.try_emplace(aOwner, point, point);
+                    for (std::uint32_t a = 0u; a < 3u; ++a)
+                    {
+                        existing->second.first[a] = std::min(existing->second.first[a], point[a]);
+                        existing->second.second[a] = std::max(existing->second.second[a], point[a]);
+                    }
+                }
+            });
+            for (auto const& [owner, box] : modelBounds)
+            {
+                vec3 corners[8];
+                for (int c = 0; c < 8; ++c)
+                    corners[c] = vec3{ (c & 1) ? box.second.x : box.first.x, (c & 2) ? box.second.y : box.first.y, (c & 4) ? box.second.z : box.first.z };
+                static constexpr int sEdges[12][2] = { {0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7},{0,4},{1,5},{2,6},{3,7} };
+                for (auto const& edge : sEdges)
+                    world_line(corners[edge[0]], corners[edge[1]], pen{ selectionColor, 2.0 });
+            }
             for (auto const s : iSelected)
             {
                 if (s >= world.size() || !world[s] || !iModel->node(s).has_mesh())
@@ -2361,6 +2559,13 @@ namespace neogfx::DesignStudio
         // gone when the editor is closed)
         std::optional<editor_panels::location> iPanels;
         std::shared_ptr<scene_graph::scene_graph_3d> iModel;
+        // what the viewport shows: the scene, else (if it refers to models: see game::model_component) a copy with them (see 
+        // update_display)
+        std::shared_ptr<scene_graph::scene_graph_3d> iDisplay;
+        node_index iDisplayFirst = 0u;          ///< (iDisplay's first node of the models')
+        std::vector<node_index> iDisplayOwners; ///< (the node referring to each of iDisplay's nodes from iDisplayFirst on)
+        std::vector<node_index> iModelsWithColliders;   ///< (the nodes referring to models that have colliders of their own)
+        game::model_cache iModelCache;
         std::vector<scene_graph::scene_graph_3d> iUndo_;
         std::vector<scene_graph::scene_graph_3d> iRedo_;
         bool iInChange = false;
@@ -2398,6 +2603,9 @@ namespace neogfx::DesignStudio
         horizontal_layout iLightRow;
         label iLightLabel;
         double_spin_box iLightIntensity;
+        group_box iColliderGroup;
+        check_box iColliderMesh;    ///< (the node's "collider" component: its mesh, else its descendants' (e.g. a model's))
+        check_box iColliderModel;   ///< (a model's own colliders: its "model" component's "colliders")
         label iComponentsLabel;
         text_edit iComponents;
         push_button iApplyComponents;
@@ -2416,6 +2624,7 @@ namespace neogfx::DesignStudio
         neogfx::action iAddSpawn;
         neogfx::action iAddLight;
         neogfx::action iAddEmpty;
+        neogfx::action iAddModel;
         neogfx::action iDuplicate;
         neogfx::action iDelete;
         neogfx::action iCollapseAll;

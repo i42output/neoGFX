@@ -188,6 +188,143 @@ int main()
             foundOther = true;
     CHECK(foundOther);
 
+    // collider shapes
+    {
+        auto const turn = [](vec3 const& aAxis, double aRadians)
+        {
+            auto const h = std::sin(aRadians / 2.0);
+            return vec4{ aAxis.x * h, aAxis.y * h, aAxis.z * h, std::cos(aRadians / 2.0) };
+        };
+        auto const collider = [](std::string const& aProperties)
+        {
+            return neolib::string{ R"({"NEOGFX_game":{"components":{"collider":)" + aProperties + "}}}" };
+        };
+        auto const quarter = std::numbers::pi / 4.0;
+        auto shapes = std::make_shared<sg::scene_graph_3d>();
+        auto& h = *shapes;
+        std::vector<sg::index> roots;
+        auto const add = [&](std::string const& aName, vec3 const& aPosition, vec4 const& aRotation, sg::index aMesh, std::string const& aCollider)
+        {
+            auto const node = h.add_node(aName, aPosition, aRotation, vec3{ 1.0, 1.0, 1.0 }, sg::invalid_index, aMesh);
+            h.node(node).set_extensions(collider(aCollider));
+            roots.push_back(node);
+        };
+        vec4 const none{ 0.0, 0.0, 0.0, 1.0 };
+        auto const floorMesh = h.add_box(vec3{ 40.0, 1.0, 40.0 }, neogfx::color::Gray, "floor");
+        auto const cube = h.add_box(vec3{ 1.0, 1.0, 1.0 }, neogfx::color::Brown, "cube");
+        add("floor", vec3{ 0.0, -0.5, 0.0 }, none, floorMesh, "{}");
+        add("sphere", vec3{ 0.0, 1.0, 0.0 }, none, sg::invalid_index, R"({"shape":"sphere","radius":1})");
+        add("capsule", vec3{ 0.0, 1.5, 6.0 }, none, sg::invalid_index, R"({"shape":"capsule","radius":0.5,"height":2})");
+        add("cylinder", vec3{ 0.0, 0.5, -6.0 }, turn(vec3{ 0.0, 0.0, 1.0 }, std::numbers::pi / 2.0), sg::invalid_index, R"({"shape":"cylinder","radius":0.5,"height":4})");
+        add("wall", vec3{ -8.0, 0.0, 0.0 }, turn(vec3{ 0.0, 0.0, 1.0 }, -std::numbers::pi / 2.0), sg::invalid_index, R"({"shape":"plane","doubleSided":true})");
+        add("panel", vec3{ -4.0, 2.0, -6.0 }, none, sg::invalid_index, R"({"shape":"plane","size":[2,2]})");
+        add("turned", vec3{ -4.0, 0.5, 6.0 }, turn(vec3{ 0.0, 1.0, 0.0 }, quarter), cube, "{}");
+        add("convex", vec3{ 8.0, 0.5, 6.0 }, turn(vec3{ 0.0, 1.0, 0.0 }, quarter), cube, R"({"shape":"convex"})");
+        add("mesh", vec3{ 8.0, 0.5, -6.0 }, turn(vec3{ 0.0, 1.0, 0.0 }, quarter), sg::invalid_index, R"({"shape":"mesh","mesh":1})");
+        h.add_scene("shapes", roots);
+        auto const shapesPath = (std::filesystem::temp_directory_path() / "game_scene_shapes.glb").string();
+        neogfx::file::gltf::write(h, shapesPath);
+        neogames::scene::level shapeLevel{ shapesPath };
+        for (auto const& w : shapeLevel.warnings())
+            std::printf("warning: %s\n", w.c_str());
+        CHECK(shapeLevel.solids().size() == 9u && shapeLevel.shapes().size() == 9u);
+        // (the infinite wall doesn't stretch the level's bounds)
+        CHECK(shapeLevel.bounds().min.x > -21.0 && shapeLevel.bounds().max.x < 21.0);
+        auto const hits = [&](vec3 const& aOrigin, vec3 const& aDirection, char const* aNode, double aDistance)
+        {
+            auto const result = shapeLevel.raycast(aOrigin, aDirection, 100.0);
+            bool const ok = result && shapeLevel.solids()[result->solid].node == aNode && close_to(result->distance, aDistance, 1e-3);
+            if (!ok)
+                std::printf("ray (%.2f %.2f %.2f): %s %.4f (expected %s %.4f)\n", aOrigin.x, aOrigin.y, aOrigin.z,
+                    result ? shapeLevel.solids()[result->solid].node.c_str() : "nothing", result ? result->distance : 0.0, aNode, aDistance);
+            return ok;
+        };
+        double const diagonal = std::sqrt(0.5);
+        // sphere: its side, and past its box's corner (where its box would be hit)
+        CHECK(hits(vec3{ -5.0, 1.0, 0.0 }, vec3{ 1.0, 0.0, 0.0 }, "sphere", 4.0));
+        CHECK(hits(vec3{ 0.8, 5.0, 0.8 }, vec3{ 0.0, -1.0, 0.0 }, "floor", 5.0));
+        CHECK(shapeLevel.clear(neogames::scene::box{ vec3{ 0.72, 1.72, 0.72 }, vec3{ 1.0, 2.0, 1.0 }, {} }));
+        CHECK(!shapeLevel.clear(neogames::scene::box{ vec3{ 0.5, 1.5, 0.5 }, vec3{ 1.0, 2.0, 1.0 }, {} }));
+        // capsule: its top (y 3), and beside it
+        CHECK(hits(vec3{ 0.0, 5.0, 6.0 }, vec3{ 0.0, -1.0, 0.0 }, "capsule", 2.0));
+        CHECK(hits(vec3{ 0.45, 5.0, 6.45 }, vec3{ 0.0, -1.0, 0.0 }, "floor", 5.0));
+        // cylinder lying along x (x -2 to 2): its top (y 1), and past its end
+        CHECK(hits(vec3{ 1.5, 5.0, -6.0 }, vec3{ 0.0, -1.0, 0.0 }, "cylinder", 4.0));
+        CHECK(hits(vec3{ 2.2, 5.0, -6.0 }, vec3{ 0.0, -1.0, 0.0 }, "floor", 5.0));
+        // the infinite wall at x -8, from either side
+        CHECK(hits(vec3{ -6.0, 1.0, 30.0 }, vec3{ -1.0, 0.0, 0.0 }, "wall", 2.0));
+        CHECK(hits(vec3{ -10.0, 1.0, 0.0 }, vec3{ 1.0, 0.0, 0.0 }, "wall", 2.0));
+        // the finite plane at y 2 (x -5 to -3)
+        CHECK(hits(vec3{ -4.0, 5.0, -6.0 }, vec3{ 0.0, -1.0, 0.0 }, "panel", 3.0));
+        CHECK(hits(vec3{ -2.9, 5.0, -6.0 }, vec3{ 0.0, -1.0, 0.0 }, "floor", 5.0));
+        // a mesh turned 45 degrees (its default collider, its convex hull and its triangles): the side of the diamond, not its
+        // box's
+        double const side = 6.0 - (diagonal - 0.6);
+        CHECK(hits(vec3{ -3.4, 0.5, 0.0 }, vec3{ 0.0, 0.0, 1.0 }, "turned", side));
+        CHECK(hits(vec3{ 8.6, 0.5, 0.0 }, vec3{ 0.0, 0.0, 1.0 }, "convex", side));
+        CHECK(hits(vec3{ 8.6, 0.5, 0.0 }, vec3{ 0.0, 0.0, -1.0 }, "mesh", side));
+        // movement: landing on the sphere off its top (where its box's top is 2), and stopping at the infinite wall
+        bool landed = false;
+        auto at = shapeLevel.move(vec3{ 1.2, 5.0, 0.0 }, vec3{ 0.0, -5.0, 0.0 }, 0.4, 1.8, 0.35, landed);
+        CHECK(landed);
+        CHECK(close_to(at.y, 1.0 + std::sqrt(1.0 - 0.8 * 0.8), 1e-3));
+        at = shapeLevel.move(vec3{ -6.0, 0.0, 30.0 }, vec3{ -5.0, 0.0, 0.0 }, 0.4, 1.8, 0.35, landed);
+        CHECK(close_to(at.x, -7.6, 1e-3));
+    }
+
+    // physics extensions' colliders (as glTF files give them) become collider components
+    {
+        sg::scene_graph_3d p;
+        auto const mesh = p.add_box(vec3{ 1.0, 1.0, 1.0 }, neogfx::color::Gray, "cube");
+        auto const khrShape = p.add_node("khr shape", vec3{}, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 });
+        p.node(khrShape).set_extensions(neolib::string{ R"({"KHR_physics_rigid_bodies":{"collider":{"geometry":{"shape":0}}}})" });
+        auto const khrHull = p.add_node("khr hull", vec3{}, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 }, sg::invalid_index, mesh);
+        p.node(khrHull).set_extensions(neolib::string{ R"({"KHR_physics_rigid_bodies":{"collider":{"geometry":{"mesh":0,"convexHull":true}}}})" });
+        auto const omiPlane = p.add_node("omi trimesh", vec3{}, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 });
+        p.node(omiPlane).set_extensions(neolib::string{ R"({"OMI_physics_body":{"collider":{"shape":1}}})" });
+        auto const omiSphere = p.add_node("omi sphere", vec3{}, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 });
+        p.node(omiSphere).set_extensions(neolib::string{ R"({"OMI_physics_body":{"collider":{"shape":0}}})" });
+        std::string const document = R"({"KHR_implicit_shapes":{"shapes":[{"type":"capsule","capsule":{"height":2,"radiusTop":0.3,"radiusBottom":0.5}}]},)"
+            R"("OMI_physics_shape":{"shapes":[{"type":"sphere","sphere":{"radius":0.25}},{"type":"trimesh","trimesh":{"mesh":0}}]}})";
+        CHECK(neogfx::game::apply_physics_colliders(p, document) == 4u);
+        auto const component = [&](sg::index aNode) { return neogfx::game::find_scene_component(p.node(aNode), "collider"); };
+        auto c = component(khrShape);
+        CHECK(c && c->text("shape") == "capsule" && close_to(c->number("radius"), 0.5) && close_to(c->number("height"), 2.0));
+        c = component(khrHull);
+        CHECK(c && c->text("shape") == "convex" && close_to(c->number("mesh", -1.0), 0.0));
+        c = component(omiPlane);
+        CHECK(c && c->text("shape") == "mesh" && close_to(c->number("mesh", -1.0), 0.0));
+        c = component(omiSphere);
+        CHECK(c && c->text("shape") == "sphere" && close_to(c->number("radius"), 0.25));
+    }
+
+    // a model referred to: its mesh collider's mesh is its own (not the level's mesh of that index)
+    {
+        auto const folder = std::filesystem::temp_directory_path() / "game_scene_model_test";
+        std::filesystem::create_directories(folder);
+        sg::scene_graph_3d m;
+        auto const cube = m.add_box(vec3{ 1.0, 1.0, 1.0 }, neogfx::color::Brown, "cube");
+        double const h = std::sin(std::numbers::pi / 8.0), k = std::cos(std::numbers::pi / 8.0);
+        auto const block = m.add_node("block", vec3{}, vec4{ 0.0, h, 0.0, k }, vec3{ 1.0, 1.0, 1.0 }, sg::invalid_index, cube);
+        m.node(block).set_extensions(neolib::string{ R"({"NEOGFX_game":{"components":{"collider":{"shape":"mesh","mesh":0}}}})" });
+        m.add_scene("model", { block });
+        neogfx::file::gltf::write(m, (folder / "block.glb").string());
+        sg::scene_graph_3d l;
+        auto const floorMesh = l.add_box(vec3{ 40.0, 1.0, 40.0 }, neogfx::color::Gray, "floor");
+        auto const floorNode = l.add_node("floor", vec3{ 0.0, -0.5, 0.0 }, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 }, sg::invalid_index, floorMesh);
+        l.node(floorNode).set_extensions(neolib::string{ R"({"NEOGFX_game":{"components":{"collider":{}}}})" });
+        auto const reference = l.add_node("reference", vec3{ 0.0, 0.5, 10.0 }, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 });
+        l.node(reference).set_extensions(neolib::string{ R"({"NEOGFX_game":{"components":{"model":{"uri":"block.glb"}}}})" });
+        l.add_scene("level", { floorNode, reference });
+        auto const levelPath = (folder / "level.glb").string();
+        neogfx::file::gltf::write(l, levelPath);
+        neogames::scene::level modelLevel{ levelPath };
+        for (auto const& w : modelLevel.warnings())
+            std::printf("warning: %s\n", w.c_str());
+        auto const hit = modelLevel.raycast(vec3{ 0.6, 0.5, 5.0 }, vec3{ 0.0, 0.0, 1.0 }, 100.0);
+        CHECK(hit && close_to(hit->distance, 5.0 - (std::sqrt(0.5) - 0.6), 1e-3));
+    }
+
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;
 }

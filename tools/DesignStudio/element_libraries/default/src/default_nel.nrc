@@ -80,6 +80,7 @@
         file: resources/scene_editor/spawn_point.svg?themable=true
         file: resources/scene_editor/light.svg?themable=true
         file: resources/scene_editor/empty.svg?themable=true
+        file: resources/scene_editor/model.svg?themable=true
         file: resources/scene_editor/duplicate.svg?themable=true
         file: resources/scene_editor/delete.svg?themable=true
         file: resources/scene_editor/collapse_all.svg?themable=true
