@@ -68,6 +68,7 @@
         file: resources/scene_editor/save.svg?themable=true
         file: resources/scene_editor/undo.svg?themable=true
         file: resources/scene_editor/redo.svg?themable=true
+        file: resources/scene_editor/revert.svg?themable=true
         file: resources/scene_editor/select.svg?themable=true
         file: resources/scene_editor/move.svg?themable=true
         file: resources/scene_editor/rotate.svg?themable=true

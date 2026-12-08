@@ -166,6 +166,8 @@ namespace neogfx::DesignStudio
 
     void default_element_library::ide_ready(i_ide& aIde)
     {
+        // (where scene editors put their hierarchies and inspectors: see scene_editor)
+        scene_editor_ide() = &aIde;
         // The Scene menu (enabled while there is an active project): New Scene writes a scene (a glTF file) and opens it, Open Scene opens
         // scenes beside the project (they aren't part of it: see i_project::open_element), Add Scene adds them to it; each is edited in a
         // scene editor, a nested window on the IDE's workspace (as a script is)

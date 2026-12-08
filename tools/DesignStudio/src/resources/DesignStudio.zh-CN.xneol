@@ -238,6 +238,10 @@
 		<target>引发了异常</target>
 	</text>
 	<text>
+		<source>Explorer</source>
+		<target>资源管理器</target>
+	</text>
+	<text>
 		<source>File not found</source>
 		<target>找不到文件</target>
 	</text>
@@ -504,6 +508,10 @@
 	<text>
 		<source>Reset the node graph to its automatic layout</source>
 		<target>将节点图重置为自动布局</target>
+	</text>
+	<text>
+		<source>Revert</source>
+		<target>还原</target>
 	</text>
 	<text>
 		<source>Rotate</source>

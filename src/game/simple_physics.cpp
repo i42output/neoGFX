@@ -169,7 +169,7 @@ namespace neogfx::game
                 {
                     std::vector<contact> contacts;
                     {
-                        std::scoped_lock lock{ iContactsMutex };
+                        std::scoped_lock lock2{ iContactsMutex };
                         contacts.swap(iContacts);
                     }
                     respond(contacts);

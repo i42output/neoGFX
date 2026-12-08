@@ -520,6 +520,17 @@ namespace hover_racer
         // by race_view::time_of_day
         std::array<palette const*, 4> const sPalettes{ &sMorning, &sDay, &sEvening, &sNight };
         std::array<char const*, 4> const sTimeNames{ "MORNING", "NOON", "EVENING", "NIGHT" };
+        // by race_view::physics_model
+        std::array<char const*, 6> const sPhysicsNames{ "HOVER RACER", "NEOGFX", "JOLT", "BULLET", "PHYSX", "BOX3D" };
+        std::array<char const*, 6> const sPhysicsDescriptions
+        {
+            "the race's own track relative integration",
+            "crafts are neoGFX rigid bodies: simple_physics_3d, collision_detector_3d",
+            "crafts are Jolt Physics rigid bodies (jolt_physics_3d): it moves them and resolves their collisions",
+            "crafts are Bullet rigid bodies (bullet_physics_3d): it moves them and resolves their collisions",
+            "crafts are NVIDIA PhysX rigid bodies (physx_physics_3d): it moves them and resolves their collisions",
+            "crafts are Box3D rigid bodies (box3d_physics_3d): it moves them and resolves their collisions"
+        };
 
         std::string format_time(scalar aSeconds)
         {
@@ -560,7 +571,6 @@ namespace hover_racer
 
         build_scene();
 
-        iNeoGfxPhysics = std::make_unique<neogfx_physics>();
         // the menu, over a demo race
         start_demo();
 
@@ -1344,7 +1354,12 @@ namespace hover_racer
             set_shadow_mode(static_cast<shadow_mode>(aLeft ? (current + count - 1) % count : (current + 1) % count));
         }
         else if (iMenuSelection == 3 && (aLeft || aRight || aSelect))
-            set_physics_model(iPhysicsModel == physics_model::HoverRacer ? physics_model::NeoGfx : physics_model::HoverRacer);
+        {
+            auto const models = physics_models();
+            auto const count = models.size();
+            auto const current = static_cast<std::size_t>(std::distance(models.begin(), std::find(models.begin(), models.end(), iPhysicsModel)) % count);
+            set_physics_model(models[aLeft ? (current + count - 1) % count : (current + 1) % count]);
+        }
         else if (iMenuSelection == 4)
         {
             if (aLeft)
@@ -1390,11 +1405,26 @@ namespace hover_racer
         iPaused = false;
     }
 
+    std::vector<race_view::physics_model> race_view::physics_models()
+    {
+        std::vector<physics_model> result{ physics_model::HoverRacer };
+        for (auto engine : neogfx_physics::available())
+            result.push_back(static_cast<physics_model>(static_cast<std::size_t>(engine) + 1u));
+        return result;
+    }
+
     void race_view::set_physics_model(physics_model aModel)
     {
+        if (aModel == iPhysicsModel)
+            return;
         iPhysicsModel = aModel;
         // (the race, or the demo, carries on with the new physics)
-        iRace.set_integrator(aModel == physics_model::NeoGfx ? static_cast<race::i_integrator*>(iNeoGfxPhysics.get()) : nullptr);
+        iRace.set_integrator(nullptr);
+        iPhysics.reset();
+        if (aModel == physics_model::HoverRacer)
+            return;
+        iPhysics = std::make_unique<neogfx_physics>(static_cast<neogfx_physics::engine>(static_cast<std::size_t>(aModel) - 1u));
+        iRace.set_integrator(iPhysics.get());
     }
 
     void race_view::set_shadow_mode(shadow_mode aMode)
@@ -1679,7 +1709,7 @@ namespace hover_racer
         }
         if (iPaused)
             text("PAUSED", *iHugeFont, hudColor, w / 2.0, h * 0.45, align::Centre);
-        text(iPhysicsModel == physics_model::NeoGfx ? "NEOGFX PHYSICS" : "HOVER RACER PHYSICS", *iSmallFont, ng::color{ 0x80, 0x90, 0xB0 }, w / 2.0, margin, align::Centre);
+        text(std::string{ sPhysicsNames[static_cast<std::size_t>(iPhysicsModel)] } + " PHYSICS", *iSmallFont, ng::color{ 0x80, 0x90, 0xB0 }, w / 2.0, margin, align::Centre);
     }
 
     void race_view::paint_menu(ng::i_graphics_context& aGc) const
@@ -1703,7 +1733,7 @@ namespace hover_racer
         auto const subtitleY = h * 0.70 - titleHeight * 0.45;
         text(iScreen == screen::Settings ? "SETTINGS" : iSuspended ? "PAUSED" : "a neoGFX example", *iFont, dim, subtitleY);
 
-        auto const physicsName = std::string{ iPhysicsModel == physics_model::NeoGfx ? "NEOGFX" : "HOVER RACER" };
+        auto const physicsName = std::string{ sPhysicsNames[static_cast<std::size_t>(iPhysicsModel)] };
         auto const shadowsName = std::string{ iShadowMode == shadow_mode::Off ? "OFF" : iShadowMode == shadow_mode::Scene ? "SCENE" :
             iShadowMode == shadow_mode::Cascaded ? "CASCADED" : "CAMERA" };
         bool const reversedDepth = ng::service<ng::i_rendering_engine>().scene_depth() == ng::scene_depth::Reversed;
@@ -1761,9 +1791,7 @@ namespace hover_racer
                 "cascaded shadow maps: the nearest to the camera the sharpest" :
                 "one shadow map following the camera (to 120m)", *iSmallFont, dim, descriptionY);
         else if (iScreen == screen::Settings && iMenuSelection == 3)
-            text(iPhysicsModel == physics_model::NeoGfx ?
-                "crafts are neoGFX rigid bodies: simple_physics_3d, collision_detector_3d" :
-                "the race's own track relative integration", *iSmallFont, dim, descriptionY);
+            text(sPhysicsDescriptions[static_cast<std::size_t>(iPhysicsModel)], *iSmallFont, dim, descriptionY);
         else if (iScreen == screen::Settings && iMenuSelection == 5)
             text(std::string{ reversedDepth ? "reversed depth (the far plane at 0)" : "standard depth (the far plane at 1)" } +
                 (floatDepth ? ", a 32-bit float depth buffer (more memory bandwidth)" : ", a 24-bit depth buffer") +

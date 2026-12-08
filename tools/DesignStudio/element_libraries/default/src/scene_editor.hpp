@@ -79,6 +79,7 @@
 #include <neogfx/tools/DesignStudio/i_element.hpp>
 #include <neogfx/tools/DesignStudio/i_element_library.hpp>
 #include <neogfx/tools/DesignStudio/i_project.hpp>
+#include <neogfx/tools/DesignStudio/i_ide.hpp>
 #include <neogfx/tools/DesignStudio/scene_template.hpp>
 
 namespace neogfx::DesignStudio
@@ -925,6 +926,27 @@ namespace neogfx::DesignStudio
     // (it scrolls what the box is in); locked, the wheel steps it, and its steps (by the wheel, its step buttons or its arrow
     // keys) step the other locked boxes of its row (see scene_editor::init_inspector) as much, so that, e.g., x, y and z can be
     // scaled together.
+    // the IDE (see default_element_library::ide_ready): the active scene editor's hierarchy and inspector are in its Explorer's and 
+    // Properties' Scene tabs (without one they are beside the editor's viewport)
+    inline i_ide*& scene_editor_ide()
+    {
+        static i_ide* sIde = nullptr;
+        return sIde;
+    }
+
+    // a layout's buttons not taking the focus when clicked (so not from a scene editor: only its text boxes do)
+    inline void set_buttons_no_focus(i_layout& aLayout)
+    {
+        for (layout_item_index i = 0u; i < aLayout.count(); ++i)
+        {
+            auto& item = aLayout.item_at(i);
+            if (item.is_layout())
+                set_buttons_no_focus(item.as_layout());
+            else if (item.is_widget() && dynamic_cast<i_button*>(&item.as_widget()) != nullptr)
+                item.as_widget().set_focus_policy(focus_policy::NoFocus);
+        }
+    }
+
     class inspector_spin_box : public double_spin_box
     {
     public:
@@ -939,6 +961,7 @@ namespace neogfx::DesignStudio
             text_box().parent_layout().add_at(1, iLock);
             iSink += iLock->Toggled([this]() { update_lock(); });
             update_lock();
+            set_buttons_no_focus(text_box().parent_layout());
         }
     public:
         bool wheel_locked() const
@@ -988,6 +1011,23 @@ namespace neogfx::DesignStudio
     class scene_editor : public window
     {
         typedef window base_type;
+    private:
+        // (the hierarchy's and inspector's layouts: the IDE's Scene tabs', else the editor's splitter's)
+        static i_layout& panel_layout(splitter& aSplitter, i_layout& (i_ide::*aLayout)())
+        {
+            return scene_editor_ide() ? (scene_editor_ide()->*aLayout)() : aSplitter.layout();
+        }
+        // (the open editors, with an IDE)
+        static std::vector<scene_editor*>& editors()
+        {
+            static std::vector<scene_editor*> sEditors;
+            return sEditors;
+        }
+        void show_panels(bool aShow)
+        {
+            iHierarchy.show(aShow);
+            iInspector.show(aShow);
+        }
         typedef scene_graph::index node_index;
         typedef basic_item_tree_model<node_index> hierarchy_model;
         typedef basic_item_presentation_model<hierarchy_model> hierarchy_presentation_model;
@@ -1014,9 +1054,9 @@ namespace neogfx::DesignStudio
             iPath{ aElement.id().to_std_string() },
             iToolbar{ client_layout() },
             iSplitter{ client_layout(), splitter_style::Horizontal | splitter_style::DrawGrip },
-            iHierarchy{ iSplitter.layout() },
+            iHierarchy{ panel_layout(iSplitter, &i_ide::scene_explorer_layout) },
             iViewport{ iSplitter.layout() },
-            iInspector{ iSplitter.layout() },
+            iInspector{ panel_layout(iSplitter, &i_ide::scene_properties_layout) },
             iInspectorLayout{ iInspector },
             iNameRow{ iInspectorLayout },
             iNameLabel{ iNameRow, "Name"_t },
@@ -1042,6 +1082,7 @@ namespace neogfx::DesignStudio
             iSave{ "Save"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/save.svg" },
             iUndo{ "Undo"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/undo.svg" },
             iRedo{ "Redo"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/redo.svg" },
+            iRevert{ "Revert"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/revert.svg" },
             iSelectTool{ "Select"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/select.svg" },
             iMoveTool{ "Move"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/move.svg" },
             iRotateTool{ "Rotate"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/rotate.svg" },
@@ -1092,7 +1133,7 @@ namespace neogfx::DesignStudio
             iInspector.set_weight(size{ 0.25, 1.0 });
             // the panes' widths as they were when the project's scene editors' panes were last resized (or one was last closed)
             iPanels = editor_panels::locate(aElement.project());
-            if (auto const widths = editor_panels::load(iPanels, "scene"); widths.size() == 3u)
+            if (auto const widths = editor_panels::load(iPanels, "scene"); widths.size() == 3u && !scene_editor_ide())
             {
                 iHierarchy.set_weight(size{ widths[0], 1.0 });
                 iViewport.set_weight(size{ widths[1], 1.0 });
@@ -1117,6 +1158,34 @@ namespace neogfx::DesignStudio
                 }
                 catch (...) {}
             });
+            // (with an IDE: the active editor's hierarchy and inspector are shown in its Scene tabs, and those tabs are shown, (see 
+            // main_window_ex::set_focused_widget for when they aren't); clicking them (other than their text boxes) leaves the focus 
+            // with the editor)
+            if (auto const ide = scene_editor_ide())
+            {
+                editors().push_back(this);
+                show_panels(false);
+                iHierarchy.set_size_policy(size_constraint::Expanding);
+                iInspector.set_size_policy(size_constraint::Expanding);
+                iSink += activated([this, ide]()
+                {
+                    for (auto* editor : editors())
+                        editor->show_panels(editor == this);
+                    ide->show_scene_tabs(true);
+                });
+                iSink += closed([this, ide]()
+                {
+                    show_panels(false);
+                    std::erase(editors(), this);
+                    if (editors().empty())
+                        ide->show_scene_tabs(false);
+                });
+            }
+            iHierarchy.set_focus_policy(focus_policy::NoFocus);
+            iColliderMesh.set_focus_policy(focus_policy::NoFocus);
+            iColliderModel.set_focus_policy(focus_policy::NoFocus);
+            iApplyComponents.set_focus_policy(focus_policy::NoFocus);
+            set_buttons_no_focus(iLightIntensity.text_box().parent_layout());
 
             load();
 
@@ -1333,6 +1402,35 @@ namespace neogfx::DesignStudio
             iRedo_.pop_back();
             restored();
         }
+        // the scene as last saved (its file), as a change (so it can be undone)
+        void revert()
+        {
+            if (!iModified || !std::filesystem::exists(iPath))
+                return;
+            try
+            {
+                neogfx::file::gltf file{ iPath };
+                scene_graph::scene_graph_3d saved{ scene_graph::scene_graph_model{ file.model() } };
+                for (auto const& warning : file.warnings())
+                    status_bar().set_message(string{ warning });
+                if (saved.active_scene() == scene_graph::invalid_index)
+                    saved.add_scene("scene", {});
+                iUndo_.push_back(*iModel);
+                if (iUndo_.size() > MaxUndo)
+                    iUndo_.erase(iUndo_.begin());
+                iRedo_.clear();
+                *iModel = std::move(saved);
+                restored();
+                // (as saved: not changed)
+                iModified = false;
+                update_title();
+                status_bar().set_message(string{ "Reverted to " + iPath });
+            }
+            catch (std::exception const& e)
+            {
+                service<i_surface_manager>().display_error_message("Revert Scene"_t, string{ e.what() });
+            }
+        }
         void frame_selection()
         {
             auto const world = scene_graph::world_transformations(*iModel, iModel->active_scene());
@@ -1412,6 +1510,8 @@ namespace neogfx::DesignStudio
         }
         void save_panel_widths()
         {
+            if (scene_editor_ide())
+                return;
             editor_panels::save(iPanels, "scene", { iHierarchy.extents().cx, iViewport.extents().cx, iInspector.extents().cx });
         }
         // the camera, as it was when this scene's editor was last closed (for each scene, kept as the panes' widths are), in place
@@ -1516,6 +1616,7 @@ namespace neogfx::DesignStudio
             iSave.set_tool_tip_text("Save (Ctrl+S)"_t);
             iUndo.set_tool_tip_text("Undo (Ctrl+Z)"_t);
             iRedo.set_tool_tip_text("Redo (Ctrl+Y)"_t);
+            iRevert.set_tool_tip_text("Revert to the scene as last saved (undoable)"_t);
             iSelectTool.set_tool_tip_text("Select (1)"_t);
             iMoveTool.set_tool_tip_text("Move (2)"_t);
             iRotateTool.set_tool_tip_text("Rotate (3)"_t);
@@ -1539,6 +1640,7 @@ namespace neogfx::DesignStudio
             iToolbar.add_separator();
             iToolbar.add_action(iUndo);
             iToolbar.add_action(iRedo);
+            iToolbar.add_action(iRevert);
             iToolbar.add_separator();
             iToolbar.add_action(iSelectTool);
             iToolbar.add_action(iMoveTool);
@@ -1561,6 +1663,7 @@ namespace neogfx::DesignStudio
             iSink += iSave.triggered([this]() { save(); });
             iSink += iUndo.triggered([this]() { undo(); });
             iSink += iRedo.triggered([this]() { redo(); });
+            iSink += iRevert.triggered([this]() { revert(); });
             auto choose = [this](tool aTool)
             {
                 iTool = aTool;
@@ -1883,6 +1986,8 @@ namespace neogfx::DesignStudio
         void update_title()
         {
             title_bar().set_title(string{ std::filesystem::path{ iPath }.filename().string() + (iModified ? " *" : "") });
+            // (revert: to a saved scene that has changed)
+            iRevert.enable(iModified && std::filesystem::exists(iPath));
         }
         void update_actions()
         {
@@ -2715,6 +2820,7 @@ namespace neogfx::DesignStudio
         neogfx::action iSave;
         neogfx::action iUndo;
         neogfx::action iRedo;
+        neogfx::action iRevert;
         neogfx::action iSelectTool;
         neogfx::action iMoveTool;
         neogfx::action iRotateTool;

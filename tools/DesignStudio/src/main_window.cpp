@@ -314,11 +314,18 @@ namespace neogfx::DesignStudio
         iProject{ ng::make_dockable<compact_tree_view>("Project"_t, ng::dock_area::Left, true, ng::frame_style::NoFrame) },
         iToolbox{ ng::make_dockable<ng::tree_view>("Toolbox"_t, ng::dock_area::Left, true, ng::frame_style::NoFrame) },
         iWorkflow{ ng::make_dockable<ng::list_view>("Workflow"_t, ng::dock_area::Left, true, ng::frame_style::NoFrame) },
-        iObjects{ ng::make_dockable<ng::table_view>("Object Explorer"_t, ng::dock_area::Right, true, ng::frame_style::NoFrame) },
-        iProperties{ ng::make_dockable<ng::tab_page_container<>>("Properties"_t, ng::dock_area::Right, false, ng::tab_container_style::TabAlignmentBottom) },
-        iPropertiesTab{ iProperties.docked_widget<ng::tab_page_container<>>(), "Properties"_t },
+        iObjects{ ng::make_dockable<ng::tab_page_container<>>("Explorer"_t, ng::dock_area::Right, false, ng::tab_container_style::TabAlignmentTop) },
+        iObjectsTab{ iObjects.docked_widget<ng::tab_page_container<>>(), "Object"_t },
+        iObjectsTabLayout{ iObjectsTab },
+        iObjectTable{ iObjectsTabLayout, true, ng::frame_style::NoFrame },
+        iSceneObjectsTab{ iObjects.docked_widget<ng::tab_page_container<>>(), "Scene"_t },
+        iSceneObjectsTabLayout{ iSceneObjectsTab },
+        iProperties{ ng::make_dockable<ng::tab_page_container<>>("Properties"_t, ng::dock_area::Right, false, ng::tab_container_style::TabAlignmentTop) },
+        iPropertiesTab{ iProperties.docked_widget<ng::tab_page_container<>>(), "Object"_t },
         iPropertiesTabLayout{ iPropertiesTab },
         iPropertyTable{ iPropertiesTabLayout, true, ng::frame_style::NoFrame },
+        iScenePropertiesTab{ iProperties.docked_widget<ng::tab_page_container<>>(), "Scene"_t },
+        iScenePropertiesTabLayout{ iScenePropertiesTab },
         iTranslationsTab{ iProperties.docked_widget<ng::tab_page_container<>>(), "Translations"_t },
         iTranslationsTabLayout{ iTranslationsTab },
         iTranslationLanguageLayout{ iTranslationsTabLayout },
@@ -605,7 +612,9 @@ namespace neogfx::DesignStudio
         iObjectPresentationModel.set_item_model(iObjectModel);
         iObjectPresentationModel.set_column_read_only(1u);
         iObjectPresentationModel.set_alternating_row_color(true);
-        auto& objectTree = iObjects.docked_widget<ng::table_view>();
+        iObjectsTabLayout.set_padding(ng::padding{});
+        iSceneObjectsTabLayout.set_padding(ng::padding{});
+        auto& objectTree = iObjectTable;
         objectTree.set_minimum_size(ng::size{ 128_dip, 128_dip });
         objectTree.set_selection_model(iObjectPresentationModel.selection_model());
         iObjectPresentationModel.selection_model().set_mode(ng::item_selection_mode::ExtendedSelection);
@@ -1012,6 +1021,7 @@ namespace neogfx::DesignStudio
         iPropertyPresentationModel.set_item_model(iPropertyModel);
         iPropertyPresentationModel.set_alternating_row_color(true);
         iPropertiesTabLayout.set_padding(ng::padding{});
+        iScenePropertiesTabLayout.set_padding(ng::padding{});
         auto& propertyTable = iPropertyTable;
         propertyTable.set_minimum_size(ng::size{ 128_dip, 128_dip });
         propertyTable.set_presentation_model(iPropertyPresentationModel);
@@ -1223,7 +1233,7 @@ namespace neogfx::DesignStudio
             if (!iPropertyColumnsDistributed)
                 iPropertyColumnsDistributed = distribute_columns(propertyTable, iPropertyColumnWidth, iPropertyColumnsResized, propertyColumnWidths, iSink);
             if (!iObjectColumnsDistributed)
-                iObjectColumnsDistributed = distribute_columns(iObjects.docked_widget<ng::table_view>(), iObjectColumnWidth, iObjectColumnsResized, objectColumnWidths, iSink);
+                iObjectColumnsDistributed = distribute_columns(iObjectTable, iObjectColumnWidth, iObjectColumnsResized, objectColumnWidths, iSink);
             if (!iTranslationColumnsDistributed)
                 iTranslationColumnsDistributed = distribute_columns(iTranslationTable, iTranslationColumnWidth, iTranslationColumnsResized, translationColumnWidths, iSink);
             if (iPropertiesNeedUpdate || (!iPropertyElement.valid() && iPropertyModel.rows() != 0u))
@@ -1523,7 +1533,7 @@ namespace neogfx::DesignStudio
     void main_window_ex::init_workspace(main_app& aApp)
     {
         auto& toolboxTree = iToolbox.docked_widget<ng::tree_view>();
-        auto& objectTree = iObjects.docked_widget<ng::table_view>();
+        auto& objectTree = iObjectTable;
 
         // an element dragged from Object Explorer (otherwise it is from the Toolbox or Workflow (which add it when it is dropped))
         auto object_explorer_element = [this](const ng::i_drag_drop_object& aObject) -> i_element*
@@ -2017,6 +2027,31 @@ namespace neogfx::DesignStudio
     i_widget& main_window_ex::workspace()
     {
         return iWorkspace.view_stack();
+    }
+
+    i_layout& main_window_ex::scene_explorer_layout()
+    {
+        return iSceneObjectsTabLayout;
+    }
+
+    i_layout& main_window_ex::scene_properties_layout()
+    {
+        return iScenePropertiesTabLayout;
+    }
+
+    void main_window_ex::show_scene_tabs(bool aScene)
+    {
+        (aScene ? iSceneObjectsTab : iObjectsTab).tab().select();
+        (aScene ? iScenePropertiesTab : iPropertiesTab).tab().select();
+    }
+
+    void main_window_ex::set_focused_widget(ng::i_widget& aWidget, ng::focus_reason aFocusReason)
+    {
+        // (focus going to the workspace (a design surface, or a window nested in it): the Explorer and Properties show the project's
+        // elements, unless (as the focus is given) it activates a scene editor, which shows its Scene tabs (see scene_editor))
+        if (aWidget.is_descendent_of(iWorkspace))
+            show_scene_tabs(false);
+        main_window::set_focused_widget(aWidget, aFocusReason);
     }
 
     void main_window_ex::add_dockable(i_dockable& aDockable)

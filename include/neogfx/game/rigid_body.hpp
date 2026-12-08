@@ -98,22 +98,15 @@ namespace neogfx::game
 
     inline mat44f to_transformation_matrix(const game::rigid_body& aRigidBody, bool aIncludeTranslation = true)
     {
-        float const az = aRigidBody.angle.z;
-        // todo: following rotation is 2D, make it 3D...
-        return aIncludeTranslation ?
-            mat44
-            {
-                { std::cos(az), std::sin(az), 0.0f, 0.0f },
-                { -std::sin(az), std::cos(az), 0.0f, 0.0f },
-                { 0.0f, 0.0f, 1.0f, 0.0f },
-                { aRigidBody.position.x, aRigidBody.position.y, aRigidBody.position.z, 1.0f }
-            } :
-            mat44
-            {
-                { std::cos(az), std::sin(az), 0.0f, 0.0f },
-                { -std::sin(az), std::cos(az), 0.0f, 0.0f },
-                { 0.0f, 0.0f, 1.0f, 0.0f },
-                { 0.0f, 0.0f, 0.0f, 1.0f }
-            };
+        // (its angles: see rotation_matrix)
+        auto const r = rotation_matrix(aRigidBody.angle);
+        auto const p = aIncludeTranslation ? aRigidBody.position : vec3f{};
+        return mat44f
+        {
+            { r[0][0], r[0][1], r[0][2], 0.0f },
+            { r[1][0], r[1][1], r[1][2], 0.0f },
+            { r[2][0], r[2][1], r[2][2], 0.0f },
+            { p.x, p.y, p.z, 1.0f }
+        };
     }
 }

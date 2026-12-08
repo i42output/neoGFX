@@ -83,10 +83,15 @@ namespace hover_racer
             Night,      // the moon, the windows lit
             COUNT
         };
+        // (after HoverRacer: as neogfx_physics::engine; those neoGFX was built with: see physics_models)
         enum class physics_model
         {
             HoverRacer, // the race's own (track relative) integration
-            NeoGfx      // neoGFX's simple_physics_3d and collision_detector_3d (see neogfx_physics)
+            NeoGfx,     // neoGFX's simple_physics_3d and collision_detector_3d (see neogfx_physics)
+            Jolt,       // Jolt Physics (jolt_physics_3d)
+            Bullet,     // Bullet (bullet_physics_3d)
+            PhysX,      // NVIDIA PhysX (physx_physics_3d)
+            Box3D       // Box3D (box3d_physics_3d)
         };
         // edge detection for keys and buttons acted on when pressed (rather than held)
         struct press
@@ -114,6 +119,8 @@ namespace hover_racer
         void menu_input(bool aUp, bool aDown, bool aLeft, bool aRight, bool aSelect, bool aBack);
         void start_race();
         void start_demo();
+        // the physics models available: the race's own and the engines neoGFX was built with
+        static std::vector<physics_model> physics_models();
         void set_physics_model(physics_model aModel);
         void set_shadow_mode(shadow_mode aMode);
         // the craft the camera follows: the player's (in the menus, the leader of the demo race)
@@ -127,7 +134,7 @@ namespace hover_racer
     private:
         hover_racer::track iTrack;
         hover_racer::race iRace;
-        std::unique_ptr<neogfx_physics> iNeoGfxPhysics;
+        std::unique_ptr<neogfx_physics> iPhysics;   ///< (the engine integrating the race, if not the race itself)
         physics_model iPhysicsModel = physics_model::HoverRacer;
         shadow_mode iShadowMode = shadow_mode::Cascaded;
         screen iScreen = screen::MainMenu;

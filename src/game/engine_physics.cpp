@@ -1,0 +1,292 @@
+// engine_physics.cpp
+/*
+  neogfx C++ App/Game Engine
+  Copyright (c) 2026 Leigh Johnston.  All Rights Reserved.
+
+  This program is free software: you can redistribute it and / or modify
+  it under the terms of the GNU General Public License as published by
+  the Free Software Foundation, either version 3 of the License, or
+  (at your option) any later version.
+
+  This program is distributed in the hope that it will be useful,
+  but WITHOUT ANY WARRANTY; without even the implied warranty of
+  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+  GNU General Public License for more details.
+
+  You should have received a copy of the GNU General Public License
+  along with this program.  If not, see <http://www.gnu.org/licenses/>.
+*/
+
+#include <neogfx/neogfx.hpp>
+
+#include <neogfx/game/ecs.hpp>
+#include <neogfx/game/mesh_render_cache.hpp>
+#include <neogfx/game/engine_physics.hpp>
+
+namespace neogfx::game
+{
+    physics& standard_physics(i_ecs& aEcs);
+
+    template <typename ColliderType>
+    engine_physics<ColliderType>::engine_physics(i_ecs& aEcs) :
+        base_type{ aEcs },
+        iTime{ aEcs.system<game::time>() },
+        iWorldClock{ aEcs.shared_component<game::clock>()[0] },
+        iGameWorld{ aEcs.system<game_world>() },
+        iPhysicalConstants{ standard_physics(aEcs) },
+        iInfos{ aEcs.component<entity_info>() },
+        iRigidBodies{ aEcs.component<rigid_body>() },
+        iColliders{ aEcs.component<collider_type>() }
+    {
+        // (the derived engine starts the system's thread, if any, once it's ready)
+    }
+
+    template <typename ColliderType>
+    engine_physics<ColliderType>::~engine_physics()
+    {
+    }
+
+    template <typename ColliderType>
+    bool engine_physics<ColliderType>::apply()
+    {
+        if (!this->can_apply())
+            throw cannot_apply();
+        if (this->paused())
+            return false;
+        if (iGameWorld.physics_pump() != physics_pump::Event)
+            return false;
+        return step_until(iTime.system_time());
+    }
+
+    template <typename ColliderType>
+    bool engine_physics<ColliderType>::step(std::uint32_t aSteps)
+    {
+        if (!this->can_apply())
+            throw cannot_apply();
+        if (this->paused())
+            return false;
+        if (iGameWorld.physics_pump() != physics_pump::Step || aSteps == 0u)
+            return false;
+        return step_until(iWorldClock.time.load() + iWorldClock.timestep * static_cast<step_time>(aSteps) - 1);
+    }
+
+    template <typename ColliderType>
+    bool engine_physics<ColliderType>::universal_gravitation_enabled() const
+    {
+        return iGameWorld.universal_gravitation_enabled();
+    }
+
+    template <typename ColliderType>
+    void engine_physics<ColliderType>::enable_universal_gravitation()
+    {
+        iGameWorld.enable_universal_gravitation();
+    }
+
+    template <typename ColliderType>
+    void engine_physics<ColliderType>::disable_universal_gravitation()
+    {
+        iGameWorld.disable_universal_gravitation();
+    }
+
+    template <typename ColliderType>
+    void engine_physics<ColliderType>::forget_bodies()
+    {
+        iBodies.clear();
+        iGravity = std::nullopt;
+    }
+
+    template <typename ColliderType>
+    bool engine_physics<ColliderType>::step_until(step_time aTime)
+    {
+        this->start_update();
+        std::optional<scoped_component_lock<decltype(iRigidBodies), decltype(iColliders)>> lock;
+        lock.emplace(iRigidBodies, iColliders);
+        bool didWork = false;
+        auto currentTimestep = iWorldClock.timestep;
+        auto previousTime = iWorldClock.time.load();
+        auto nextTime = previousTime + currentTimestep;
+        while ((previousTime = iWorldClock.time.load()) <= aTime)
+        {
+            auto const elapsedTime = static_cast<float>(from_step_time(nextTime - previousTime).count());
+            this->start_update(1);
+            iGameWorld.ApplyingPhysics(previousTime);
+            synchronize(elapsedTime);
+            iContacts.clear();
+            simulate(elapsedTime, iContacts);
+            read_back();
+            didWork = didWork || !iRigidBodies.component_data().empty();
+            for (auto const& c : iContacts)
+            {
+                Collision(c.first, c.second);
+                Contact(c.first, c.second, c.normal.as<scalar>(), static_cast<scalar>(c.depth));
+            }
+            iTime.apply();
+            if (didWork)
+                iGameWorld.PhysicsApplied(previousTime);
+            iWorldClock.time.store(nextTime);
+            currentTimestep = std::min(static_cast<i64>(currentTimestep * iWorldClock.timestepGrowth),
+                std::max(iWorldClock.timestep, iWorldClock.maximumTimestep));
+            nextTime += currentTimestep;
+            this->end_update(1);
+        }
+        lock.reset();
+        this->end_update();
+        return didWork;
+    }
+
+    template <typename ColliderType>
+    engine_body engine_physics<ColliderType>::desired(entity_id aEntity, collider_type const& aCollider, rigid_body const* aRigidBody) const
+    {
+        using namespace engine_physics_detail;
+        engine_body result;
+        result.entity = aEntity;
+        result.mask = aCollider.mask;
+        auto const placement = decompose(aCollider.transformation);
+        if (aRigidBody)
+        {
+            result.type = aRigidBody->mass > 0.0f ? engine_body_type::Dynamic : engine_body_type::Kinematic;
+            result.mass = aRigidBody->mass;
+            result.position = aRigidBody->position;
+            result.orientation = euler_to_quaternion(aRigidBody->angle);
+            result.velocity = aRigidBody->velocity;
+            result.angularVelocity = aRigidBody->spin;
+            result.shape = to_engine_shape(aCollider, placement, true);
+        }
+        else
+        {
+            // (static: placed by its transformation)
+            result.type = engine_body_type::Static;
+            result.position = placement.translation;
+            result.orientation = placement.rotation;
+            auto shapePlacement = placement;
+            shapePlacement.translation = vec3f{};
+            shapePlacement.rotation = vec4f{ 0.0f, 0.0f, 0.0f, 1.0f };
+            result.shape = to_engine_shape(aCollider, shapePlacement, false);
+        }
+        if constexpr (std::is_same_v<ColliderType, box_collider_2d>)
+        {
+            // (2D: about z only)
+            result.position.z = 0.0f;
+            result.velocity.z = 0.0f;
+            result.angularVelocity = vec3f{ 0.0f, 0.0f, result.angularVelocity.z };
+        }
+        return result;
+    }
+
+    template <typename ColliderType>
+    void engine_physics<ColliderType>::synchronize(float aTimeStep)
+    {
+        using namespace engine_physics_detail;
+        // gravity
+        auto const gravity = iPhysicalConstants.uniformGravity ? *iPhysicalConstants.uniformGravity : vec3f{};
+        if (iGravity != gravity)
+        {
+            set_gravity(gravity);
+            iGravity = gravity;
+        }
+        for (auto& [entity, body] : iBodies)
+            body.present = false;
+        auto const same_shape = [](engine_body const& aLeft, engine_body const& aRight)
+        {
+            auto const& l = aLeft.shape;
+            auto const& r = aRight.shape;
+            return aLeft.type == aRight.type && aLeft.mass == aRight.mass && aLeft.mask == aRight.mask && l.type == r.type &&
+                l.centre == r.centre && l.rotation == r.rotation && l.halfExtents == r.halfExtents && l.radius == r.radius &&
+                l.halfHeight == r.halfHeight && l.points == r.points;
+        };
+        // bodies: new, changed (made again), moved by the game (teleported), or kinematic (moved by their velocities)
+        for (auto const& collider : iColliders.component_data())
+        {
+            auto const entity = iColliders.entity(collider);
+            if (entity == null_entity || iInfos.entity_record_no_lock(entity).destroyed)
+                continue;
+            rigid_body const* rigidBody = iRigidBodies.has_entity_record_no_lock(entity) ? &iRigidBodies.entity_record_no_lock(entity) : nullptr;
+            auto wanted = desired(entity, collider, rigidBody);
+            auto existing = iBodies.find(entity);
+            if (existing == iBodies.end() || !same_shape(existing->second.body, wanted))
+            {
+                if (existing != iBodies.end())
+                    destroy_body(entity);
+                create_body(wanted);
+                iBodies[entity] = tracked{ wanted, true };
+                continue;
+            }
+            auto& known = existing->second;
+            known.present = true;
+            if (wanted.type == engine_body_type::Kinematic || known.body.position != wanted.position || known.body.orientation != wanted.orientation ||
+                known.body.velocity != wanted.velocity || known.body.angularVelocity != wanted.angularVelocity)
+            {
+                known.body = wanted;
+                set_body_state(wanted);
+            }
+        }
+        // bodies gone
+        for (auto i = iBodies.begin(); i != iBodies.end();)
+            if (!i->second.present)
+            {
+                destroy_body(i->first);
+                i = iBodies.erase(i);
+            }
+            else
+                ++i;
+        // forces: acceleration (turned by the body's angle) and universal gravitation; rigid bodies without colliders: moved
+        // here (as simple_physics moves them)
+        bool const universalGravitation = universal_gravitation_enabled() && iPhysicalConstants.gravitationalConstant != 0.0f;
+        for (auto& rigidBody : iRigidBodies.component_data())
+        {
+            auto const entity = iRigidBodies.entity(rigidBody);
+            if (entity == null_entity || iInfos.entity_record_no_lock(entity).destroyed)
+                continue;
+            vec3f force = rigidBody.mass * (rotation_matrix(rigidBody.angle) * rigidBody.acceleration);
+            if (universalGravitation)
+                for (auto const& other : iRigidBodies.component_data())
+                {
+                    vec3f const distance = rigidBody.position - other.position;
+                    if (other.mass > 0.0f && distance.magnitude() > 0.0f)
+                        force += -iPhysicalConstants.gravitationalConstant * other.mass * rigidBody.mass * distance / std::pow(distance.magnitude(), 3.0f);
+                }
+            auto const known = iBodies.find(entity);
+            if (known != iBodies.end())
+            {
+                if (known->second.body.type == engine_body_type::Dynamic && force != vec3f{})
+                    add_force(entity, force);
+                continue;
+            }
+            // (no collider)
+            auto const v0 = rigidBody.velocity;
+            auto const p0 = rigidBody.position;
+            auto const a0 = rigidBody.angle;
+            auto const totalForce = force + (rigidBody.mass > 0.0f ? rigidBody.mass * gravity : vec3f{});
+            rigidBody.velocity = v0 + (rigidBody.mass > 0.0f ? totalForce / rigidBody.mass : rotation_matrix(rigidBody.angle) * rigidBody.acceleration) * aTimeStep;
+            rigidBody.position = rigidBody.position + (v0 + rigidBody.velocity) * (aTimeStep / 2.0f);
+            rigidBody.angle = rigidBody.angle + rigidBody.spin * aTimeStep;
+            if (p0 != rigidBody.position || a0 != rigidBody.angle)
+                set_render_cache_dirty_no_lock(this->ecs(), entity);
+        }
+    }
+
+    template <typename ColliderType>
+    void engine_physics<ColliderType>::read_back()
+    {
+        using namespace engine_physics_detail;
+        for (auto& [entity, known] : iBodies)
+        {
+            if (known.body.type == engine_body_type::Static || !iRigidBodies.has_entity_record_no_lock(entity))
+                continue;
+            get_body_state(known.body);
+            auto& rigidBody = iRigidBodies.entity_record_no_lock(entity);
+            auto const angle = quaternion_to_euler(known.body.orientation);
+            if (rigidBody.position != known.body.position || rigidBody.angle != angle)
+                set_render_cache_dirty_no_lock(this->ecs(), entity);
+            rigidBody.position = known.body.position;
+            rigidBody.velocity = known.body.velocity;
+            rigidBody.angle = angle;
+            rigidBody.spin = known.body.angularVelocity;
+            // (as the game sees it: a change it makes is a teleport)
+            known.body.orientation = euler_to_quaternion(angle);
+        }
+    }
+
+    template class engine_physics<box_collider_2d>;
+    template class engine_physics<box_collider_3d>;
+}

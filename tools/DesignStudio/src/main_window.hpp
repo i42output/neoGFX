@@ -88,6 +88,11 @@ namespace neogfx::DesignStudio
         void add_dockable(i_dockable& aDockable) override;
         i_project_manager& projects() override;
         i_widget& workspace() override;
+        i_layout& scene_explorer_layout() override;
+        i_layout& scene_properties_layout() override;
+        void show_scene_tabs(bool aScene) override;
+    public:
+        void set_focused_widget(ng::i_widget& aWidget, ng::focus_reason aFocusReason) override;
     protected:
         bool can_undo() const override;
         bool can_redo() const override;
@@ -136,11 +141,18 @@ namespace neogfx::DesignStudio
         ng::dockable iProject;
         ng::dockable iToolbox;
         ng::dockable iWorkflow;
-        ng::dockable iObjects;
-        ng::dockable iProperties; // (tabs: Properties (the property table) and Translations (the translation table))
+        ng::dockable iObjects; // Explorer (tabs: Object (the object table: the project's elements) and Scene (a scene editor's hierarchy))
+        ng::tab_page iObjectsTab;
+        ng::vertical_layout iObjectsTabLayout;
+        ng::table_view iObjectTable;
+        ng::tab_page iSceneObjectsTab;
+        ng::vertical_layout iSceneObjectsTabLayout;
+        ng::dockable iProperties; // (tabs: Object (the property table), Scene (a scene editor's inspector) and Translations (the translation table))
         ng::tab_page iPropertiesTab;
         ng::vertical_layout iPropertiesTabLayout;
         ng::table_view iPropertyTable;
+        ng::tab_page iScenePropertiesTab;
+        ng::vertical_layout iScenePropertiesTabLayout;
         ng::tab_page iTranslationsTab;
         ng::vertical_layout iTranslationsTabLayout;
         ng::horizontal_layout iTranslationLanguageLayout;

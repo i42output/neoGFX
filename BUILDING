@@ -32,6 +32,16 @@ Options (default):
 * NEOGFX_BUILD_TESTS (ON): the GUI test app
 * NEOGFX_BUILD_EXAMPLES (OFF): the example apps (video_poker, chess, mod_tracker)
 * NEOGFX_DEBUG (ON): defines NEOGFX_DEBUG
+* NEOGFX_PHYSICS_JOLT (OFF): jolt_physics_3d, Jolt Physics (MIT) as an ECS's 3D physics (needs Jolt: CMake package Jolt)
+* NEOGFX_PHYSICS_BULLET (OFF): bullet_physics_3d, Bullet (zlib) as an ECS's 3D physics (needs Bullet: CMake package Bullet)
+* NEOGFX_PHYSICS_PHYSX (OFF): physx_physics_3d, NVIDIA PhysX (BSD-3) as an ECS's 3D physics (needs PhysX: set NEOGFX_PHYSX_ROOT to
+  where it was built or installed, with its include and bin/<platform>/<configuration> directories; it has no CMake package)
+* NEOGFX_PHYSICS_PHYSX_GPU (OFF): physx_physics_3d simulates on an NVIDIA GPU when there is one (needs PhysX built with GPU support,
+  and its GPU library (PhysXGpu_64.dll, libPhysXGpu_64.so) next to the program)
+* NEOGFX_PHYSICS_BOX2D (OFF): box2d_physics_2d, Box2D 3 (MIT) as an ECS's 2D physics (needs Box2D: CMake package box2d)
+* NEOGFX_PHYSICS_BOX3D (OFF): box3d_physics_3d, Box3D (MIT; alpha: v0.1) as an ECS's 3D physics (needs Box3D: CMake package box3d)
+  (each defines NEOGFX_PHYSICS_<ENGINE> for neoGFX and its users; see include/neogfx/game/engine_physics.hpp; a program
+  distributed with an engine must carry its licence notice)
 * NEOGFX_BUILD_CORES (empty): number of cores for concurrent compilation; empty or 0 uses all cores
   (Visual Studio: /MP<n>; Ninja: a compile job pool; Makefiles: use cmake --build -j <n>)
 

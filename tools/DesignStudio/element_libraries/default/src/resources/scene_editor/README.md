@@ -7,7 +7,7 @@ resources are themable (see `neogfx::image`).
 | Icon | Action | Colour |
 |---|---|---|
 | `save.svg` | Save | blue (#6EC0FF, as neoGFX's file icons) |
-| `undo.svg`, `redo.svg` | Undo, Redo | blue (#90CAF9) |
+| `undo.svg`, `redo.svg`, `revert.svg` | Undo, Redo, Revert (to the scene as last saved) | blue (#90CAF9) |
 | `select.svg`, `move.svg`, `rotate.svg`, `scale.svg` | the Select, Move, Rotate and Scale tools | amber (#FFE082) |
 | `snap.svg` | Snap | teal (#80CBC4) |
 | `grid.svg` | Show the grid | green (#A5D6A7) |

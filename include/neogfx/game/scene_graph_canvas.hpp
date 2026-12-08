@@ -63,7 +63,8 @@ namespace neogfx::game
     // Colliders (3D): each "collider" component's shape (see scene_colliders) is an entity on the canvas's ECS with a box_collider_3d
     //     (mask SceneColliderMask, so they don't collide with each other; no rigid body: static) placed where its node is as each
     //     frame is drawn, so that a collision_detector_3d on the canvas's ECS (ecs().system<collision_detector_3d>()) reports
-    //     what collides with the scene's solids; entity_node gives a collider entity's node (the collider's).
+    //     what collides with the scene's solids, or a physics engine's system (e.g. jolt_physics_3d: see engine_physics) has
+    //     them as static bodies; entity_node gives a collider entity's node (the collider's).
     // Animation: change node transformations in an Animating handler (it is triggered as each frame is rendered, so
     // animation sampled from a clock there matches the frame shown) and call update() regularly to request frames.
     class scene_graph_canvas : public canvas

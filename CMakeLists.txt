@@ -19,6 +19,12 @@ option(NEOGFX_BUILD_WEB_VIEW_PLUGIN "Build the web_view plugin and neogfx_cef (r
 option(NEOGFX_BUILD_TESTS "Build the neoGFX GUI test app" ON)
 option(NEOGFX_BUILD_EXAMPLES "Build the example apps (video_poker, chess, mod_tracker)" OFF)
 option(NEOGFX_DEBUG "Define NEOGFX_DEBUG (the Visual Studio projects define it in every configuration)" ON)
+option(NEOGFX_PHYSICS_JOLT "Build jolt_physics_3d (requires Jolt Physics: CMake package Jolt)" OFF)
+option(NEOGFX_PHYSICS_BULLET "Build bullet_physics_3d (requires Bullet: CMake package Bullet)" OFF)
+option(NEOGFX_PHYSICS_PHYSX "Build physx_physics_3d (requires PhysX: NEOGFX_PHYSX_ROOT)" OFF)
+option(NEOGFX_PHYSICS_PHYSX_GPU "physx_physics_3d simulates on an NVIDIA GPU when there is one (requires PhysX built with GPU support)" OFF)
+option(NEOGFX_PHYSICS_BOX2D "Build box2d_physics_2d (requires Box2D 3: CMake package box2d)" OFF)
+option(NEOGFX_PHYSICS_BOX3D "Build box3d_physics_3d (requires Box3D: CMake package box3d)" OFF)
 set(NEOGFX_BUILD_CORES "" CACHE STRING "Number of cores to use for concurrent compilation (empty or 0: all cores)")
 if(NOT NEOGFX_BUILD_CORES STREQUAL "" AND NOT NEOGFX_BUILD_CORES MATCHES "^[0-9]+$")
     message(FATAL_ERROR "NEOGFX_BUILD_CORES must be a whole number (empty or 0: all cores)")
@@ -173,6 +179,7 @@ set(NEOGFX_SOURCE_FILES
     src/game/canvas.cpp
     src/game/collision_detector.cpp
     src/game/ecs.cpp
+    src/game/engine_physics.cpp
     src/game/game_world.cpp
     src/game/rectangle.cpp
     src/game/renderable_entity_archetype.cpp
@@ -474,6 +481,36 @@ elseif(UNIX AND NOT APPLE)
         X11::X11 X11::Xrandr X11::Xcursor X11::Xi
         ${CMAKE_DL_LIBS})
 endif()
+# physics engines (see BUILDING): each engine's system in an object library of its own, so that the engine's compile
+# settings (e.g. Jolt's instruction sets) are its alone; neoGFX's users link to the engine
+function(_neogfx_physics_engine _name _source _target _definition)
+    add_library(neogfx_${_name} OBJECT "${_source}")
+    set_target_properties(neogfx_${_name} PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    target_include_directories(neogfx_${_name} BEFORE PRIVATE "${PROJECT_SOURCE_DIR}/include")
+    target_compile_definitions(neogfx_${_name} PRIVATE NEOLIB_HOSTED_ENVIRONMENT $<$<BOOL:${NEOGFX_DEBUG}>:NEOGFX_DEBUG> ${ARGN})
+    target_compile_options(neogfx_${_name} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4>)
+    target_link_libraries(neogfx_${_name} PRIVATE neolib::neolib Boost::program_options ${_target})
+    target_sources(neogfx PRIVATE $<TARGET_OBJECTS:neogfx_${_name}>)
+    target_link_libraries(neogfx PRIVATE $<LINK_ONLY:${_target}>)
+    target_compile_definitions(neogfx PUBLIC ${_definition})
+endfunction()
+if(NEOGFX_PHYSICS_JOLT)
+    _neogfx_physics_engine(jolt src/game/jolt_physics.cpp Jolt::Jolt NEOGFX_PHYSICS_JOLT)
+endif()
+if(NEOGFX_PHYSICS_BULLET)
+    _neogfx_physics_engine(bullet src/game/bullet_physics.cpp neogfx_bullet::bullet NEOGFX_PHYSICS_BULLET)
+endif()
+if(NEOGFX_PHYSICS_PHYSX)
+    _neogfx_physics_engine(physx src/game/physx_physics.cpp neogfx_physx::physx NEOGFX_PHYSICS_PHYSX
+        $<$<BOOL:${NEOGFX_PHYSICS_PHYSX_GPU}>:NEOGFX_PHYSICS_PHYSX_GPU>)
+endif()
+if(NEOGFX_PHYSICS_BOX2D)
+    _neogfx_physics_engine(box2d src/game/box2d_physics.cpp box2d::box2d NEOGFX_PHYSICS_BOX2D)
+endif()
+if(NEOGFX_PHYSICS_BOX3D)
+    _neogfx_physics_engine(box3d src/game/box3d_physics.cpp box3d::box3d NEOGFX_PHYSICS_BOX3D)
+endif()
+
 # neogfx and neogfx_widget use each other
 target_link_libraries(neogfx INTERFACE neogfx_widget)
 target_link_libraries(neogfx_widget PUBLIC neogfx)

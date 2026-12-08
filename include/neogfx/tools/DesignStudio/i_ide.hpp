@@ -22,6 +22,7 @@
 #include <neogfx/app/i_action.hpp>
 #include <neogfx/gui/widget/i_menu.hpp>
 #include <neogfx/gui/widget/i_dockable.hpp>
+#include <neogfx/gui/layout/i_layout.hpp>
 #include <neogfx/tools/DesignStudio/i_project_manager.hpp>
 #include <neogfx/tools/DesignStudio/DesignStudio.hpp>
 
@@ -46,6 +47,12 @@ namespace neogfx::DesignStudio
         virtual i_project_manager& projects() = 0;
         // the workspace: where a library's windows (e.g. a script's editor) are opened, nested (MDI) in it
         virtual i_widget& workspace() = 0;
+        // the Explorer's and Properties' Scene tabs' layouts: where a scene editor puts its hierarchy and its inspector (showing its
+        // own while it is active)
+        virtual i_layout& scene_explorer_layout() = 0;
+        virtual i_layout& scene_properties_layout() = 0;
+        // the Explorer and Properties showing their Scene tabs (else their Object tabs: the project's elements)
+        virtual void show_scene_tabs(bool aScene) = 0;
     public:
         static uuid const& iid() { static uuid const sIid{ 0x7ca9ec87, 0xda34, 0x4c28, 0xb843, { 0xc1, 0x3e, 0x93, 0x81, 0xe0, 0xcf } }; return sIid; }
     };
