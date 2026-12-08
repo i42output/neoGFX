@@ -55,7 +55,12 @@ namespace neogfx::game
             scoped_component_data_lock<box_collider_3d> lock{ this->ecs() };
             thread_local std::vector<entity_id> hits;
             hits.clear();
-            iBroadphaseTree.pick(aPoint, hits);
+            // (in its box, then in its shape)
+            iBroadphaseTree.pick(aPoint, hits, [&](entity_id aMatch, vec3 const& aPoint)
+            {
+                auto const& collider = iBoxColliders.entity_record_no_lock(aMatch);
+                return collider_contains(collider, current_transformation(collider), aPoint);
+            });
             if (!hits.empty())
                 return hits[0];
         }
@@ -134,22 +139,28 @@ namespace neogfx::game
                     continue;
                 auto& collider = iBoxColliders.entity_record_no_lock(entity);
                 collider.previousAabb = collider.currentAabb;
+                // (its bounds are worked out again if its hull (n.b. reset untransformedAabb when changing it) or where it is
+                // has changed)
+                bool changed = !collider.untransformedAabb || !collider.currentAabb;
+                auto const previousTransformation = collider.currentTransformation;
                 if (!collider.untransformedAabb)
                     collider.untransformedAabb = to_aabb(collider.hull);
                 if (iRigidBodies.has_entity_record_no_lock(entity))
                 {
                     auto const& rigidBody = iRigidBodies.entity_record_no_lock(entity);
                     if (collider.transformation.has_value())
-                        collider.currentAabb = aabb_transform(*collider.untransformedAabb, *collider.transformation * to_transformation_matrix(rigidBody));
+                        collider.currentTransformation = *collider.transformation * to_transformation_matrix(rigidBody);
                     else
-                        collider.currentAabb = aabb_transform(*collider.untransformedAabb, to_transformation_matrix(rigidBody));
+                        collider.currentTransformation = to_transformation_matrix(rigidBody);
                 }
                 else
+                    collider.currentTransformation = collider.transformation;
+                // (its shape's bounds, where it is: see collider_aabb)
+                changed = changed || collider.currentTransformation != previousTransformation;
+                if (changed)
                 {
-                    if (collider.transformation.has_value())
-                        collider.currentAabb = aabb_transform(*collider.untransformedAabb, *collider.transformation);
-                    else
-                        collider.currentAabb = collider.untransformedAabb;
+                    auto const bounds = collider_aabb(collider, current_transformation(collider));
+                    collider.currentAabb = aabbf{ bounds.min.template as<float>(), bounds.max.template as<float>() };
                 }
                 if (!collider.previousAabb)
                     collider.previousAabb = collider.currentAabb;
@@ -204,10 +215,22 @@ namespace neogfx::game
             return;
 
         scoped_component_lock lock{ iBoxColliders, iInfos };
-        iBroadphaseTree.collisions([this](entity_id e1, entity_id e2)
+        if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
         {
-            Collision(e1, e2);
-        });
+            // (their boxes overlap: do their shapes?)
+            iBroadphaseTree.collisions([&](entity_id e1, entity_id e2)
+            {
+                auto const& first = iBoxColliders.entity_record_no_lock(e1);
+                auto const& second = iBoxColliders.entity_record_no_lock(e2);
+                if (colliders_overlap(first, current_transformation(first), second, current_transformation(second)))
+                    Collision(e1, e2);
+            });
+        }
+        else
+            iBroadphaseTree.collisions([this](entity_id e1, entity_id e2)
+            {
+                Collision(e1, e2);
+            });
 
         iUpdated = false;
     }

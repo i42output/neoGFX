@@ -75,6 +75,7 @@
         file: resources/scene_editor/snap.svg?themable=true
         file: resources/scene_editor/grid.svg?themable=true
         file: resources/scene_editor/fly.svg?themable=true
+        file: resources/scene_editor/orbit.svg?themable=true
         file: resources/scene_editor/frame.svg?themable=true
         file: resources/scene_editor/brush.svg?themable=true
         file: resources/scene_editor/spawn_point.svg?themable=true
@@ -85,5 +86,7 @@
         file: resources/scene_editor/delete.svg?themable=true
         file: resources/scene_editor/collapse_all.svg?themable=true
         file: resources/scene_editor/expand_all.svg?themable=true
+        file: resources/scene_editor/wheel_locked.svg?themable=true
+        file: resources/scene_editor/wheel_unlocked.svg?themable=true
     }
 }

@@ -11,7 +11,7 @@ resources are themable (see `neogfx::image`).
 | `select.svg`, `move.svg`, `rotate.svg`, `scale.svg` | the Select, Move, Rotate and Scale tools | amber (#FFE082) |
 | `snap.svg` | Snap | teal (#80CBC4) |
 | `grid.svg` | Show the grid | green (#A5D6A7) |
-| `fly.svg` | Fly camera | light blue (#81D4FA) |
+| `orbit.svg`, `fly.svg` | The camera's mode (orbit or fly; the button shows the current one) | light blue (#81D4FA) |
 | `frame.svg` | Frame the selection | cyan (#80DEEA) |
 | `brush.svg` | Add a brush | orange (#FFCC80) |
 | `spawn_point.svg` | Add a spawn point | red (#EF9A9A) |
@@ -21,3 +21,11 @@ resources are themable (see `neogfx::image`).
 | `duplicate.svg` | Duplicate | purple (#CE93D8) |
 | `delete.svg` | Delete | red (#EF9A9A) |
 | `collapse_all.svg`, `expand_all.svg` | Collapse and expand the hierarchy | indigo (#9FA8DA) |
+
+The inspector's mouse wheel lock (to the left of each transformation box's step buttons; the padlock closed or open), drawn the
+same way at 12 dip:
+
+| Icon | State | Colour |
+|---|---|---|
+| `wheel_locked.svg` | locked: the wheel and step buttons change every locked box of the row | amber (#FFCA28) |
+| `wheel_unlocked.svg` | unlocked: the wheel scrolls the inspector | blue grey (#90A4AE) |

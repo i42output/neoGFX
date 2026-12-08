@@ -55,6 +55,7 @@
 #include <neogfx/gui/widget/line_edit.hpp>
 #include <neogfx/gui/widget/text_edit.hpp>
 #include <neogfx/gui/widget/spin_box.hpp>
+#include <neolib/core/scoped.hpp>
 #include <neogfx/gui/widget/label.hpp>
 #include <neogfx/gui/widget/push_button.hpp>
 #include <neogfx/gui/widget/status_bar.hpp>
@@ -920,6 +921,70 @@ namespace neogfx::DesignStudio
     // to the grid (the scene's "editor" component's "grid" metres), 15 degrees and tenths. Brushes, for blocking out levels, are
     // scaled unit boxes with a collider component. Keys: 1-4 tools, F frame the selection, Delete, Ctrl+D duplicate, Ctrl+Z/Y undo
     // and redo, Ctrl+S save. A changed scene (its title is marked "*") is saved when the project is (File|Save), or by its own Save.
+    // An inspector spin box, with a lock for the mouse wheel to the left of its step buttons: unlocked, the wheel isn't the box's
+    // (it scrolls what the box is in); locked, the wheel steps it, and its steps (by the wheel, its step buttons or its arrow
+    // keys) step the other locked boxes of its row (see scene_editor::init_inspector) as much, so that, e.g., x, y and z can be
+    // scaled together.
+    class inspector_spin_box : public double_spin_box
+    {
+    public:
+        inspector_spin_box(i_layout& aLayout) :
+            double_spin_box{ aLayout }
+        {
+            iLock = make_ref<push_button>(push_button_style::Toolbar);
+            iLock->set_checkable();
+            iLock->set_image_extents(size{ 12.0_dip, 12.0_dip });
+            iLock->set_size_policy(size_constraint::Minimum, size_constraint::Expanding);
+            // (after its text box: before its step buttons)
+            text_box().parent_layout().add_at(1, iLock);
+            iSink += iLock->Toggled([this]() { update_lock(); });
+            update_lock();
+        }
+    public:
+        bool wheel_locked() const
+        {
+            return iLock->is_checked();
+        }
+        // is the box being stepped (by the wheel, a step button (held) or an arrow key)? (else its value is being typed or set)
+        bool stepping() const
+        {
+            if (iStepping)
+                return true;
+            auto const& layout = text_box().parent_layout();
+            if (layout.count() == 0u || !layout.item_at(layout.count() - 1u).is_layout())
+                return false;
+            auto const& buttons = layout.item_at(layout.count() - 1u).as_layout();
+            for (layout_item_index b = 0u; b < buttons.count(); ++b)
+                if (auto const button = dynamic_cast<i_button const*>(&buttons.get_widget_at(b)); button && button->is_pressed())
+                    return true;
+            return false;
+        }
+    protected:
+        bool mouse_wheel_scrolled(mouse_wheel aWheel, const point& aPosition, delta aDelta, key_modifier aKeyModifier) override
+        {
+            if (aWheel == mouse_wheel::Vertical && !wheel_locked())
+                return framed_widget<>::mouse_wheel_scrolled(aWheel, aPosition, aDelta, aKeyModifier);
+            neolib::scoped_flag stepping{ iStepping };
+            return double_spin_box::mouse_wheel_scrolled(aWheel, aPosition, aDelta, aKeyModifier);
+        }
+        bool key_pressed(scan_code_e aScanCode, key_code_e aKeyCode, key_modifier aKeyModifier) override
+        {
+            neolib::scoped_flag stepping{ iStepping };
+            return double_spin_box::key_pressed(aScanCode, aKeyCode, aKeyModifier);
+        }
+    private:
+        void update_lock()
+        {
+            iLock->set_image(string{ wheel_locked() ? 
+                ":/neogfx/DesignStudio/default_nel/resources/scene_editor/wheel_locked.svg" : 
+                ":/neogfx/DesignStudio/default_nel/resources/scene_editor/wheel_unlocked.svg" });
+        }
+    private:
+        ref_ptr<push_button> iLock;
+        bool iStepping = false;
+        sink iSink;
+    };
+
     class scene_editor : public window
     {
         typedef window base_type;
@@ -958,13 +1023,13 @@ namespace neogfx::DesignStudio
             iName{ iNameRow },
             iTranslationLabel{ iInspectorLayout, "Position (m)"_t },
             iTranslationRow{ iInspectorLayout },
-            iTranslation{ { double_spin_box{ iTranslationRow }, double_spin_box{ iTranslationRow }, double_spin_box{ iTranslationRow } } },
+            iTranslation{ { inspector_spin_box{ iTranslationRow }, inspector_spin_box{ iTranslationRow }, inspector_spin_box{ iTranslationRow } } },
             iRotationLabel{ iInspectorLayout, "Rotation (degrees: pitch x, yaw y, roll z)"_t },
             iRotationRow{ iInspectorLayout },
-            iRotation{ { double_spin_box{ iRotationRow }, double_spin_box{ iRotationRow }, double_spin_box{ iRotationRow } } },
+            iRotation{ { inspector_spin_box{ iRotationRow }, inspector_spin_box{ iRotationRow }, inspector_spin_box{ iRotationRow } } },
             iScaleLabel{ iInspectorLayout, "Scale (m)"_t },
             iScaleRow{ iInspectorLayout },
-            iScale{ { double_spin_box{ iScaleRow }, double_spin_box{ iScaleRow }, double_spin_box{ iScaleRow } } },
+            iScale{ { inspector_spin_box{ iScaleRow }, inspector_spin_box{ iScaleRow }, inspector_spin_box{ iScaleRow } } },
             iLightRow{ iInspectorLayout },
             iLightLabel{ iLightRow, "Light intensity"_t },
             iLightIntensity{ iLightRow },
@@ -983,7 +1048,7 @@ namespace neogfx::DesignStudio
             iScaleTool{ "Scale"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/scale.svg" },
             iSnap{ "Snap"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/snap.svg" },
             iShowGrid{ "Grid"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/grid.svg" },
-            iFly{ "Fly"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/fly.svg" },
+            iCameraMode{ "Orbit"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/orbit.svg" },
             iFrame{ "Frame"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/frame.svg" },
             iAddBrush{ "Brush"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/brush.svg" },
             iAddSpawn{ "Spawn Point"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/spawn_point.svg" },
@@ -1359,10 +1424,20 @@ namespace neogfx::DesignStudio
         {
             editor_panels::save(iPanels, camera_key(), iViewport.camera_state(), false);
         }
+        // the camera mode button: showing the camera's mode
+        void update_camera_mode()
+        {
+            bool const fly = iViewport.mode() == scene_viewport::camera_mode::Fly;
+            iCameraMode.set_image(string{ fly ? 
+                ":/neogfx/DesignStudio/default_nel/resources/scene_editor/fly.svg" : 
+                ":/neogfx/DesignStudio/default_nel/resources/scene_editor/orbit.svg" });
+            iCameraMode.set_text(fly ? "Fly"_t : "Orbit"_t);
+            iCameraMode.set_tool_tip_text(fly ? "Fly camera (click to orbit)"_t : "Orbit camera (click to fly)"_t);
+        }
         void restore_camera()
         {
             if (iViewport.set_camera_state(editor_panels::load(iPanels, camera_key())))
-                iFly.set_checked(iViewport.mode() == scene_viewport::camera_mode::Fly);
+                update_camera_mode();
         }
         // the scene's "editor" component (on its first root node): the camera and grid to start with
         void apply_editor_component()
@@ -1383,18 +1458,18 @@ namespace neogfx::DesignStudio
                         continue;
                     auto const forward = scene_editing::transform_direction(*world, vec3{ 0.0, 0.0, -1.0 });
                     iViewport.set_fly(scene_editing::translation_of(*world) + vec3{ 0.0, 1.7, 0.0 }, std::atan2(-forward.x, -forward.z), -0.1);
-                    iFly.set_checked(true);
+                    update_camera_mode();
                     return;
                 }
                 iViewport.set_fly(vec3{ 0.0, 1.7, 15.0 }, 0.0, -0.1);
-                iFly.set_checked(true);
+                update_camera_mode();
             }
             else
             {
                 auto const pitch = editor ? to_rad(editor->number("pitch", 35.0)) : to_rad(35.0);
                 iViewport.set_orbit(vec3{}, 30.0, std::numbers::pi / 4.0, pitch);
                 frame_selection();
-                iFly.set_checked(false);
+                update_camera_mode();
             }
         }
         void init_toolbar()
@@ -1437,7 +1512,6 @@ namespace neogfx::DesignStudio
             iSnap.set_checked(true);
             iShowGrid.set_checkable(true);
             iShowGrid.set_checked(true);
-            iFly.set_checkable(true);
             // (the keys that do the same)
             iSave.set_tool_tip_text("Save (Ctrl+S)"_t);
             iUndo.set_tool_tip_text("Undo (Ctrl+Z)"_t);
@@ -1448,7 +1522,6 @@ namespace neogfx::DesignStudio
             iScaleTool.set_tool_tip_text("Scale (4)"_t);
             iSnap.set_tool_tip_text("Snap to the grid (and to 15 degrees, and to tenths of a scale)"_t);
             iShowGrid.set_tool_tip_text("Show the grid (G)"_t);
-            iFly.set_tool_tip_text("Fly camera (otherwise orbit)"_t);
             iFrame.set_tool_tip_text("Frame the selection (F)"_t);
             iAddBrush.set_tool_tip_text("Add a brush (a box with a collider)"_t);
             iAddSpawn.set_tool_tip_text("Add a spawn point"_t);
@@ -1474,7 +1547,7 @@ namespace neogfx::DesignStudio
             iToolbar.add_action(iSnap);
             iToolbar.add_action(iShowGrid);
             iToolbar.add_separator();
-            iToolbar.add_action(iFly);
+            iToolbar.add_action(iCameraMode);
             iToolbar.add_action(iFrame);
             iToolbar.add_separator();
             iToolbar.add_action(iAddBrush);
@@ -1504,11 +1577,13 @@ namespace neogfx::DesignStudio
             iChooseTool = choose;
             iSink += iSnap.triggered([this]() { iViewport.update(); });
             iSink += iShowGrid.triggered([this]() { iViewport.show_grid(iShowGrid.is_checked()); });
-            iSink += iFly.triggered([this]()
+            iSink += iCameraMode.triggered([this]()
             {
-                iViewport.set_mode(iFly.is_checked() ? scene_viewport::camera_mode::Fly : scene_viewport::camera_mode::Orbit);
+                iViewport.set_mode(iViewport.mode() == scene_viewport::camera_mode::Fly ? scene_viewport::camera_mode::Orbit : scene_viewport::camera_mode::Fly);
+                update_camera_mode();
                 iViewport.set_focus();
             });
+            update_camera_mode();
             iSink += iFrame.triggered([this]() { frame_selection(); });
             iSink += iAddBrush.triggered([this]() { add_brush(); });
             iSink += iAddSpawn.triggered([this]() { add_marker("spawn point", "\"spawn_point\":{}"); });
@@ -1544,7 +1619,7 @@ namespace neogfx::DesignStudio
                 color const x{ 230, 64, 64 };
                 color const y{ 96, 196, 64 };
                 color const z{ 64, 128, 240 };
-                auto add_axis_bar = [](double_spin_box& aBox, color const& aColor)
+                auto add_axis_bar = [](inspector_spin_box& aBox, color const& aColor)
                 {
                     auto bar = make_ref<widget<>>();
                     bar->set_background_color(aColor);
@@ -1606,9 +1681,23 @@ namespace neogfx::DesignStudio
                 }
                 end_change(false);
             };
+            // (a locked box's step: the other locked boxes of its row stepped as much)
+            auto box_changed = [this, transform_changed](std::array<inspector_spin_box, 3>& aRow, std::uint32_t aAxis)
+            {
+                if (iUpdatingInspector || !iSelection)
+                    return;
+                auto const row = &aRow == &iTranslation ? 0u : &aRow == &iRotation ? 1u : 2u;
+                auto const step = aRow[aAxis].value() - iShownTransform[row][aAxis];
+                if (aRow[aAxis].wheel_locked() && aRow[aAxis].stepping() && step != 0.0)
+                    for (std::uint32_t a = 0u; a < 3u; ++a)
+                        if (a != aAxis && aRow[a].wheel_locked())
+                            aRow[a].set_value(aRow[a].value() + step, false);
+                transform_changed();
+                remember_transform_boxes();
+            };
             for (auto* boxes : { &iTranslation, &iRotation, &iScale })
-                for (auto& box : *boxes)
-                    iSink += box.ValueChanged(transform_changed);
+                for (std::uint32_t a = 0u; a < 3u; ++a)
+                    iSink += (*boxes)[a].ValueChanged([box_changed, boxes, a]() { box_changed(*boxes, a); });
             iSink += iLightIntensity.ValueChanged([this]()
             {
                 if (iUpdatingInspector || !iSelection || !iModel->node(*iSelection).has_light())
@@ -2016,6 +2105,7 @@ namespace neogfx::DesignStudio
                 iRotation[0].set_value(to_deg(euler.x), false);
                 iRotation[1].set_value(to_deg(euler.y), false);
                 iRotation[2].set_value(to_deg(euler.z), false);
+                remember_transform_boxes();
                 bool const light = node.has_light() && node.light() < iModel->light_count();
                 iLightIntensity.enable(light);
                 iLightIntensity.set_value(light ? iModel->light(node.light()).intensity() : 0.0, false);
@@ -2058,7 +2148,18 @@ namespace neogfx::DesignStudio
             iRotation[0].set_value(to_deg(euler.x), false);
             iRotation[1].set_value(to_deg(euler.y), false);
             iRotation[2].set_value(to_deg(euler.z), false);
+            remember_transform_boxes();
             iUpdatingInspector = false;
+        }
+        void remember_transform_boxes()
+        {
+            std::uint32_t row = 0u;
+            for (auto* boxes : { &iTranslation, &iRotation, &iScale })
+            {
+                for (std::uint32_t a = 0u; a < 3u; ++a)
+                    iShownTransform[row][a] = (*boxes)[a].value();
+                ++row;
+            }
         }
         void apply_components()
         {
@@ -2593,13 +2694,15 @@ namespace neogfx::DesignStudio
         line_edit iName;
         label iTranslationLabel;
         horizontal_layout iTranslationRow;
-        std::array<double_spin_box, 3> iTranslation;
+        std::array<inspector_spin_box, 3> iTranslation;
         label iRotationLabel;
         horizontal_layout iRotationRow;
-        std::array<double_spin_box, 3> iRotation;
+        std::array<inspector_spin_box, 3> iRotation;
         label iScaleLabel;
         horizontal_layout iScaleRow;
-        std::array<double_spin_box, 3> iScale;
+        std::array<inspector_spin_box, 3> iScale;
+        // (the transformation boxes' values as last shown or changed: a locked box's step is the change since)
+        std::array<std::array<double, 3>, 3> iShownTransform = {};
         horizontal_layout iLightRow;
         label iLightLabel;
         double_spin_box iLightIntensity;
@@ -2618,7 +2721,7 @@ namespace neogfx::DesignStudio
         neogfx::action iScaleTool;
         neogfx::action iSnap;
         neogfx::action iShowGrid;
-        neogfx::action iFly;
+        neogfx::action iCameraMode;   ///< (shows the camera's mode, orbit or fly; switches to the other)
         neogfx::action iFrame;
         neogfx::action iAddBrush;
         neogfx::action iAddSpawn;

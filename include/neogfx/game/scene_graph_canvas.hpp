@@ -60,12 +60,19 @@ namespace neogfx::game
     //     3D: left drag orbits, right drag (or shift + left drag) pans, wheel dollies
     //     2D: drag pans, wheel zooms
     //     double click resets to the scene's own camera/view
+    // Colliders (3D): each "collider" component's shape (see scene_colliders) is an entity on the canvas's ECS with a box_collider_3d
+    //     (mask SceneColliderMask, so they don't collide with each other; no rigid body: static) placed where its node is as each
+    //     frame is drawn, so that a collision_detector_3d on the canvas's ECS (ecs().system<collision_detector_3d>()) reports
+    //     what collides with the scene's solids; entity_node gives a collider entity's node (the collider's).
     // Animation: change node transformations in an Animating handler (it is triggered as each frame is rendered, so
     // animation sampled from a clock there matches the frame shown) and call update() regularly to request frames.
     class scene_graph_canvas : public canvas
     {
     public:
         define_event(Animating, animating)
+    public:
+        // the mask of the scene's colliders' entities (see box_collider_3d::mask)
+        static constexpr std::uint64_t SceneColliderMask = 0x8000000000000000ull;
     public:
         scene_graph_canvas();
         scene_graph_canvas(i_widget& aParent);
@@ -181,6 +188,12 @@ namespace neogfx::game
             bool castsShadows;
             scalar size;
         };
+        struct collider_entity
+        {
+            entity_id entity;
+            neogfx::scene_graph::index node;    // the collider's
+            neogfx::scene_graph::index placer;  // the node placing its shape (the collider's or a descendant)
+        };
         struct primitive_entity
         {
             entity_id entity;
@@ -194,6 +207,7 @@ namespace neogfx::game
         void destroy_entities();
         void build();
         void build_node(neogfx::scene_graph::index aNode, std::optional<mat44> const& aWorld);
+        void build_colliders(std::vector<std::optional<mat44>> const& aWorld);
         void update_entities();
         neogfx::scene_graph::index scene_index() const;
         neogfx::scene_graph::index find_camera_node(std::vector<std::optional<mat44>> const& aWorld) const;
@@ -224,6 +238,7 @@ namespace neogfx::game
         std::shared_ptr<game::i_ecs> iGlowEcs;
         std::vector<primitive_entity> iGlowEntities;
         std::vector<primitive_entity> iEntities;
+        std::vector<collider_entity> iColliderEntities;
         std::optional<std::pair<vec3, vec3>> iBounds;
         std::map<std::pair<neogfx::scene_graph::index, texture_sampling>, std::optional<game::texture>> iTextures;
         bool iMouseCameraControl;

@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <neogfx/support/file/gfx/gltf.hpp>
 #include <neogfx/game/scene_components.hpp>
+#include <neogfx/game/gjk.hpp>
 
 namespace neogames::scene
 {
@@ -49,38 +50,6 @@ namespace neogames::scene
                 aMatrix[0][0] * aDirection.x + aMatrix[1][0] * aDirection.y + aMatrix[2][0] * aDirection.z,
                 aMatrix[0][1] * aDirection.x + aMatrix[1][1] * aDirection.y + aMatrix[2][1] * aDirection.z,
                 aMatrix[0][2] * aDirection.x + aMatrix[1][2] * aDirection.y + aMatrix[2][2] * aDirection.z };
-        }
-
-        // the local bounds of a node's mesh (its primitives' POSITION accessors' min and max)
-        std::optional<std::pair<vec3, vec3>> mesh_bounds(sg::i_scene_graph const& aGraph, sg::index aMesh)
-        {
-            if (aMesh >= aGraph.mesh_count())
-                return {};
-            std::optional<std::pair<vec3, vec3>> result;
-            auto const& mesh = aGraph.mesh(aMesh);
-            for (std::uint32_t p = 0; p < mesh.primitive_count(); ++p)
-            {
-                auto const& attributes = mesh.primitive(p).attributes();
-                if (!attributes.has_attribute(sg::vertex_attribute::POSITION))
-                    continue;
-                auto const accessorIndex = attributes.attribute(sg::vertex_attribute::POSITION);
-                if (accessorIndex >= aGraph.accessor_count())
-                    continue;
-                auto const& accessor = aGraph.accessor(accessorIndex);
-                if (accessor.min().size() < 3u || accessor.max().size() < 3u)
-                    continue;
-                vec3 const min{ accessor.min()[0], accessor.min()[1], accessor.min()[2] };
-                vec3 const max{ accessor.max()[0], accessor.max()[1], accessor.max()[2] };
-                if (!result)
-                    result.emplace(min, max);
-                else
-                    for (std::uint32_t a = 0; a < 3; ++a)
-                    {
-                        result->first[a] = std::min(result->first[a], min[a]);
-                        result->second[a] = std::max(result->second[a], max[a]);
-                    }
-            }
-            return result;
         }
 
         std::string node_name(sg::i_node const& aNode)
@@ -154,110 +123,6 @@ namespace neogames::scene
             return vec3{ aDirection.x >= 0.0 ? aBox.max.x : aBox.min.x, aDirection.y >= 0.0 ? aBox.max.y : aBox.min.y, aDirection.z >= 0.0 ? aBox.max.z : aBox.min.z };
         }
 
-        // GJK: the next simplex nearer the origin (aSimplex[0] its newest point) and the direction to search, else true if
-        // the simplex contains the origin
-        bool next_simplex(std::array<vec3, 4>& aSimplex, std::size_t& aCount, vec3& aDirection)
-        {
-            auto const same_direction = [](vec3 const& aLeft, vec3 const& aRight) { return dot3(aLeft, aRight) > 0.0; };
-            auto line = [&](vec3 a, vec3 b)
-            {
-                auto const ab = b - a;
-                auto const ao = -a;
-                if (same_direction(ab, ao))
-                {
-                    aSimplex = { a, b, vec3{}, vec3{} };
-                    aCount = 2u;
-                    aDirection = cross3(cross3(ab, ao), ab);
-                }
-                else
-                {
-                    aSimplex = { a, vec3{}, vec3{}, vec3{} };
-                    aCount = 1u;
-                    aDirection = ao;
-                }
-                return false;
-            };
-            auto triangle = [&](vec3 a, vec3 b, vec3 c)
-            {
-                auto const ab = b - a;
-                auto const ac = c - a;
-                auto const ao = -a;
-                auto const abc = cross3(ab, ac);
-                if (same_direction(cross3(abc, ac), ao))
-                {
-                    if (same_direction(ac, ao))
-                    {
-                        aSimplex = { a, c, vec3{}, vec3{} };
-                        aCount = 2u;
-                        aDirection = cross3(cross3(ac, ao), ac);
-                        return false;
-                    }
-                    return line(a, b);
-                }
-                if (same_direction(cross3(ab, abc), ao))
-                    return line(a, b);
-                if (same_direction(abc, ao))
-                {
-                    aSimplex = { a, b, c, vec3{} };
-                    aDirection = abc;
-                }
-                else
-                {
-                    aSimplex = { a, c, b, vec3{} };
-                    aDirection = -abc;
-                }
-                aCount = 3u;
-                return false;
-            };
-            switch (aCount)
-            {
-            case 2u:
-                return line(aSimplex[0], aSimplex[1]);
-            case 3u:
-                return triangle(aSimplex[0], aSimplex[1], aSimplex[2]);
-            default:
-                {
-                    auto const a = aSimplex[0], b = aSimplex[1], c = aSimplex[2], d = aSimplex[3];
-                    auto const ao = -a;
-                    if (same_direction(cross3(b - a, c - a), ao))
-                        return triangle(a, b, c);
-                    if (same_direction(cross3(c - a, d - a), ao))
-                        return triangle(a, c, d);
-                    if (same_direction(cross3(d - a, b - a), ao))
-                        return triangle(a, d, b);
-                    return true;
-                }
-            }
-        }
-
-        // do two convex shapes (given by their support functions) overlap? (GJK)
-        template <typename SupportA, typename SupportB>
-        bool overlap(SupportA const& aA, SupportB const& aB, vec3 aDirection)
-        {
-            auto const minkowski = [&](vec3 const& aD) { return aA(aD) - aB(-aD); };
-            if (dot3(aDirection, aDirection) < 1e-20)
-                aDirection = vec3{ 1.0, 0.0, 0.0 };
-            std::array<vec3, 4> simplex{ minkowski(aDirection), vec3{}, vec3{}, vec3{} };
-            std::size_t count = 1u;
-            auto direction = -simplex[0];
-            for (int iteration = 0; iteration < 64; ++iteration)
-            {
-                // (the origin on the simplex: touching)
-                if (dot3(direction, direction) < 1e-20)
-                    return true;
-                auto const a = minkowski(direction);
-                if (dot3(a, direction) < 0.0)
-                    return false;
-                for (auto i = count; i > 0u; --i)
-                    simplex[i] = simplex[i - 1u];
-                simplex[0] = a;
-                ++count;
-                if (next_simplex(simplex, count, direction))
-                    return true;
-            }
-            return false;
-        }
-
         // does a shape overlap a box?
         bool overlaps(shape const& aShape, box const& aBox)
         {
@@ -287,12 +152,12 @@ namespace neogames::scene
                     for (std::uint32_t a = 0u; a < 3u && !outside; ++a)
                         outside = std::min({ triangle[0][a], triangle[1][a], triangle[2][a] }) >= aBox.max[a] ||
                             std::max({ triangle[0][a], triangle[1][a], triangle[2][a] }) <= aBox.min[a];
-                    if (!outside && overlap([&](vec3 const& aDirection) { return furthest(triangle, 3u, aDirection); }, boxSupport, triangle[0] - boxCentre))
+                    if (!outside && neogfx::game::gjk_overlap([&](vec3 const& aDirection) { return furthest(triangle, 3u, aDirection); }, boxSupport, triangle[0] - boxCentre))
                         return true;
                 }
                 return false;
             default:
-                return overlap([&](vec3 const& aDirection) { return support(aShape, aDirection); }, boxSupport, aShape.centre - boxCentre);
+                return neogfx::game::gjk_overlap([&](vec3 const& aDirection) { return support(aShape, aDirection); }, boxSupport, aShape.centre - boxCentre);
             }
         }
 
@@ -509,7 +374,7 @@ namespace neogames::scene
             default:
                 {
                     if (aShape.type == shape::kind::Convex && !aShape.points.empty() &&
-                        overlap([&](vec3 const& aD) { return support(aShape, aD); }, [&](vec3 const&) { return aOrigin; }, aShape.centre - aOrigin))
+                        neogfx::game::gjk_overlap([&](vec3 const& aD) { return support(aShape, aD); }, [&](vec3 const&) { return aOrigin; }, aShape.centre - aOrigin))
                         return shape_hit{ 0.0, vec3{} };
                     std::optional<shape_hit> nearest;
                     for (std::size_t t = 0u; t + 2u < aShape.triangles.size(); t += 3u)
@@ -537,52 +402,6 @@ namespace neogames::scene
                 vec3 half{};
                 half[a] = (aMax[a] - aMin[a]) / 2.0;
                 result.axes[a] = transform_direction(aWorld, half);
-            }
-            return result;
-        }
-
-        // the triangles of a mesh's triangle primitives, transformed
-        std::vector<vec3> mesh_triangles(sg::i_scene_graph const& aGraph, sg::index aMesh, neogfx::mat44 const& aWorld)
-        {
-            std::vector<vec3> result;
-            if (aMesh >= aGraph.mesh_count())
-                return result;
-            auto const& mesh = aGraph.mesh(aMesh);
-            for (std::uint32_t p = 0; p < mesh.primitive_count(); ++p)
-            {
-                auto const& primitive = mesh.primitive(p);
-                auto const mode = primitive.mode();
-                if ((mode != sg::rendering_mode::TRIANGLES && mode != sg::rendering_mode::TRIANGLE_STRIP && mode != sg::rendering_mode::TRIANGLE_FAN) ||
-                    !primitive.attributes().has_attribute(sg::vertex_attribute::POSITION))
-                    continue;
-                std::uint32_t components = 0u;
-                auto const values = sg::read_accessor(aGraph, primitive.attributes().attribute(sg::vertex_attribute::POSITION), components);
-                if (components < 3u)
-                    continue;
-                std::vector<vec3> positions;
-                for (std::size_t v = 0u; v + 2u < values.size(); v += components)
-                    positions.push_back(transform_point(aWorld, vec3{ values[v], values[v + 1u], values[v + 2u] }));
-                std::vector<std::uint32_t> indices;
-                if (primitive.has_indices())
-                    indices = sg::read_indices(aGraph, primitive.indices());
-                else
-                    for (std::uint32_t v = 0u; v < positions.size(); ++v)
-                        indices.push_back(v);
-                auto const add = [&](std::size_t aA, std::size_t aB, std::size_t aC)
-                {
-                    if (indices[aA] < positions.size() && indices[aB] < positions.size() && indices[aC] < positions.size())
-                        for (auto i : { aA, aB, aC })
-                            result.push_back(positions[indices[i]]);
-                };
-                if (mode == sg::rendering_mode::TRIANGLES)
-                    for (std::size_t i = 0u; i + 2u < indices.size(); i += 3u)
-                        add(i, i + 1u, i + 2u);
-                else if (mode == sg::rendering_mode::TRIANGLE_STRIP)
-                    for (std::size_t i = 0u; i + 2u < indices.size(); ++i)
-                        add(i, i + 1u, i + 2u);
-                else
-                    for (std::size_t i = 1u; i + 1u < indices.size(); ++i)
-                        add(0u, i, i + 1u);
             }
             return result;
         }
@@ -693,98 +512,67 @@ namespace neogames::scene
             {
                 if (component.name() == "collider")
                 {
-                    auto const& w = *world[n];
                     auto const name = node_name(node);
-                    auto const centreNumbers = component.numbers("centre");
-                    vec3 const centre = centreNumbers.size() == 3u ? vec3{ centreNumbers[0], centreNumbers[1], centreNumbers[2] } : vec3{};
-                    auto const type = component.text("shape", "box");
-                    auto const extents = component.numbers("extents");
-                    // (round shapes: their radii scaled by the most the node is scaled across them)
-                    auto const radial = std::max(axis_scale(w, 0u), axis_scale(w, 2u));
-                    if (type == "sphere")
+                    for (auto const& collider : neogfx::game::scene_colliders(graph, n, world, &iWarnings))
                     {
-                        shape sphere;
-                        sphere.type = shape::kind::Sphere;
-                        sphere.centre = transform_point(w, centre);
-                        sphere.radius = component.number("radius", 0.5) * std::max(radial, axis_scale(w, 1u));
-                        add_solid(std::move(sphere), name);
-                    }
-                    else if (type == "capsule" || type == "cylinder")
-                    {
-                        shape round;
-                        round.type = type == "capsule" ? shape::kind::Capsule : shape::kind::Cylinder;
-                        round.centre = transform_point(w, centre);
-                        round.axes[1] = transform_direction(w, vec3{ 0.0, component.number("height", type == "capsule" ? 1.0 : 2.0) / 2.0, 0.0 });
-                        round.radius = component.number("radius", 0.5) * radial;
-                        add_solid(std::move(round), name);
-                    }
-                    else if (type == "plane")
-                    {
-                        auto const size = component.numbers("size");
-                        if (size.size() == 2u)
+                        if (collider.node >= world.size() || !world[collider.node])
+                            continue;
+                        auto const& w = *world[collider.node];
+                        auto const& points = collider.points;
+                        // (round shapes: their radii scaled by the most the node is scaled across them)
+                        auto const radial = std::max(axis_scale(w, 0u), axis_scale(w, 2u));
+                        switch (collider.type)
                         {
-                            // (finite: a thin box)
-                            vec3 const half{ size[0] / 2.0, 0.0005, size[1] / 2.0 };
-                            add_solid(box_shape(w, centre - half, centre + half), name);
+                        case neogfx::game::scene_collider::kind::Box:
+                            add_solid(box_shape(w, points[0], points[1]), name);
+                            break;
+                        case neogfx::game::scene_collider::kind::Sphere:
+                            {
+                                shape sphere;
+                                sphere.type = shape::kind::Sphere;
+                                sphere.centre = transform_point(w, points[0]);
+                                sphere.radius = collider.radius * std::max(radial, axis_scale(w, 1u));
+                                add_solid(std::move(sphere), name);
+                            }
+                            break;
+                        case neogfx::game::scene_collider::kind::Capsule:
+                        case neogfx::game::scene_collider::kind::Cylinder:
+                            {
+                                shape round;
+                                round.type = collider.type == neogfx::game::scene_collider::kind::Capsule ? shape::kind::Capsule : shape::kind::Cylinder;
+                                round.centre = transform_point(w, (points[0] + points[1]) / 2.0);
+                                round.axes[1] = transform_direction(w, (points[1] - points[0]) / 2.0);
+                                round.radius = collider.radius * radial;
+                                add_solid(std::move(round), name);
+                            }
+                            break;
+                        case neogfx::game::scene_collider::kind::Plane:
+                            {
+                                shape plane;
+                                plane.type = collider.doubleSided ? shape::kind::Slab : shape::kind::HalfSpace;
+                                plane.centre = transform_point(w, points[0]);
+                                plane.normal = unit(cross3(transform_direction(w, vec3{ 0.0, 0.0, 1.0 }), transform_direction(w, vec3{ 1.0, 0.0, 0.0 })));
+                                add_solid(std::move(plane), name);
+                            }
+                            break;
+                        case neogfx::game::scene_collider::kind::Convex:
+                        case neogfx::game::scene_collider::kind::Triangles:
+                            {
+                                shape surface;
+                                surface.type = collider.type == neogfx::game::scene_collider::kind::Convex ? shape::kind::Convex : shape::kind::Triangles;
+                                vec3 sum{};
+                                for (auto const& point : points)
+                                {
+                                    surface.triangles.push_back(transform_point(w, point));
+                                    sum = sum + surface.triangles.back();
+                                }
+                                if (surface.type == shape::kind::Convex)
+                                    surface.points = surface.triangles;
+                                surface.centre = sum / static_cast<scalar>(surface.triangles.size());
+                                add_solid(std::move(surface), name);
+                            }
+                            break;
                         }
-                        else
-                        {
-                            shape plane;
-                            plane.type = component.boolean("doubleSided") ? shape::kind::Slab : shape::kind::HalfSpace;
-                            plane.centre = transform_point(w, centre);
-                            plane.normal = unit(cross3(transform_direction(w, vec3{ 0.0, 0.0, 1.0 }), transform_direction(w, vec3{ 1.0, 0.0, 0.0 })));
-                            add_solid(std::move(plane), name);
-                        }
-                    }
-                    else if (type == "convex" || type == "mesh")
-                    {
-                        auto const meshNumber = component.number("mesh", -1.0);
-                        auto const mesh = meshNumber >= 0.0 ? static_cast<sg::index>(meshNumber) : node.has_mesh() ? node.mesh() : sg::invalid_index;
-                        shape surface;
-                        surface.type = type == "convex" ? shape::kind::Convex : shape::kind::Triangles;
-                        surface.triangles = mesh_triangles(graph, mesh, w);
-                        if (surface.triangles.empty())
-                            iWarnings.push_back("collider '" + name + "': no triangles (ignored)");
-                        else
-                        {
-                            if (surface.type == shape::kind::Convex)
-                                surface.points = surface.triangles;
-                            vec3 sum{};
-                            for (auto const& point : surface.triangles)
-                                sum = sum + point;
-                            surface.centre = sum / static_cast<scalar>(surface.triangles.size());
-                            add_solid(std::move(surface), name);
-                        }
-                    }
-                    else if (extents.size() == 3u)
-                    {
-                        vec3 const half{ extents[0] / 2.0, extents[1] / 2.0, extents[2] / 2.0 };
-                        add_solid(box_shape(w, centre - half, centre + half), name);
-                    }
-                    else if (auto const bounds = node.has_mesh() ? mesh_bounds(graph, node.mesh()) : std::nullopt)
-                        add_solid(box_shape(w, bounds->first, bounds->second), name);
-                    else
-                    {
-                        // no mesh of its own (e.g. a node referring to a model): each of its descendants' meshes, as a box (a
-                        // model's own colliders are separate: see neogfx::game::model_component)
-                        std::vector<sg::index> meshes;
-                        std::vector<sg::index> pending{ node.children().begin(), node.children().end() };
-                        while (!pending.empty())
-                        {
-                            auto const d = pending.back();
-                            pending.pop_back();
-                            if (d >= graph.node_count())
-                                continue;
-                            auto const& descendant = graph.node(d);
-                            pending.insert(pending.end(), descendant.children().begin(), descendant.children().end());
-                            if (d < world.size() && world[d] && descendant.has_mesh())
-                                meshes.push_back(d);
-                        }
-                        for (auto const d : meshes)
-                            if (auto const descendantBounds = mesh_bounds(graph, graph.node(d).mesh()))
-                                add_solid(box_shape(*world[d], descendantBounds->first, descendantBounds->second), name);
-                        if (meshes.empty())
-                            iWarnings.push_back("collider '" + node_name(node) + "' has no mesh, no extents and no descendants with meshes (ignored)");
                     }
                 }
                 else if (component.name() == "spawn_point")

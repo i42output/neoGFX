@@ -35,6 +35,8 @@
 #include <neogfx/game/mesh_render_cache.hpp>
 #include <neogfx/game/model_transformation.hpp>
 #include <neogfx/game/box_collider.hpp>
+#include <neogfx/game/entity_archetype.hpp>
+#include <neogfx/game/scene_components.hpp>
 #include <neogfx/gfx/i_graphics_context.hpp>
 
 namespace neogfx::game
@@ -57,6 +59,19 @@ namespace neogfx::game
         }
 
         // 2D: pickable (see canvas::EntityClicked)
+        entity_archetype const& scene_graph_collider_archetype(i_ecs& aEcs)
+        {
+            static const entity_archetype sArchetype
+            {
+                { 0x8f77253f, 0xc525, 0x469d, 0xb9bf, { 0x36, 0x3a, 0x86, 0x58, 0xef, 0x49 } },
+                "SceneGraphCollider",
+                { box_collider_3d::meta::id() }
+            };
+            if (!aEcs.archetype_registered(sArchetype))
+                aEcs.register_archetype(sArchetype);
+            return sArchetype;
+        }
+
         renderable_entity_archetype const& scene_graph_primitive_2d_archetype(i_ecs& aEcs)
         {
             static const renderable_entity_archetype sArchetype
@@ -588,6 +603,9 @@ namespace neogfx::game
         for (auto const& e : iEntities)
             if (e.entity == aEntity)
                 return e.node;
+        for (auto const& e : iColliderEntities)
+            if (e.entity == aEntity)
+                return e.node;
         return sg::invalid_index;
     }
 
@@ -616,6 +634,9 @@ namespace neogfx::game
         for (auto const& e : iGlowEntities)
             iGlowEcs->destroy_entity(e.entity);
         iGlowEntities.clear();
+        for (auto const& e : iColliderEntities)
+            ecs().destroy_entity(e.entity);
+        iColliderEntities.clear();
         iBounds = std::nullopt;
     }
 
@@ -651,6 +672,63 @@ namespace neogfx::game
         iBuiltMeshes.assign(graph().node_count(), sg::invalid_index);
         for (sg::index n = 0u; n < graph().node_count(); ++n)
             build_node(n, world[n]);
+        build_colliders(world);
+    }
+
+    void scene_graph_canvas::build_colliders(std::vector<std::optional<mat44>> const& aWorld)
+    {
+        for (auto const& e : iColliderEntities)
+            ecs().destroy_entity(e.entity);
+        iColliderEntities.clear();
+        auto const& g = graph();
+        if (g.dimension() == sg::dimension::Two)
+            return;
+        // (an infinite plane: a box as far as the collision detector's octree reaches, see aabb_octree)
+        constexpr float Far = 4096.0f;
+        for (sg::index n = 0u; n < g.node_count() && n < aWorld.size(); ++n)
+        {
+            if (!aWorld[n])
+                continue;
+            for (auto const& shape : scene_colliders(g, n, aWorld))
+            {
+                if (shape.node >= aWorld.size() || !aWorld[shape.node] || shape.points.empty())
+                    continue;
+                box_collider_3d collider{ SceneColliderMask };
+                for (auto const& point : shape.points)
+                    collider.hull.push_back(point.as<float>());
+                collider.radius = static_cast<float>(shape.radius);
+                switch (shape.type)
+                {
+                case scene_collider::kind::Box:
+                    collider.shape = collider_shape::Box;
+                    break;
+                case scene_collider::kind::Sphere:
+                case scene_collider::kind::Capsule:
+                case scene_collider::kind::Convex:
+                    collider.shape = collider_shape::Hull;
+                    break;
+                case scene_collider::kind::Cylinder:
+                    collider.shape = collider_shape::Cylinder;
+                    break;
+                case scene_collider::kind::Plane:
+                    {
+                        collider.shape = collider_shape::Box;
+                        auto const point = collider.hull[0];
+                        collider.hull.clear();
+                        collider.hull.push_back(point + vec3f{ -Far, shape.doubleSided ? -0.0005f : -Far, -Far });
+                        collider.hull.push_back(point + vec3f{ Far, shape.doubleSided ? 0.0005f : 0.0f, Far });
+                    }
+                    break;
+                case scene_collider::kind::Triangles:
+                    collider.shape = collider_shape::Triangles;
+                    break;
+                }
+                collider.transformation = aWorld[shape.node]->as<float>();
+                ecs().component<box_collider_3d>();
+                auto const entity = ecs().create_entity(scene_graph_collider_archetype(ecs()), std::move(collider));
+                iColliderEntities.push_back(collider_entity{ entity, n, shape.node });
+            }
+        }
     }
 
     void scene_graph_canvas::build_node(sg::index aNode, std::optional<mat44> const& aWorld)
@@ -919,6 +997,9 @@ namespace neogfx::game
                         world = sg::world_transformations(graph(), scene_index());
                     build_node(n, (*world)[n]);
                 }
+            // (and the colliders, whose shapes may be the meshes')
+            if (world)
+                build_colliders(*world);
         }
         auto const scene = scene_index();
         if (scene == sg::invalid_index || iEntities.empty())
@@ -930,6 +1011,15 @@ namespace neogfx::game
         auto const& g = graph();
         bool const twoD = (g.dimension() == sg::dimension::Two);
         auto const world = sg::world_transformations(g, scene);
+        // the colliders: where their nodes are
+        if (!iColliderEntities.empty())
+        {
+            scoped_component_data_lock<box_collider_3d> lock{ ecs() };
+            auto& colliders = ecs().component<box_collider_3d>();
+            for (auto const& e : iColliderEntities)
+                if (e.placer < world.size() && world[e.placer])
+                    colliders.entity_record_no_lock(e.entity).transformation = world[e.placer]->as<float>();
+        }
         auto const extents = client_rect().extents();
         scalar const width = std::max(extents.cx, 1.0);
         scalar const height = std::max(extents.cy, 1.0);

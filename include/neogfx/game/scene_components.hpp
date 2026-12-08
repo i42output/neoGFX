@@ -320,6 +320,193 @@ namespace neogfx::game
         return aExtensions;
     }
 
+    // A "collider" component's shape, in the space of the node that places it (the collider's node or, for a node with no mesh
+    // of its own, each of its descendants with one): see scene_colliders. Heights are along y.
+    struct scene_collider
+    {
+        enum class kind
+        {
+            Box,        // points: its min and max
+            Sphere,     // points: its centre; radius
+            Capsule,    // points: its ends' centres; radius
+            Cylinder,   // points: its ends' centres; radius
+            Plane,      // points: a point on it (its normal y): infinite (a finite one is a thin Box); solid behind it unless
+                        // doubleSided (then a wall that can't be crossed)
+            Convex,     // points: the convex hull's
+            Triangles   // points: three per triangle (a mesh's surface)
+        };
+        scene_graph::index node = scene_graph::invalid_index;
+        kind type = kind::Box;
+        std::vector<vec3> points;
+        scalar radius = 0.0;
+        bool doubleSided = false;
+    };
+
+    // the local bounds of a mesh (its primitives' POSITION accessors' min and max)
+    inline std::optional<std::pair<vec3, vec3>> mesh_bounds(scene_graph::i_scene_graph const& aGraph, scene_graph::index aMesh)
+    {
+        if (aMesh >= aGraph.mesh_count())
+            return {};
+        std::optional<std::pair<vec3, vec3>> result;
+        auto const& mesh = aGraph.mesh(aMesh);
+        for (std::uint32_t p = 0; p < mesh.primitive_count(); ++p)
+        {
+            auto const& attributes = mesh.primitive(p).attributes();
+            if (!attributes.has_attribute(scene_graph::vertex_attribute::POSITION))
+                continue;
+            auto const accessorIndex = attributes.attribute(scene_graph::vertex_attribute::POSITION);
+            if (accessorIndex >= aGraph.accessor_count())
+                continue;
+            auto const& accessor = aGraph.accessor(accessorIndex);
+            if (accessor.min().size() < 3u || accessor.max().size() < 3u)
+                continue;
+            vec3 const min{ accessor.min()[0], accessor.min()[1], accessor.min()[2] };
+            vec3 const max{ accessor.max()[0], accessor.max()[1], accessor.max()[2] };
+            if (!result)
+                result.emplace(min, max);
+            else
+                for (std::uint32_t a = 0; a < 3; ++a)
+                {
+                    result->first[a] = std::min(result->first[a], min[a]);
+                    result->second[a] = std::max(result->second[a], max[a]);
+                }
+        }
+        return result;
+    }
+
+    // the triangles (three points each, in the mesh's space) of a mesh's triangle primitives
+    inline std::vector<vec3> mesh_triangles(scene_graph::i_scene_graph const& aGraph, scene_graph::index aMesh)
+    {
+        namespace sg = scene_graph;
+        std::vector<vec3> result;
+        if (aMesh >= aGraph.mesh_count())
+            return result;
+        auto const& mesh = aGraph.mesh(aMesh);
+        for (std::uint32_t p = 0; p < mesh.primitive_count(); ++p)
+        {
+            auto const& primitive = mesh.primitive(p);
+            auto const mode = primitive.mode();
+            if ((mode != sg::rendering_mode::TRIANGLES && mode != sg::rendering_mode::TRIANGLE_STRIP && mode != sg::rendering_mode::TRIANGLE_FAN) ||
+                !primitive.attributes().has_attribute(sg::vertex_attribute::POSITION))
+                continue;
+            std::uint32_t components = 0u;
+            auto const values = sg::read_accessor(aGraph, primitive.attributes().attribute(sg::vertex_attribute::POSITION), components);
+            if (components < 3u)
+                continue;
+            std::vector<vec3> positions;
+            for (std::size_t v = 0u; v + 2u < values.size(); v += components)
+                positions.push_back(vec3{ values[v], values[v + 1u], values[v + 2u] });
+            std::vector<std::uint32_t> indices;
+            if (primitive.has_indices())
+                indices = sg::read_indices(aGraph, primitive.indices());
+            else
+                for (std::uint32_t v = 0u; v < positions.size(); ++v)
+                    indices.push_back(v);
+            auto const add = [&](std::size_t aA, std::size_t aB, std::size_t aC)
+            {
+                if (indices[aA] < positions.size() && indices[aB] < positions.size() && indices[aC] < positions.size())
+                    for (auto i : { aA, aB, aC })
+                        result.push_back(positions[indices[i]]);
+            };
+            if (mode == sg::rendering_mode::TRIANGLES)
+                for (std::size_t i = 0u; i + 2u < indices.size(); i += 3u)
+                    add(i, i + 1u, i + 2u);
+            else if (mode == sg::rendering_mode::TRIANGLE_STRIP)
+                for (std::size_t i = 0u; i + 2u < indices.size(); ++i)
+                    add(i, i + 1u, i + 2u);
+            else
+                for (std::size_t i = 1u; i + 1u < indices.size(); ++i)
+                    add(0u, i, i + 1u);
+        }
+        return result;
+    }
+
+    // The shapes of a node's "collider" component (none if it has none): "shape" (default "box"), "centre" ([x, y, z], default
+    // the node's origin), "extents" ([x, y, z]; a box without them bounds the node's mesh, or, for a node with no mesh, each of
+    // its descendants' that aWorld places), "radius", "height", "size" ([x, z]: a finite plane), "doubleSided", "mesh" (a
+    // convex hull's or triangles' mesh, default the node's). aWorld: the scene's nodes' world transformations (see
+    // scene_graph::world_transformations); aWarnings: why a collider has no shape.
+    inline std::vector<scene_collider> scene_colliders(scene_graph::i_scene_graph const& aGraph, scene_graph::index aNode, 
+        std::vector<std::optional<mat44>> const& aWorld, std::vector<std::string>* aWarnings = nullptr)
+    {
+        std::vector<scene_collider> result;
+        if (aNode >= aGraph.node_count())
+            return result;
+        auto const& node = aGraph.node(aNode);
+        auto const component = find_scene_component(node, "collider");
+        if (!component)
+            return result;
+        auto const name = node.name().has_value() ? node.name().value().to_std_string() : std::string{};
+        auto const centreNumbers = component->numbers("centre");
+        vec3 const centre = centreNumbers.size() == 3u ? vec3{ centreNumbers[0], centreNumbers[1], centreNumbers[2] } : vec3{};
+        auto const type = component->text("shape", "box");
+        auto const add = [&](scene_collider::kind aType, std::vector<vec3> aPoints, scalar aRadius = 0.0, scene_graph::index aPlacer = scene_graph::invalid_index)
+        {
+            result.push_back(scene_collider{ aPlacer == scene_graph::invalid_index ? aNode : aPlacer, aType, std::move(aPoints), aRadius });
+        };
+        auto const box = [&](vec3 const& aHalf) { add(scene_collider::kind::Box, { centre - aHalf, centre + aHalf }); };
+        if (type == "sphere")
+            add(scene_collider::kind::Sphere, { centre }, component->number("radius", 0.5));
+        else if (type == "capsule" || type == "cylinder")
+        {
+            vec3 const half{ 0.0, component->number("height", type == "capsule" ? 1.0 : 2.0) / 2.0, 0.0 };
+            add(type == "capsule" ? scene_collider::kind::Capsule : scene_collider::kind::Cylinder, { centre - half, centre + half }, component->number("radius", 0.5));
+        }
+        else if (type == "plane")
+        {
+            auto const size = component->numbers("size");
+            if (size.size() == 2u)
+                box(vec3{ size[0] / 2.0, 0.0005, size[1] / 2.0 });
+            else
+            {
+                add(scene_collider::kind::Plane, { centre });
+                result.back().doubleSided = component->boolean("doubleSided");
+            }
+        }
+        else if (type == "convex" || type == "mesh")
+        {
+            auto const meshNumber = component->number("mesh", -1.0);
+            auto const mesh = meshNumber >= 0.0 ? static_cast<scene_graph::index>(meshNumber) : node.has_mesh() ? node.mesh() : scene_graph::invalid_index;
+            auto triangles = mesh_triangles(aGraph, mesh);
+            if (triangles.empty())
+            {
+                if (aWarnings)
+                    aWarnings->push_back("collider '" + name + "': no triangles (ignored)");
+            }
+            else
+                add(type == "convex" ? scene_collider::kind::Convex : scene_collider::kind::Triangles, std::move(triangles));
+        }
+        else if (auto const extents = component->numbers("extents"); extents.size() == 3u)
+            box(vec3{ extents[0] / 2.0, extents[1] / 2.0, extents[2] / 2.0 });
+        else if (auto const bounds = node.has_mesh() ? mesh_bounds(aGraph, node.mesh()) : std::nullopt)
+            add(scene_collider::kind::Box, { bounds->first, bounds->second });
+        else
+        {
+            // no mesh of its own (e.g. a node referring to a model): each of its descendants' meshes, as a box (a model's own
+            // colliders are separate: see model_component)
+            std::vector<scene_graph::index> pending{ node.children().begin(), node.children().end() };
+            bool any = false;
+            while (!pending.empty())
+            {
+                auto const d = pending.back();
+                pending.pop_back();
+                if (d >= aGraph.node_count())
+                    continue;
+                auto const& descendant = aGraph.node(d);
+                pending.insert(pending.end(), descendant.children().begin(), descendant.children().end());
+                if (d < aWorld.size() && aWorld[d] && descendant.has_mesh())
+                {
+                    any = true;
+                    if (auto const descendantBounds = mesh_bounds(aGraph, descendant.mesh()))
+                        add(scene_collider::kind::Box, { descendantBounds->first, descendantBounds->second }, 0.0, d);
+                }
+            }
+            if (!any && aWarnings)
+                aWarnings->push_back("collider '" + name + "' has no mesh, no extents and no descendants with meshes (ignored)");
+        }
+        return result;
+    }
+
     // Physics extensions' colliders (KHR_physics_rigid_bodies with KHR_implicit_shapes, and OMI_physics_body with
     // OMI_physics_shape) as "collider" components (see game_scene::level): a node with such a collider (and no "collider"
     // component) is given one with its shape: { "shape": "box", "extents": [x, y, z] }, { "shape": "sphere", "radius": r },

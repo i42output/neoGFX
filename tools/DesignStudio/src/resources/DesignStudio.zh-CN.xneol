@@ -430,6 +430,10 @@
 		<target>打开脚本...</target>
 	</text>
 	<text>
+		<source>Orbit</source>
+		<target>环绕</target>
+	</text>
+	<text>
 		<source>Paragraph...</source>
 		<target>段落...</target>
 	</text>
