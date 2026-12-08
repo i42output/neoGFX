@@ -19,3 +19,4 @@ resources are themable (see `neogfx::image`).
 | `empty.svg` | Add an empty node | blue grey (#B0BEC5) |
 | `duplicate.svg` | Duplicate | purple (#CE93D8) |
 | `delete.svg` | Delete | red (#EF9A9A) |
+| `collapse_all.svg`, `expand_all.svg` | Collapse and expand the hierarchy | indigo (#9FA8DA) |

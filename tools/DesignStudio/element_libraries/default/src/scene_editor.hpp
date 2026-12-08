@@ -933,6 +933,8 @@ namespace neogfx::DesignStudio
             scalar startParameter = 0.0;        ///< (Move/Scale: along the axis; Rotate: unused)
             point startMouse;
             bool changed = false;
+            std::vector<scene_graph::i_node::trs_transform> starts; ///< (the selection's (iSelected's), local)
+            std::vector<vec3> startPositions;   ///< (the selection's, world)
         };
     public:
         scene_editor(i_element& aElement, i_widget& aParent, window_style aStyle) :
@@ -979,7 +981,9 @@ namespace neogfx::DesignStudio
             iAddLight{ "Light"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/light.svg" },
             iAddEmpty{ "Empty"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/empty.svg" },
             iDuplicate{ "Duplicate"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/duplicate.svg" },
-            iDelete{ "Delete"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/delete.svg" }
+            iDelete{ "Delete"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/delete.svg" },
+            iCollapseAll{ "Collapse All"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/collapse_all.svg" },
+            iExpandAll{ "Expand All"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/expand_all.svg" }
         {
             set_minimum_size(size{ 640.0_dip, 400.0_dip });
             title_bar().set_icon(aElement.library().element_icon(aElement.type()));
@@ -1061,11 +1065,39 @@ namespace neogfx::DesignStudio
         {
             if (aNode && *aNode >= iModel->node_count())
                 return;
-            iSelection = aNode;
+            select(aNode, aNode ? std::vector<node_index>{ *aNode } : std::vector<node_index>{}, true);
+        }
+        // several (aPrimary: the inspector's; aUpdateHierarchy: false when selected in the hierarchy)
+        void select(std::optional<node_index> aPrimary, std::vector<node_index> aSelected, bool aUpdateHierarchy)
+        {
+            std::erase_if(aSelected, [&](node_index n) { return n >= iModel->node_count(); });
+            if (aPrimary && *aPrimary >= iModel->node_count())
+                aPrimary = std::nullopt;
+            if (aPrimary && std::find(aSelected.begin(), aSelected.end(), *aPrimary) == aSelected.end())
+                aSelected.push_back(*aPrimary);
+            if (!aPrimary && !aSelected.empty())
+                aPrimary = aSelected.back();
+            iSelection = aPrimary;
+            iSelected = std::move(aSelected);
             update_inspector();
-            update_hierarchy_selection();
+            if (aUpdateHierarchy)
+                update_hierarchy_selection();
             update_selection_info();
+            update_actions();
             iViewport.update();
+        }
+        bool selected(node_index aNode) const
+        {
+            return std::find(iSelected.begin(), iSelected.end(), aNode) != iSelected.end();
+        }
+        // the selection without the nodes whose ancestors are selected (they move with them)
+        std::vector<node_index> selection_roots() const
+        {
+            std::vector<node_index> result;
+            for (auto n : iSelected)
+                if (std::none_of(iSelected.begin(), iSelected.end(), [&](node_index other) { return other != n && is_self_or_descendant(n, other); }))
+                    result.push_back(n);
+            return result;
         }
         bool save()
         {
@@ -1132,24 +1164,47 @@ namespace neogfx::DesignStudio
             if (!iSelection)
                 return;
             begin_change();
-            auto const parent = parent_of(*iSelection);
-            auto const copy = copy_node(*iSelection, parent ? *parent : scene_graph::invalid_index);
-            if (!parent)
-                attach_root(copy);
-            // (beside it)
-            auto trs = scene_editing::node_trs(iModel->node(copy));
-            trs.translation.x += std::max(grid(), 1.0);
-            iModel->node(copy).set_trs(trs);
+            // (each of the selection's, the primary's copy the primary)
+            std::optional<node_index> primary;
+            std::vector<node_index> copies;
+            for (auto n : selection_roots())
+            {
+                auto const parent = parent_of(n);
+                auto const copy = copy_node(n, parent ? *parent : scene_graph::invalid_index);
+                if (!parent)
+                    attach_root(copy);
+                // (beside it)
+                auto trs = scene_editing::node_trs(iModel->node(copy));
+                trs.translation.x += std::max(grid(), 1.0);
+                iModel->node(copy).set_trs(trs);
+                copies.push_back(copy);
+                if (is_self_or_descendant(*iSelection, n))
+                    primary = copy;
+            }
             end_change(true);
-            select(copy);
+            select(primary, copies, true);
         }
         void remove_selection()
         {
             if (!iSelection)
                 return;
             begin_change();
-            iModel->remove_node(*iSelection);
+            // (one at a time: removing a node (and its descendants) renumbers the nodes after them)
+            auto remaining = selection_roots();
+            while (!remaining.empty())
+            {
+                auto const node = remaining.back();
+                remaining.pop_back();
+                std::vector<node_index> removed;
+                for (node_index n = 0u; n < iModel->node_count(); ++n)
+                    if (is_self_or_descendant(n, node))
+                        removed.push_back(n);
+                iModel->remove_node(node);
+                for (auto& n : remaining)
+                    n -= static_cast<node_index>(std::count_if(removed.begin(), removed.end(), [&](node_index r) { return r < n; }));
+            }
             iSelection = std::nullopt;
+            iSelected.clear();
             end_change(true);
             select(std::nullopt);
         }
@@ -1187,7 +1242,8 @@ namespace neogfx::DesignStudio
             };
             for (node_index n = 0u; n < iModel->node_count() && n < world.size(); ++n)
             {
-                if (!world[n] || (iSelection && !is_self_or_descendant(n, *iSelection)))
+                if (!world[n] || (!iSelected.empty() &&
+                    std::none_of(iSelected.begin(), iSelected.end(), [&](node_index s) { return is_self_or_descendant(n, s); })))
                     continue;
                 auto const local = iModel->node(n).has_mesh() ? scene_editing::mesh_bounds(*iModel, iModel->node(n).mesh()) : std::nullopt;
                 if (local)
@@ -1348,6 +1404,11 @@ namespace neogfx::DesignStudio
             iAddEmpty.set_tool_tip_text("Add an empty node"_t);
             iDuplicate.set_tool_tip_text("Duplicate (Ctrl+D)"_t);
             iDelete.set_tool_tip_text("Delete (Delete)"_t);
+            iCollapseAll.set_tool_tip_text("Collapse the hierarchy"_t);
+            iExpandAll.set_tool_tip_text("Expand the hierarchy"_t);
+            iToolbar.add_action(iCollapseAll);
+            iToolbar.add_action(iExpandAll);
+            iToolbar.add_separator();
             iToolbar.add_action(iSave);
             iToolbar.add_separator();
             iToolbar.add_action(iUndo);
@@ -1401,6 +1462,8 @@ namespace neogfx::DesignStudio
             iSink += iAddEmpty.triggered([this]() { add_marker("node", {}); });
             iSink += iDuplicate.triggered([this]() { duplicate(); });
             iSink += iDelete.triggered([this]() { remove_selection(); });
+            iSink += iCollapseAll.triggered([this]() { collapse_hierarchy(); });
+            iSink += iExpandAll.triggered([this]() { expand_hierarchy(); });
             update_actions();
         }
         void init_inspector()
@@ -1462,14 +1525,30 @@ namespace neogfx::DesignStudio
                 if (iUpdatingInspector || !iSelection)
                     return;
                 begin_change();
+                auto const before = scene_editing::node_trs(iModel->node(*iSelection));
+                vec3 const eulerBefore = scene_editing::to_euler(before.rotation);
                 scene_graph::i_node::trs_transform trs;
                 for (std::uint32_t a = 0u; a < 3u; ++a)
                 {
                     trs.translation[a] = iTranslation[a].value();
                     trs.scale[a] = iScale[a].value();
                 }
-                trs.rotation = scene_editing::from_euler(vec3{ to_rad(iRotation[0].value()), to_rad(iRotation[1].value()), to_rad(iRotation[2].value()) });
+                vec3 const euler{ to_rad(iRotation[0].value()), to_rad(iRotation[1].value()), to_rad(iRotation[2].value()) };
+                trs.rotation = scene_editing::from_euler(euler);
                 iModel->node(*iSelection).set_trs(trs);
+                // the rest of the selection: the same change (moved, turned (about their own origins) and scaled by as much)
+                for (auto n : selection_roots())
+                {
+                    if (n == *iSelection)
+                        continue;
+                    auto other = scene_editing::node_trs(iModel->node(n));
+                    other.translation = other.translation + (trs.translation - before.translation);
+                    other.rotation = scene_editing::from_euler(scene_editing::to_euler(other.rotation) + (euler - eulerBefore));
+                    for (std::uint32_t a = 0u; a < 3u; ++a)
+                        if (trs.scale[a] != before.scale[a])
+                            other.scale[a] = std::abs(before.scale[a]) > 1e-9 ? other.scale[a] * trs.scale[a] / before.scale[a] : trs.scale[a];
+                    iModel->node(n).set_trs(other);
+                }
                 end_change(false);
             };
             for (auto* boxes : { &iTranslation, &iRotation, &iScale })
@@ -1492,15 +1571,25 @@ namespace neogfx::DesignStudio
             iHierarchyPresentationModel.set_item_model(iHierarchyModel);
             iHierarchyPresentationModel.set_column_read_only(0u);
             iHierarchy.set_presentation_model(iHierarchyPresentationModel);
-            iHierarchy.selection_model().set_mode(item_selection_mode::SingleSelection);
-            iSink += iHierarchy.selection_model().current_index_changed([this](optional_item_presentation_model_index const& aCurrent, optional_item_presentation_model_index const&)
+            // (several: Ctrl+click)
+            iHierarchy.selection_model().set_mode(item_selection_mode::ExtendedSelection);
+            iSink += iHierarchy.selection_model().selection_changed([this](item_selection const&, item_selection const&)
             {
                 if (iUpdatingHierarchy)
                     return;
-                if (aCurrent)
-                    select(iHierarchyModel.item(iHierarchyPresentationModel.to_item_model_index(*aCurrent)));
-                else
-                    select(std::nullopt);
+                auto const& selectionModel = iHierarchy.selection_model();
+                std::vector<node_index> selected;
+                for (std::uint32_t row = 0u; row < iHierarchyPresentationModel.rows(); ++row)
+                {
+                    item_presentation_model_index const index{ row, 0u };
+                    if (selectionModel.is_selected(index))
+                        selected.push_back(iHierarchyModel.item(iHierarchyPresentationModel.to_item_model_index(index)));
+                }
+                // (the primary: the current row (the one clicked), if selected)
+                std::optional<node_index> primary;
+                if (selectionModel.has_current_index() && selectionModel.is_selected(selectionModel.current_index()))
+                    primary = iHierarchyModel.item(iHierarchyPresentationModel.to_item_model_index(selectionModel.current_index()));
+                select(primary, selected, false);
             });
         }
         void init_viewport()
@@ -1540,11 +1629,12 @@ namespace neogfx::DesignStudio
         {
             if (iSelection && *iSelection >= iModel->node_count())
                 iSelection = std::nullopt;
+            std::erase_if(iSelected, [&](node_index n) { return n >= iModel->node_count(); });
             iViewport.rebuild();
             rebuild_hierarchy();
             modified();
             update_actions();
-            select(iSelection);
+            select(iSelection, iSelected, true);
         }
         void modified()
         {
@@ -1712,20 +1802,45 @@ namespace neogfx::DesignStudio
                     iHierarchyModel.update_cell_data(item_model_index{ row }, string{ iModel->node(n).name().value().to_std_string() });
             }
         }
+        void collapse_hierarchy()
+        {
+            // (from the last row up: collapsing a row moves the rows after it; the selection stays (shown again by Expand All))
+            iUpdatingHierarchy = true;
+            iHierarchy.selection_model().clear_current_index();
+            iHierarchy.selection_model().clear_selection();
+            for (auto row = iHierarchyPresentationModel.rows(); row-- > 0u;)
+                iHierarchyPresentationModel.collapse(item_presentation_model_index{ row, 0u });
+            iUpdatingHierarchy = false;
+        }
+        void expand_hierarchy()
+        {
+            for (std::uint32_t row = 0u; row < iHierarchyModel.rows(); ++row)
+                iHierarchyPresentationModel.expand_to(item_model_index{ row });
+            update_hierarchy_selection();
+        }
         void update_hierarchy_selection()
         {
             iUpdatingHierarchy = true;
-            bool found = false;
-            if (iSelection)
-                for (std::uint32_t row = 0u; row < iHierarchyModel.rows(); ++row)
-                    if (iHierarchyModel.item(item_model_index{ row }) == *iSelection)
-                    {
-                        iHierarchyPresentationModel.expand_to(item_model_index{ row });
-                        iHierarchy.selection_model().set_current_index(iHierarchyPresentationModel.from_item_model_index(item_model_index{ row }));
-                        found = true;
-                        break;
-                    }
-            if (!found)
+            // the selection's rows selected (highlighted), the primary's current (which scrolls it into view), as clicks on them make them
+            iHierarchy.selection_model().clear_selection();
+            // (shown first: expanding moves the rows after)
+            for (std::uint32_t row = 0u; row < iHierarchyModel.rows(); ++row)
+                if (selected(iHierarchyModel.item(item_model_index{ row })))
+                    iHierarchyPresentationModel.expand_to(item_model_index{ row });
+            std::optional<item_presentation_model_index> current;
+            for (std::uint32_t row = 0u; row < iHierarchyModel.rows(); ++row)
+            {
+                auto const n = iHierarchyModel.item(item_model_index{ row });
+                if (!selected(n))
+                    continue;
+                auto const index = iHierarchyPresentationModel.from_item_model_index(item_model_index{ row });
+                iHierarchy.selection_model().select(index, item_selection_operation::Select);
+                if (iSelection && n == *iSelection)
+                    current = index;
+            }
+            if (current)
+                iHierarchy.selection_model().set_current_index(*current);
+            else
                 iHierarchy.selection_model().clear_current_index();
             iUpdatingHierarchy = false;
         }
@@ -1837,6 +1952,8 @@ namespace neogfx::DesignStudio
             std::string info = node.name().has_value() ? node.name().value().to_std_string() : "node " + std::to_string(*iSelection);
             for (auto const& component : game::scene_components(node))
                 info += " [" + component.name() + "]";
+            if (iSelected.size() > 1u)
+                info += " (+" + std::to_string(iSelected.size() - 1u) + " selected)";
             iSelectionInfo->set_text(string{ info });
         }
         void update_camera_info()
@@ -1954,6 +2071,12 @@ namespace neogfx::DesignStudio
                 drag d;
                 d.axis = handle;
                 d.start = scene_editing::node_trs(iModel->node(*iSelection));
+                for (auto n : iSelected)
+                {
+                    d.starts.push_back(scene_editing::node_trs(iModel->node(n)));
+                    auto const world = world_of(n);
+                    d.startPositions.push_back(world ? scene_editing::translation_of(*world) : vec3{});
+                }
                 d.origin = g.first;
                 d.direction = g.second[handle];
                 d.startMouse = aPosition;
@@ -1970,6 +2093,8 @@ namespace neogfx::DesignStudio
                 return;
             auto& d = *iDrag;
             auto trs = d.start;
+            // (the rest of the selection's: from their starts)
+            std::function<scene_graph::i_node::trs_transform(node_index, std::size_t)> others;
             if (iTool == tool::Move || iTool == tool::Scale)
             {
                 auto const ray = iViewport.ray(aPosition);
@@ -1978,6 +2103,14 @@ namespace neogfx::DesignStudio
                 auto const parameter = scene_editing::line_parameter(d.origin, d.direction, ray->first, ray->second);
                 if (!parameter)
                     return;
+                // (a world position to a node's parent's space)
+                auto const to_parent = [&](node_index aNode, vec3 const& aWorldPosition)
+                {
+                    auto const parent = parent_of(aNode);
+                    auto const parentWorld = parent ? world_of(*parent) : std::nullopt;
+                    auto const inverseParent = parentWorld ? scene_editing::inverse(*parentWorld) : std::nullopt;
+                    return inverseParent ? scene_editing::transform_point(*inverseParent, aWorldPosition) : aWorldPosition;
+                };
                 if (iTool == tool::Move)
                 {
                     auto amount = *parameter - d.startParameter;
@@ -1986,20 +2119,35 @@ namespace neogfx::DesignStudio
                     if (snapping())
                         worldPosition[static_cast<std::uint32_t>(d.axis)] = scene_editing::snapped(worldPosition[static_cast<std::uint32_t>(d.axis)], grid());
                     // (to the parent's space)
-                    auto const parent = parent_of(*iSelection);
-                    auto const parentWorld = parent ? world_of(*parent) : std::nullopt;
-                    auto const inverseParent = parentWorld ? scene_editing::inverse(*parentWorld) : std::nullopt;
-                    trs.translation = inverseParent ? scene_editing::transform_point(*inverseParent, worldPosition) : worldPosition;
+                    trs.translation = to_parent(*iSelection, worldPosition);
+                    // (the rest of the selection moved as far)
+                    others = [&d, to_parent, moved = worldPosition - d.origin](node_index aNode, std::size_t aIndex)
+                    {
+                        auto other = d.starts[aIndex];
+                        other.translation = to_parent(aNode, d.startPositions[aIndex] + moved);
+                        return other;
+                    };
                 }
                 else
                 {
                     // (the handle's length: the ratio of the distances along it from the origin)
                     auto const from = std::abs(d.startParameter) > 1e-6 ? d.startParameter : gizmo_length(d.origin);
                     auto factor = std::max(*parameter / from, 0.001);
-                    auto value = d.start.scale[static_cast<std::uint32_t>(d.axis)] * factor;
-                    if (snapping())
-                        value = std::max(scene_editing::snapped(value, 0.1), 0.1);
-                    trs.scale[static_cast<std::uint32_t>(d.axis)] = std::max(value, 0.001);
+                    auto const scaled = [this, factor](scalar aStart)
+                    {
+                        auto value = aStart * factor;
+                        if (snapping())
+                            value = std::max(scene_editing::snapped(value, 0.1), 0.1);
+                        return std::max(value, 0.001);
+                    };
+                    trs.scale[static_cast<std::uint32_t>(d.axis)] = scaled(d.start.scale[static_cast<std::uint32_t>(d.axis)]);
+                    // (the rest of the selection scaled as much, along their own axes)
+                    others = [&d, scaled](node_index, std::size_t aIndex)
+                    {
+                        auto other = d.starts[aIndex];
+                        other.scale[static_cast<std::uint32_t>(d.axis)] = scaled(other.scale[static_cast<std::uint32_t>(d.axis)]);
+                        return other;
+                    };
                 }
             }
             else if (iTool == tool::Rotate)
@@ -2010,13 +2158,28 @@ namespace neogfx::DesignStudio
                 vec3 localAxis{};
                 localAxis[static_cast<std::uint32_t>(d.axis)] = 1.0;
                 trs.rotation = scene_graph::scene_graph_3d::multiply(d.start.rotation, scene_graph::scene_graph_3d::axis_angle(localAxis, angle));
+                // (the rest of the selection turned as far, about their own origins and axes)
+                others = [&d, localAxis, angle](node_index, std::size_t aIndex)
+                {
+                    auto other = d.starts[aIndex];
+                    other.rotation = scene_graph::scene_graph_3d::multiply(other.rotation, scene_graph::scene_graph_3d::axis_angle(localAxis, angle));
+                    return other;
+                };
             }
             if (!d.changed)
             {
                 begin_change();
                 d.changed = true;
             }
-            iModel->node(*iSelection).set_trs(trs);
+            // (n.b. the nodes whose ancestors are selected move with them)
+            auto const roots = selection_roots();
+            auto const is_root = [&](node_index aNode) { return std::find(roots.begin(), roots.end(), aNode) != roots.end(); };
+            if (is_root(*iSelection))
+                iModel->node(*iSelection).set_trs(trs);
+            if (others)
+                for (std::size_t i = 0u; i < iSelected.size() && i < d.starts.size(); ++i)
+                    if (iSelected[i] != *iSelection && is_root(iSelected[i]))
+                        iModel->node(iSelected[i]).set_trs(others(iSelected[i], i));
             update_inspector_transform();
             iViewport.update();
         }
@@ -2133,7 +2296,7 @@ namespace neogfx::DesignStudio
                 }
                 else if (game::find_scene_component(node, "monster_spawn"))
                     markerColor = color::MediumPurple;
-                bool const selected = iSelection && *iSelection == n;
+                bool const selected = this->selected(n);
                 aGc.draw_circle(to_gc(*at), selected ? 7.0_dip : 5.0_dip, pen{ selected ? selectionColor : markerColor, 2.0 }, brush{ markerColor.with_alpha(0.5) });
                 // (facing: -z; a directional light (e.g. the sun), shining along it: its ray down to the ground)
                 auto const facing = scene_editing::transform_direction(*world[n], vec3{ 0.0, 0.0, -1.0 }).normalized();
@@ -2153,14 +2316,16 @@ namespace neogfx::DesignStudio
                     }
                 }
             }
-            // the selection's box
-            if (iSelection && *iSelection < world.size() && world[*iSelection] && iModel->node(*iSelection).has_mesh())
+            // the selection's boxes
+            for (auto const s : iSelected)
             {
-                if (auto const bounds = scene_editing::mesh_bounds(*iModel, iModel->node(*iSelection).mesh()))
+                if (s >= world.size() || !world[s] || !iModel->node(s).has_mesh())
+                    continue;
+                if (auto const bounds = scene_editing::mesh_bounds(*iModel, iModel->node(s).mesh()))
                 {
                     vec3 corners[8];
                     for (int c = 0; c < 8; ++c)
-                        corners[c] = scene_editing::transform_point(*world[*iSelection], vec3{ (c & 1) ? bounds->second.x : bounds->first.x,
+                        corners[c] = scene_editing::transform_point(*world[s], vec3{ (c & 1) ? bounds->second.x : bounds->first.x,
                             (c & 2) ? bounds->second.y : bounds->first.y, (c & 4) ? bounds->second.z : bounds->first.z });
                     static constexpr int sEdges[12][2] = { {0,1},{2,3},{4,5},{6,7},{0,2},{1,3},{4,6},{5,7},{0,4},{1,5},{2,6},{3,7} };
                     for (auto const& edge : sEdges)
@@ -2200,7 +2365,8 @@ namespace neogfx::DesignStudio
         std::vector<scene_graph::scene_graph_3d> iRedo_;
         bool iInChange = false;
         bool iModified = false;
-        std::optional<node_index> iSelection;
+        std::optional<node_index> iSelection;   ///< (the selection's primary (current) node)
+        std::vector<node_index> iSelected;      ///< (the selection: its nodes, iSelection's included (several: selected in the hierarchy))
         std::optional<drag> iDrag;
         tool iTool = tool::Move;
         std::function<void(tool)> iChooseTool;
@@ -2252,6 +2418,8 @@ namespace neogfx::DesignStudio
         neogfx::action iAddEmpty;
         neogfx::action iDuplicate;
         neogfx::action iDelete;
+        neogfx::action iCollapseAll;
+        neogfx::action iExpandAll;
         ref_ptr<text_widget> iSelectionInfo;
         ref_ptr<text_widget> iCameraInfo;
         sink iSink;
