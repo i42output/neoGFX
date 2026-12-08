@@ -33,6 +33,7 @@
 
 #include <neogfx/app/i_app.hpp>
 #include <neogfx/gfx/i_texture.hpp>
+#include <neogfx/gfx/i_rendering_engine.hpp>
 #include "../i_native_texture.hpp"
 #include "../native_vertex.hpp"
 #include "d3d12_texture_manager.hpp"
@@ -2068,7 +2069,7 @@ namespace neogfx
         command_list()->ClearRenderTargetView(iColor->rtv.cpu, clearColor, 1u, &*rect);
     }
 
-    void d3d12_graphics_backend::clear_depth_buffer()
+    void d3d12_graphics_backend::clear_depth_buffer(float aDepth)
     {
         if (iDepthStencil == nullptr)
             return;
@@ -2077,7 +2078,7 @@ namespace neogfx
             return;
         transition(*iDepthStencil, D3D12_RESOURCE_STATE_DEPTH_WRITE);
         flush_barriers();
-        command_list()->ClearDepthStencilView(iDepthStencil->dsv.cpu, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0u, 1u, &*rect);
+        command_list()->ClearDepthStencilView(iDepthStencil->dsv.cpu, D3D12_CLEAR_FLAG_DEPTH, aDepth, 0u, 1u, &*rect);
     }
 
     void d3d12_graphics_backend::clear_stencil_buffer(std::int32_t aValue)
@@ -2188,7 +2189,7 @@ namespace neogfx
         for (std::uint32_t samples = std::min(aSamples, 32u); samples > 1u; samples /= 2u)
         {
             bool supported = true;
-            for (auto const format : { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_D24_UNORM_S8_UINT })
+            for (auto const format : { DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_D24_UNORM_S8_UINT, DXGI_FORMAT_D32_FLOAT_S8X24_UINT })
             {
                 D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels = {};
                 levels.Format = format;
@@ -2263,16 +2264,21 @@ namespace neogfx
         return result;
     }
 
+    DXGI_FORMAT d3d12_graphics_backend::depth_stencil_format() const
+    {
+        return service<i_rendering_engine>().depth_precision() == depth_precision::Float32 ? DXGI_FORMAT_D32_FLOAT_S8X24_UINT : DXGI_FORMAT_D24_UNORM_S8_UINT;
+    }
+
     std::unique_ptr<d3d12_image> d3d12_graphics_backend::create_depth_stencil_image(std::uint32_t aWidth, std::uint32_t aHeight, std::uint32_t aSamples)
     {
         auto result = std::make_unique<d3d12_image>();
-        result->format = DXGI_FORMAT_D24_UNORM_S8_UINT;
+        result->format = depth_stencil_format();
         result->srvFormat = DXGI_FORMAT_UNKNOWN;
         result->depthStencil = true;
         result->samples = std::max(aSamples, 1u);
         result->width = std::max(aWidth, 1u);
         result->height = std::max(aHeight, 1u);
-        result->texelSize = 4u;
+        result->texelSize = result->format == DXGI_FORMAT_D32_FLOAT_S8X24_UINT ? 8u : 4u;
         auto const heap = heap_properties(D3D12_HEAP_TYPE_DEFAULT);
         auto const desc = texture_desc(result->width, result->height, result->format, result->samples, 1u,
             D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL | D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE);
@@ -2496,6 +2502,22 @@ namespace neogfx
     void d3d12_graphics_backend::enable_blending(bool aEnable)
     {
         iState.blending = aEnable;
+    }
+
+    void d3d12_graphics_backend::set_reversed_depth(bool aReversed)
+    {
+        if (iState.reversedDepth == aReversed)
+            return;
+        iState.reversedDepth = aReversed;
+        // (the comparison mirrored, so reversing it again restores it)
+        switch (iState.depthCompare)
+        {
+        case D3D12_COMPARISON_FUNC_LESS: set_depth_compare(D3D12_COMPARISON_FUNC_GREATER); break;
+        case D3D12_COMPARISON_FUNC_GREATER: set_depth_compare(D3D12_COMPARISON_FUNC_LESS); break;
+        case D3D12_COMPARISON_FUNC_LESS_EQUAL: set_depth_compare(D3D12_COMPARISON_FUNC_GREATER_EQUAL); break;
+        case D3D12_COMPARISON_FUNC_GREATER_EQUAL: set_depth_compare(D3D12_COMPARISON_FUNC_LESS_EQUAL); break;
+        default: break;
+        }
     }
 
     void d3d12_graphics_backend::set_depth_compare(D3D12_COMPARISON_FUNC aCompare)

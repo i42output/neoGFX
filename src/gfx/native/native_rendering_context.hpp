@@ -342,7 +342,7 @@ namespace neogfx
         void subpixel_rendering_on();
         void subpixel_rendering_off();
         void clear(const color& aColor);
-        void clear_depth_buffer();
+        void clear_depth_buffer(scalar aDepth = 1.0);
         void clear_stencil_buffer();
         void fill_stencil_buffer();
         void enable_stencil_test();
@@ -368,7 +368,7 @@ namespace neogfx
         void draw_path(const ssbo_range& aPath, path_shape aPathShape, const rect aBoundingRect, const pen& aPen, const brush& aFill);
         void draw_shapes(const render_batch& aDrawShapeOps);
         void draw_shape(const game::mesh& aMesh, const vec3& aPosition, const pen& aPen);
-        void draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer, const mat44& aTransformation);
+        void draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer, const mat44& aTransformation, bool aReversedDepth = false);
         void fill_shape(const game::mesh& aMesh, const vec3& aPosition, const brush& aFill);
         void draw_glyphs(const render_batch& aDrawGlyphOps);
         void draw_glyphs(const draw_glyph* aBegin, const draw_glyph* aEnd);

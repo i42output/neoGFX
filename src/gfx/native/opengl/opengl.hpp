@@ -44,3 +44,9 @@ inline void* to_opaque_handle(T aGlHandle)
 {
     return reinterpret_cast<void*>(static_cast<std::ptrdiff_t>(aGlHandle));
 }
+
+namespace neogfx
+{
+    // the format depth/stencil buffers are made in: the rendering engine's depth precision's (see i_rendering_engine::depth_precision)
+    GLenum opengl_depth_stencil_format();
+}

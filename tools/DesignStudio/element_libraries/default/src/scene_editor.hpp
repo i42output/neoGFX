@@ -490,6 +490,9 @@ namespace neogfx::DesignStudio
             set_shadows(true);
             set_shadow_algorithm(game::scene_shadow_algorithm::Cascaded);
             set_environment_background(pbr_background_source::Prefiltered);
+            // reversed float depth: the precision for the editor's near plane and distant views (and the grid over the ground)
+            service<i_rendering_engine>().set_scene_depth(scene_depth::Reversed);
+            service<i_rendering_engine>().set_depth_precision(depth_precision::Float32);
             iGridSink += EntitiesRendered([this](i_graphics_context& aGc, std::int32_t aLayer)
             {
                 if (aLayer == 0)
@@ -603,9 +606,12 @@ namespace neogfx::DesignStudio
         {
             return iMode == camera_mode::Orbit ? iTarget : iEye + forward() * 10.0;
         }
+        // the near plane: as far as it can be without clipping what is being looked at, as the depth buffer's precision at a
+        // distance is in proportion to it (with it at a few centimetres, surfaces a centimetre apart (e.g. a road on the ground) 
+        // fight a few tens of metres away)
         scalar near_plane() const
         {
-            return iMode == camera_mode::Orbit ? std::clamp(iDistance * 0.005, 0.01, 1.0) : 0.05;
+            return iMode == camera_mode::Orbit ? std::clamp(iDistance * 0.02, 0.05, 5.0) : 0.25;
         }
         // the grid's spacing (0 for no grid)
         void set_grid(scalar aStep)
@@ -863,7 +869,7 @@ namespace neogfx::DesignStudio
                     game::set_render_cache_dirty(*iGridEcs, entity);
                 }
             }
-            aGc.draw_entities(*iGridEcs, 0, *entity_transformation());
+            aGc.draw_entities(*iGridEcs, 0, *entity_transformation(), reversed_depth());
         }
     private:
         // what the grid was made for
@@ -945,7 +951,7 @@ namespace neogfx::DesignStudio
             iTranslationLabel{ iInspectorLayout, "Position (m)"_t },
             iTranslationRow{ iInspectorLayout },
             iTranslation{ { double_spin_box{ iTranslationRow }, double_spin_box{ iTranslationRow }, double_spin_box{ iTranslationRow } } },
-            iRotationLabel{ iInspectorLayout, "Rotation (degrees: yaw y, pitch x, roll z)"_t },
+            iRotationLabel{ iInspectorLayout, "Rotation (degrees: pitch x, yaw y, roll z)"_t },
             iRotationRow{ iInspectorLayout },
             iRotation{ { double_spin_box{ iRotationRow }, double_spin_box{ iRotationRow }, double_spin_box{ iRotationRow } } },
             iScaleLabel{ iInspectorLayout, "Scale (a brush's size, m)"_t },
@@ -1415,6 +1421,28 @@ namespace neogfx::DesignStudio
             for (auto* boxes : { &iTranslation, &iRotation, &iScale })
                 for (auto& box : *boxes)
                     box.set_text_box_size_hint(size_hint{ string{ "-00000.000" } });
+            // a vertical axis colour bar to the left of each box's text box: x red, y green and z blue
+            {
+                color const x{ 230, 64, 64 };
+                color const y{ 96, 196, 64 };
+                color const z{ 64, 128, 240 };
+                auto add_axis_bar = [](double_spin_box& aBox, color const& aColor)
+                {
+                    auto bar = make_ref<widget<>>();
+                    bar->set_background_color(aColor);
+                    bar->set_size_policy(size_constraint::Minimum, size_constraint::Expanding);
+                    bar->set_minimum_size(size{ 2.0_dip, 0.0 });
+                    bar->set_maximum_width(2.0_dip);
+                    bar->set_ignore_mouse_events(true);
+                    aBox.text_box().parent_layout().add_at(0, bar);
+                };
+                for (auto* boxes : { &iTranslation, &iRotation, &iScale })
+                {
+                    add_axis_bar((*boxes)[0], x);
+                    add_axis_bar((*boxes)[1], y);
+                    add_axis_bar((*boxes)[2], z);
+                }
+            }
             iLightIntensity.set_minimum(0.0);
             iLightIntensity.set_maximum(1e6);
             iLightIntensity.set_step(1.0);
@@ -1440,7 +1468,7 @@ namespace neogfx::DesignStudio
                     trs.translation[a] = iTranslation[a].value();
                     trs.scale[a] = iScale[a].value();
                 }
-                trs.rotation = scene_editing::from_euler(vec3{ to_rad(iRotation[1].value()), to_rad(iRotation[0].value()), to_rad(iRotation[2].value()) });
+                trs.rotation = scene_editing::from_euler(vec3{ to_rad(iRotation[0].value()), to_rad(iRotation[1].value()), to_rad(iRotation[2].value()) });
                 iModel->node(*iSelection).set_trs(trs);
                 end_change(false);
             };
@@ -1724,9 +1752,8 @@ namespace neogfx::DesignStudio
                     iTranslation[a].set_value(trs.translation[a], false);
                     iScale[a].set_value(trs.scale[a], false);
                 }
-                // (shown yaw (y), pitch (x), roll (z))
-                iRotation[0].set_value(to_deg(euler.y), false);
-                iRotation[1].set_value(to_deg(euler.x), false);
+                iRotation[0].set_value(to_deg(euler.x), false);
+                iRotation[1].set_value(to_deg(euler.y), false);
                 iRotation[2].set_value(to_deg(euler.z), false);
                 bool const light = node.has_light() && node.light() < iModel->light_count();
                 iLightIntensity.enable(light);
@@ -1736,6 +1763,9 @@ namespace neogfx::DesignStudio
             else
             {
                 iName.set_text(string{});
+                for (auto* boxes : { &iTranslation, &iRotation, &iScale })
+                    for (auto& box : *boxes)
+                        box.text_box().set_text(string{});
                 iLightIntensity.enable(false);
                 iComponents.set_text(string{});
             }
@@ -1755,8 +1785,8 @@ namespace neogfx::DesignStudio
                 iTranslation[a].set_value(trs.translation[a], false);
                 iScale[a].set_value(trs.scale[a], false);
             }
-            iRotation[0].set_value(to_deg(euler.y), false);
-            iRotation[1].set_value(to_deg(euler.x), false);
+            iRotation[0].set_value(to_deg(euler.x), false);
+            iRotation[1].set_value(to_deg(euler.y), false);
             iRotation[2].set_value(to_deg(euler.z), false);
             iUpdatingInspector = false;
         }

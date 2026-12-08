@@ -57,6 +57,22 @@ namespace neogfx
         None
     };
 
+    // the depth ordering of scenes (scene canvases' entities: see i_graphics_context::draw_entities) 
+    enum class scene_depth : std::uint32_t
+    {
+        Standard,   // the far plane at 1
+        Reversed    // reversed depth: the far plane at 0 (with Float32 depth precision: precision (nearly) independent of distance; 
+                    // OpenGL: with clip control (4.5, or GL_ARB_clip_control))
+    };
+
+    // the precision of depth buffers (render targets': windows' and render textures')
+    enum class depth_precision : std::uint32_t
+    {
+        Fixed24,    // 24-bit fixed point
+        Float32     // 32-bit float (where supported): with Reversed scene depth, precision (nearly) independent of distance, at the 
+                    // cost of the larger depth buffer's bandwidth
+    };
+
     class i_rendering_engine : public i_service
     {
         // events
@@ -192,6 +208,12 @@ namespace neogfx
         virtual bool is_subpixel_rendering_on() const = 0;
         virtual void subpixel_rendering_on() = 0;
         virtual void subpixel_rendering_off() = 0;
+    public:
+        virtual neogfx::scene_depth scene_depth() const = 0;
+        virtual void set_scene_depth(neogfx::scene_depth aSceneDepth) = 0;
+        // (changed, depth buffers are made again, in its format, as their render targets are next used)
+        virtual neogfx::depth_precision depth_precision() const = 0;
+        virtual void set_depth_precision(neogfx::depth_precision aDepthPrecision) = 0;
     public:
         virtual void sync() = 0;
         virtual void render_now() = 0;

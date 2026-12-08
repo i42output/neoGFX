@@ -196,9 +196,12 @@ namespace neogfx
         virtual void enable_smoothing(bool aEnable) = 0;
         // the clears are scissored, and clear() honours the colour mask
         virtual void clear(color const& aColor) = 0;
-        virtual void clear_depth_buffer() = 0;
+        // (aDepth: 1 (the far plane), or 0 for reversed depth (see set_reversed_depth))
+        virtual void clear_depth_buffer(float aDepth) = 0;
         virtual void clear_stencil_buffer(std::int32_t aValue) = 0;
         virtual void apply_stencil(bool aEnabled, bool aUpdating, std::int32_t aRef) = 0;
+        // reversed depth (see i_graphics_context::draw_entities): the depth test passes greater (nearer) depths, until reset
+        virtual void set_reversed_depth(bool aReversed) = 0;
         virtual bool depth_test_enabled() const = 0;
         virtual void enable_depth_test(bool aEnable) = 0;
         // textures (see i_texture::bind)

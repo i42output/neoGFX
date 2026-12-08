@@ -64,12 +64,14 @@ namespace neogfx
     private:
         bool need_to_create_frame_buffer() const;
         void create_frame_buffer() const;
+        void update_depth_stencil_buffer() const;
         void sync();
         void create_sync();
     private:
         mutable GLuint iFrameBuffer;
         mutable optional_texture iFrameBufferTexture;
         mutable GLuint iDepthStencilBuffer;
+        mutable GLenum iDepthStencilFormat = GL_DEPTH24_STENCIL8;
         mutable size iFrameBufferExtents;
         GLsync iFences[FRAMES_IN_FLIGHT] = {};
         std::uint32_t iFrame = 0u;

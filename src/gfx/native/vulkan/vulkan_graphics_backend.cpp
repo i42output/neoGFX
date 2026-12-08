@@ -32,6 +32,7 @@
 
 #include <neogfx/app/i_app.hpp>
 #include <neogfx/gfx/i_texture.hpp>
+#include <neogfx/gfx/i_rendering_engine.hpp>
 #include "../i_native_texture.hpp"
 #include "../native_vertex.hpp"
 #include "vulkan_texture_manager.hpp"
@@ -884,6 +885,9 @@ namespace neogfx
             }
         if (iDepthStencilFormat == VK_FORMAT_UNDEFINED)
             throw failed_to_initialize("no depth/stencil format");
+        // (Float32 depth precision's (see i_rendering_engine::depth_precision))
+        if (format_supports(VK_FORMAT_D32_SFLOAT_S8_UINT, VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT))
+            iFloatDepthStencilFormat = VK_FORMAT_D32_SFLOAT_S8_UINT;
 
         for (auto& f : iFrames)
         {
@@ -1955,13 +1959,13 @@ namespace neogfx
         vkCmdClearAttachments(command_buffer(), 1u, &attachment, 1u, &clearRect);
     }
 
-    void vulkan_graphics_backend::clear_depth_buffer()
+    void vulkan_graphics_backend::clear_depth_buffer(float aDepth)
     {
         if (iDepthStencil == nullptr)
             return;
         begin_rendering();
         VkClearAttachment attachment{ VK_IMAGE_ASPECT_DEPTH_BIT, 0u };
-        attachment.clearValue.depthStencil = VkClearDepthStencilValue{ 1.0f, 0u };
+        attachment.clearValue.depthStencil = VkClearDepthStencilValue{ aDepth, 0u };
         auto const extent = target_extent();
         VkClearRect clearRect{ { { 0, 0 }, extent }, 0u, 1u };
         if (iState.scissorEnabled)
@@ -2126,6 +2130,9 @@ namespace neogfx
 
     VkFormat vulkan_graphics_backend::depth_stencil_format() const
     {
+        // (the format depth buffers are made in: the rendering engine's depth precision's, where supported)
+        if (iFloatDepthStencilFormat != VK_FORMAT_UNDEFINED && service<i_rendering_engine>().depth_precision() == depth_precision::Float32)
+            return iFloatDepthStencilFormat;
         return iDepthStencilFormat;
     }
 
@@ -2202,15 +2209,15 @@ namespace neogfx
     std::unique_ptr<vulkan_image> vulkan_graphics_backend::create_depth_stencil_image(std::uint32_t aWidth, std::uint32_t aHeight, VkSampleCountFlagBits aSamples)
     {
         auto result = std::make_unique<vulkan_image>();
-        result->format = iDepthStencilFormat;
+        result->format = depth_stencil_format();
         result->aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT;
         result->samples = aSamples;
         result->width = std::max(aWidth, 1u);
         result->height = std::max(aHeight, 1u);
-        result->texelSize = 4u;
+        result->texelSize = result->format == VK_FORMAT_D32_SFLOAT_S8_UINT ? 8u : 4u;
         VkImageCreateInfo imageInfo{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
         imageInfo.imageType = VK_IMAGE_TYPE_2D;
-        imageInfo.format = iDepthStencilFormat;
+        imageInfo.format = result->format;
         imageInfo.extent = VkExtent3D{ result->width, result->height, 1u };
         imageInfo.mipLevels = 1u;
         imageInfo.arrayLayers = 1u;
@@ -2230,7 +2237,7 @@ namespace neogfx
         VkImageViewCreateInfo viewInfo{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
         viewInfo.image = result->image;
         viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        viewInfo.format = iDepthStencilFormat;
+        viewInfo.format = result->format;
         viewInfo.subresourceRange = VkImageSubresourceRange{ result->aspect, 0u, 1u, 0u, 1u };
         vkCheck(vkCreateImageView(iDevice, &viewInfo, nullptr, &result->view));
         end_rendering();
@@ -2383,6 +2390,22 @@ namespace neogfx
     {
         iState.depthCompare = aCompareOp;
         iDynamicStateValid = false;
+    }
+
+    void vulkan_graphics_backend::set_reversed_depth(bool aReversed)
+    {
+        if (iState.reversedDepth == aReversed)
+            return;
+        iState.reversedDepth = aReversed;
+        // (the comparison mirrored, so reversing it again restores it)
+        switch (iState.depthCompare)
+        {
+        case VK_COMPARE_OP_LESS: set_depth_compare(VK_COMPARE_OP_GREATER); break;
+        case VK_COMPARE_OP_GREATER: set_depth_compare(VK_COMPARE_OP_LESS); break;
+        case VK_COMPARE_OP_LESS_OR_EQUAL: set_depth_compare(VK_COMPARE_OP_GREATER_OR_EQUAL); break;
+        case VK_COMPARE_OP_GREATER_OR_EQUAL: set_depth_compare(VK_COMPARE_OP_LESS_OR_EQUAL); break;
+        default: break;
+        }
     }
 
     void vulkan_graphics_backend::bind_texture(std::uint32_t aTextureUnit, vulkan_image const* aImage)

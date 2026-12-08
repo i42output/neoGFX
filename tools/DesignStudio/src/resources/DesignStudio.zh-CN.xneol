@@ -506,8 +506,8 @@
 		<target>旋转</target>
 	</text>
 	<text>
-		<source>Rotation (degrees: yaw y, pitch x, roll z)</source>
-		<target>旋转（度：偏航 y，俯仰 x，翻滚 z）</target>
+		<source>Rotation (degrees: pitch x, yaw y, roll z)</source>
+		<target>旋转（度：俯仰 x，偏航 y，翻滚 z）</target>
 	</text>
 	<text>
 		<source>Run</source>

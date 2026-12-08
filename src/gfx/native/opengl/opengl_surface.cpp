@@ -65,6 +65,7 @@ namespace neogfx
 
         if (need_to_create_frame_buffer())
             create_frame_buffer();
+        update_depth_stencil_buffer();
 
         GLint currentFramebuffer;
         glCheck(glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &currentFramebuffer));
@@ -131,6 +132,7 @@ namespace neogfx
 
         if (need_to_create_frame_buffer())
             create_frame_buffer();
+        update_depth_stencil_buffer();
 
         glCheck(glBindFramebuffer(GL_FRAMEBUFFER, iFrameBuffer));
         glCheck(glBindRenderbuffer(GL_RENDERBUFFER, iDepthStencilBuffer));
@@ -140,8 +142,8 @@ namespace neogfx
         if (status != GL_NO_ERROR && status != GL_FRAMEBUFFER_COMPLETE)
             throw failed_to_create_framebuffer(glErrorString(status));
         
-        glCheck(glClearDepth(1.0));
-        glCheck(glClear(GL_DEPTH_BUFFER_BIT));
+        // (through the backend: it enables depth writes for the clear, which is otherwise masked if a frame ended without them)
+        graphics_backend().clear_depth_buffer(1.0f);
 
         apply_viewport();
         
@@ -219,11 +221,24 @@ namespace neogfx
         // of different sizes are valid GL but not every driver handles them (e.g. VMware's)
         auto const storageExtents = target_texture().storage_extents();
 
+        iDepthStencilFormat = opengl_depth_stencil_format();
         glCheck(glGenRenderbuffers(1, &iDepthStencilBuffer));
         glCheck(glBindRenderbuffer(GL_RENDERBUFFER, iDepthStencilBuffer));
-        glCheck(glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, GL_DEPTH24_STENCIL8, static_cast<GLsizei>(storageExtents.cx), static_cast<GLsizei>(storageExtents.cy)));
+        glCheck(glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, iDepthStencilFormat, static_cast<GLsizei>(storageExtents.cx), static_cast<GLsizei>(storageExtents.cy)));
         glCheck(glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, iDepthStencilBuffer));
         glCheck(glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, iDepthStencilBuffer));
+    }
+
+    void opengl_surface::update_depth_stencil_buffer() const
+    {
+        // (its storage specified again when the rendering engine's depth precision has changed: see i_rendering_engine::depth_precision)
+        auto const format = opengl_depth_stencil_format();
+        if (iDepthStencilFormat == format)
+            return;
+        iDepthStencilFormat = format;
+        auto const storageExtents = target_texture().storage_extents();
+        glCheck(glBindRenderbuffer(GL_RENDERBUFFER, iDepthStencilBuffer));
+        glCheck(glRenderbufferStorageMultisample(GL_RENDERBUFFER, 4, iDepthStencilFormat, static_cast<GLsizei>(storageExtents.cx), static_cast<GLsizei>(storageExtents.cy)));
     }
 
     void opengl_surface::sync()

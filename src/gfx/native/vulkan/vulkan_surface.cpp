@@ -72,6 +72,7 @@ namespace neogfx
 
         if (need_to_create_frame_buffer())
             create_frame_buffer();
+        update_depth_stencil_buffer();
 
         backend().set_render_target(&frame_buffer_image(), iDepthStencilBuffer.get());
 
@@ -112,10 +113,11 @@ namespace neogfx
 
         if (need_to_create_frame_buffer())
             create_frame_buffer();
+        update_depth_stencil_buffer();
 
         backend().set_render_target(&frame_buffer_image(), iDepthStencilBuffer.get());
 
-        backend().clear_depth_buffer();
+        backend().clear_depth_buffer(1.0f);
 
         apply_viewport();
 
@@ -194,6 +196,16 @@ namespace neogfx
 
         auto const& image = frame_buffer_image();
 
+        iDepthStencilBuffer = backend().create_depth_stencil_image(image.width, image.height, image.samples);
+    }
+
+    void vulkan_surface::update_depth_stencil_buffer() const
+    {
+        // (made again when the rendering engine's depth precision has changed: see i_rendering_engine::depth_precision)
+        if (iDepthStencilBuffer == nullptr || iDepthStencilBuffer->format == backend().depth_stencil_format())
+            return;
+        auto const& image = frame_buffer_image();
+        backend().destroy_image(iDepthStencilBuffer);
         iDepthStencilBuffer = backend().create_depth_stencil_image(image.width, image.height, image.samples);
     }
 

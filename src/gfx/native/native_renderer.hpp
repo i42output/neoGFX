@@ -157,6 +157,11 @@ namespace neogfx
         void subpixel_rendering_on() override;
         void subpixel_rendering_off() override;
     public:
+        neogfx::scene_depth scene_depth() const override;
+        void set_scene_depth(neogfx::scene_depth aSceneDepth) override;
+        neogfx::depth_precision depth_precision() const override;
+        void set_depth_precision(neogfx::depth_precision aDepthPrecision) override;
+    public:
         bool frame_rate_limited() const override;
         void enable_frame_rate_limiter(bool aEnable) override;
         std::uint32_t frame_rate_limit() const override;
@@ -186,6 +191,8 @@ namespace neogfx
         bool iStencilBasedInvalidation;
         bool iRenderQueueOptimisation;
         bool iSubpixelRendering;
+        neogfx::scene_depth iSceneDepth = neogfx::scene_depth::Standard;
+        neogfx::depth_precision iDepthPrecision = neogfx::depth_precision::Fixed24;
         typedef std::unordered_map<i_vertex_provider*, native_vertex_buffer<>> vertex_buffers_map;
         mutable vertex_buffers_map iVertexBuffers;
         mutable std::optional<vertex_buffers_map::iterator> iLastVertexBufferUsed;

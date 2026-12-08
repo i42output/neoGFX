@@ -989,6 +989,20 @@ namespace neogfx
 
         bind();
 
+        // (the depth/stencil buffer's storage, in the rendering engine's depth precision's format: see i_rendering_engine::depth_precision)
+        auto const depth_stencil_storage = [&]()
+        {
+            iDepthStencilFormat = opengl_depth_stencil_format();
+            if (sampling() != texture_sampling::Multisample)
+            {
+                glCheck(glRenderbufferStorage(GL_RENDERBUFFER, iDepthStencilFormat, static_cast<GLsizei>(storage_extents().cx), static_cast<GLsizei>(storage_extents().cy)));
+            }
+            else
+            {
+                glCheck(glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples(), iDepthStencilFormat, static_cast<GLsizei>(storage_extents().cx), static_cast<GLsizei>(storage_extents().cy)));
+            }
+        };
+
         if (iFrameBuffer == 0)
         {
             glCheck(glEnable(GL_MULTISAMPLE));
@@ -1000,14 +1014,7 @@ namespace neogfx
             glCheck(glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, to_gl_enum(sampling()), static_cast<GLuint>(reinterpret_cast<std::intptr_t>(handle())), 0));
             glCheck(glGenRenderbuffers(1, &iDepthStencilBuffer));
             glCheck(glBindRenderbuffer(GL_RENDERBUFFER, iDepthStencilBuffer));
-            if (sampling() != texture_sampling::Multisample)
-            {
-                glCheck(glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, static_cast<GLsizei>(storage_extents().cx), static_cast<GLsizei>(storage_extents().cy)));
-            }
-            else
-            {
-                glCheck(glRenderbufferStorageMultisample(GL_RENDERBUFFER, samples(), GL_DEPTH24_STENCIL8, static_cast<GLsizei>(storage_extents().cx), static_cast<GLsizei>(storage_extents().cy)));
-            }
+            depth_stencil_storage();
             glCheck(glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, iDepthStencilBuffer));
             glCheck(glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, iDepthStencilBuffer));
             glCheck(glClearDepth(1.0));
@@ -1034,6 +1041,8 @@ namespace neogfx
                 glCheck(glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, to_gl_enum(sampling()), static_cast<GLuint>(reinterpret_cast<std::intptr_t>(handle())), 0));
             }
             glCheck(glBindRenderbuffer(GL_RENDERBUFFER, iDepthStencilBuffer));
+            if (iDepthStencilFormat != opengl_depth_stencil_format())
+                depth_stencil_storage();
         }
         
         GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);

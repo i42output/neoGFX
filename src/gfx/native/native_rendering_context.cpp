@@ -687,7 +687,7 @@ namespace neogfx
                 for (auto op = opBatch.cbegin(); op != opBatch.cend(); ++op)
                 {
                     update_state(*op);
-                    clear_depth_buffer();
+                    clear_depth_buffer(static_variant_cast<const graphics_operation::clear_depth_buffer&>(**op).depth);
                 }
                 break;
             case graphics_operation::ClearStencilBuffer:
@@ -793,7 +793,7 @@ namespace neogfx
                 {
                     update_state(*op);
                     auto const& args = static_variant_cast<const graphics_operation::draw_entities&>(**op);
-                    draw_entities(*args.ecs, args.layer, args.transformation);
+                    draw_entities(*args.ecs, args.layer, args.transformation, args.reversedDepth);
                 }
                 break;
             case graphics_operation::DrawGlyph:
@@ -1212,9 +1212,9 @@ namespace neogfx
         graphics_backend().clear(aColor);
     }
 
-    void native_rendering_context::clear_depth_buffer()
+    void native_rendering_context::clear_depth_buffer(scalar aDepth)
     {
-        graphics_backend().clear_depth_buffer();
+        graphics_backend().clear_depth_buffer(static_cast<float>(aDepth));
     }
 
     void native_rendering_context::clear_stencil_buffer()
@@ -2130,9 +2130,35 @@ namespace neogfx
         }
     }
 
-    void native_rendering_context::draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer, const mat44& aTransformation)
+    void native_rendering_context::draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer, const mat44& aTransformation, bool aReversedDepth)
     {
         use_shader_program usp{ *this, rendering_engine().default_shader_program(), iFastState.opacity };
+
+        // reversed depth (see i_graphics_context::draw_entities): the transformation's clip space depth passed through, and the 
+        // depth test passing greater (nearer) depths, while these entities are drawn
+        struct reversed_depth
+        {
+            i_graphics_backend& backend;
+            i_standard_vertex_shader& vertexShader;
+            bool const reversed;
+            reversed_depth(i_graphics_backend& aBackend, i_standard_vertex_shader& aVertexShader, bool aReversed) :
+                backend{ aBackend }, vertexShader{ aVertexShader }, reversed{ aReversed }
+            {
+                if (reversed)
+                {
+                    backend.set_reversed_depth(true);
+                    vertexShader.set_depth_pass_through(true);
+                }
+            }
+            ~reversed_depth()
+            {
+                if (reversed)
+                {
+                    backend.set_reversed_depth(false);
+                    vertexShader.set_depth_pass_through(false);
+                }
+            }
+        } reversedDepth{ graphics_backend(), rendering_engine().default_shader_program().standard_vertex_shader(), aReversedDepth };
 
         neolib::scoped_flag snap{ iSnapToPixel, false };
 

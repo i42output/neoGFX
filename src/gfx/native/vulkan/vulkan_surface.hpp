@@ -60,6 +60,7 @@ namespace neogfx
         vulkan_image& frame_buffer_image() const;
         bool need_to_create_frame_buffer() const;
         void create_frame_buffer() const;
+        void update_depth_stencil_buffer() const;
         void create_window_surface();
     private:
         mutable optional_texture iFrameBufferTexture;

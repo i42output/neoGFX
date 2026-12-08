@@ -63,6 +63,9 @@ namespace neogfx::game
         // a transformation applied on the GPU to entity vertices (relative to the canvas origin) when drawn; may be projective
         optional_mat44 const& entity_transformation() const;
         void set_entity_transformation(optional_mat44 const& aTransformation);
+        // the entity transformation gives reversed depth (see i_graphics_context::draw_entities)
+        bool reversed_depth() const;
+        void set_reversed_depth(bool aReversedDepth);
     public:
         neogfx::logical_coordinate_system logical_coordinate_system() const override;
     public:
@@ -75,6 +78,7 @@ namespace neogfx::game
         std::vector<bool> iLayers;
         std::optional<face_culling> iFaceCulling;
         optional_mat44 iEntityTransformation;
+        bool iReversedDepth = false;
         sink iSink;
         std::optional<widget_timer> iUpdater;
         bool iEcsPaused;

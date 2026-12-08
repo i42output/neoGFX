@@ -147,6 +147,7 @@ namespace neogfx
     public:
         void clear(color const& aColor, std::optional<scalar> const& aZpos = std::optional<scalar>{}) final;
         void clear_depth_buffer() final;
+        void clear_depth_buffer(scalar aDepth) final;
         void clear_stencil_buffer() final;
         void enable_stencil_test() final;
         void disable_stencil_test() final;
@@ -188,6 +189,7 @@ namespace neogfx
         void draw_shape(game::mesh const& aShape, vec3 const& aPosition, pen const& aPen, brush const& aFill = brush{}) final;
         void draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer = 0) final;
         void draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer, mat44 const& aTransformation) final;
+        void draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer, mat44 const& aTransformation, bool aReversedDepth) final;
         void draw_focus_rect(rect const& aRect) final;
         // text
     public:

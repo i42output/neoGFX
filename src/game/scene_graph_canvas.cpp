@@ -578,8 +578,8 @@ namespace neogfx::game
             // n.b. single sampled buffers: multisampling them would only multiply the filter's cost (it is shaded per sample) for edges
             // that are blurred anyway
             scoped_filter<blur_filter> filter{ aGc, glow, true, texture_sampling::Normal };
-            filter.front_buffer().clear_depth_buffer();
-            filter.front_buffer().draw_entities(*iGlowEcs, 0, *entity_transformation());
+            filter.front_buffer().clear_depth_buffer(reversed_depth() ? 0.0 : 1.0);
+            filter.front_buffer().draw_entities(*iGlowEcs, 0, *entity_transformation(), reversed_depth());
         });
     }
 
@@ -1073,6 +1073,7 @@ namespace neogfx::game
             view[3][2] = 0.0;
             cull_faces(face_culling::None);
             set_entity_transformation(view);
+            set_reversed_depth(false);
             return;
         }
 
@@ -1166,20 +1167,29 @@ namespace neogfx::game
         if (iLighting && iLightingModel == scene_lighting::PhysicallyBased)
             service<i_rendering_engine>().default_shader_program().pbr_shader().set_pbr_light(
                 lightDirection, vec3{ cameraWorld[3][0], cameraWorld[3][1], cameraWorld[3][2] });
-        // NDC to canvas coordinates (y up, nearer is greater z): affine, so it composes with the projection
-        // ahead of the GPU's perspective divide
-        scalar const depthScale = 0.45 * std::max(width, height);
+        // NDC to canvas coordinates (y up): affine, so it composes with the projection ahead of the GPU's perspective divide.
+        // The depth (the rendering engine's scene depth):
+        // - Standard: nearer is greater z (on the canvas, mapped by the logical coordinates' projection);
+        // - Reversed: reversed depth (see i_graphics_context::draw_entities), passed through: the projection's depth row made 
+        //   (w - z) / 2, so OpenGL's -w (the near plane) to w (the far plane) becomes w (the near plane) to 0 (the far plane)
+        bool const reversedDepth = service<i_rendering_engine>().scene_depth() == scene_depth::Reversed;
+        mat44 depthProjection = projection;
+        if (reversedDepth)
+            for (std::uint32_t column = 0u; column < 4u; ++column)
+                depthProjection[column][2] = (projection[column][3] - projection[column][2]) / 2.0;
         mat44 viewport = mat44::identity();
         viewport[0][0] = width / 2.0;
         viewport[1][1] = height / 2.0;
-        viewport[2][2] = -depthScale;
+        if (!reversedDepth)
+            viewport[2][2] = -0.45 * std::max(width, height);
         viewport[3][0] = width / 2.0;
         viewport[3][1] = height / 2.0;
         bool doubleSided = false;
         for (auto const& e : iEntities)
             doubleSided = doubleSided || e.doubleSided;
         cull_faces(doubleSided ? face_culling::None : face_culling::Back);
-        set_entity_transformation(viewport * projection * inverse(cameraWorld));
+        set_entity_transformation(viewport * depthProjection * inverse(cameraWorld));
+        set_reversed_depth(reversedDepth);
     }
 
     bool scene_graph_canvas::mouse_camera_control() const

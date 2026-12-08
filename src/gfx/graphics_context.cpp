@@ -634,6 +634,11 @@ namespace neogfx
 
     void graphics_context::draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer, mat44 const& aTransformation)
     {
+        draw_entities(aEcs, aLayer, aTransformation, false);
+    }
+
+    void graphics_context::draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer, mat44 const& aTransformation, bool aReversedDepth)
+    {
         vec2 const toDeviceUnits = to_device_units(vec2{ 1.0, 1.0 });
         mat44 transformation{
             { toDeviceUnits.x, 0.0, 0.0, 0.0 },
@@ -658,7 +663,8 @@ namespace neogfx
             graphics_operation::draw_entities{
                 &aEcs,
                 aLayer,
-                transformation
+                transformation,
+                aReversedDepth
             });
     }
 
@@ -1267,6 +1273,11 @@ namespace neogfx
     void graphics_context::clear_depth_buffer()
     {
         rendering_context().enqueue(graphics_operation::clear_depth_buffer{});
+    }
+
+    void graphics_context::clear_depth_buffer(scalar aDepth)
+    {
+        rendering_context().enqueue(graphics_operation::clear_depth_buffer{ aDepth });
     }
 
     void graphics_context::clear_stencil_buffer()

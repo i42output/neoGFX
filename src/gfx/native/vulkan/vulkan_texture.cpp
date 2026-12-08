@@ -859,6 +859,12 @@ namespace neogfx
             backend().set_depth_compare(VK_COMPARE_OP_LESS_OR_EQUAL);
             iDepthStencil = backend().create_depth_stencil_image(iImage->width, iImage->height, iImage->samples);
         }
+        else if (iDepthStencil->format != backend().depth_stencil_format())
+        {
+            // (made again when the rendering engine's depth precision has changed: see i_rendering_engine::depth_precision)
+            backend().destroy_image(iDepthStencil);
+            iDepthStencil = backend().create_depth_stencil_image(iImage->width, iImage->height, iImage->samples);
+        }
 
         backend().set_render_target(iImage.get(), iDepthStencil.get());
 

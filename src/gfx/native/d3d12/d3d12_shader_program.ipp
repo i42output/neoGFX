@@ -125,10 +125,14 @@ namespace neogfx
             string invokeResults;
             neolib::set<shader_variable> ins;
             neolib::set<shader_variable> outs;
+            bool depthPassThrough = false;
             for (auto const& shader : shaders)
             {
                 if (shader->disabled())
                     continue;
+                for (auto const& uniform : shader->uniforms())
+                    if (std::string_view{ uniform.name().c_str() } == "uDepthPassThrough")
+                        depthPassThrough = true;
                 code += "\n"_s;
                 for (auto const& in : shader->in_variables())
                     ins.insert(in);
@@ -162,7 +166,9 @@ namespace neogfx
             // OpenGL clip space to Direct3D's: depth from [-w, w] to [0, w], and y negated (see d3d12_graphics_backend)
             if (stage->type() == shader_type::Vertex)
             {
-                invokeResults += "    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n"_s;
+                // (unless the depth is passed through: see i_standard_vertex_shader::set_depth_pass_through)
+                invokeResults += (depthPassThrough ? "    if (uDepthPassThrough == 0u)\n        "_s : "    "_s) + 
+                    "gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n"_s;
                 invokeResults += "    gl_Position.y = -gl_Position.y;\n"_s;
             }
             static const string mainFunction =

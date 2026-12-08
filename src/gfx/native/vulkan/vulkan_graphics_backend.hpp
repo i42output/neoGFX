@@ -276,9 +276,10 @@ namespace neogfx
         void set_xor_blending() final;
         void enable_smoothing(bool aEnable) final;
         void clear(color const& aColor) final;
-        void clear_depth_buffer() final;
+        void clear_depth_buffer(float aDepth) final;
         void clear_stencil_buffer(std::int32_t aValue) final;
         void apply_stencil(bool aEnabled, bool aUpdating, std::int32_t aRef) final;
+        void set_reversed_depth(bool aReversed) final;
         bool depth_test_enabled() const final;
         void enable_depth_test(bool aEnable) final;
     public:
@@ -382,6 +383,7 @@ namespace neogfx
             bool depthTest = false;
             bool depthWrite = true;
             VkCompareOp depthCompare = VK_COMPARE_OP_LESS;
+            bool reversedDepth = false;
             bool stencilTest = false;
             VkCompareOp stencilCompare = VK_COMPARE_OP_ALWAYS;
             VkStencilOp stencilPassOp = VK_STENCIL_OP_KEEP;
@@ -476,6 +478,7 @@ namespace neogfx
         PFN_vkCmdPushDescriptorSetKHR iCmdPushDescriptorSet = nullptr;
         bool iSampleRateShading = false;
         VkFormat iDepthStencilFormat = VK_FORMAT_UNDEFINED;
+        VkFormat iFloatDepthStencilFormat = VK_FORMAT_UNDEFINED; // (Float32 depth precision's: see depth_stencil_format)
         struct frame
         {
             VkCommandPool commandPool = VK_NULL_HANDLE;

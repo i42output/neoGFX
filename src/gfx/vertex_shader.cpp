@@ -43,6 +43,7 @@ namespace neogfx
         add_attribute<vec4f>("VertexWeights"_s, 13u);
         auto& normal = add_attribute<vec3f>("VertexNormal"_s, 14u);
         uModelTableBase = iModelTableBase;
+        uDepthPassThrough = 0u;
         uSceneLight = vec4f{};
         uSceneLightBase = 0u;
         uSceneLightCount = 0u;
@@ -74,6 +75,16 @@ namespace neogfx
         {
             iTransformationMatrix = aTransformationMatrix;
             uTransformationMatrix.uniform().mutable_value();
+        }
+    }
+
+    void standard_vertex_shader::set_depth_pass_through(bool aPassThrough)
+    {
+        if (iDepthPassThrough != aPassThrough)
+        {
+            iDepthPassThrough = aPassThrough;
+            uProjectionMatrix.uniform().mutable_value();
+            uDepthPassThrough.uniform().mutable_value();
         }
     }
 
@@ -151,6 +162,15 @@ namespace neogfx
         }
         else if (uProjectionMatrix.uniform().is_dirty())
             uProjectionMatrix = iProjectionMatrix->as<float>().transposed();
+        if (iDepthPassThrough && uProjectionMatrix.uniform().is_dirty())
+        {
+            // (the depth passed through: the projection's depth row (column, as transposed) z)
+            auto& projection = uProjectionMatrix.uniform().mutable_value().get<mat44f>();
+            for (std::uint32_t column = 0u; column < 4u; ++column)
+                projection[column][2] = (column == 2u ? 1.0f : 0.0f);
+        }
+        if (uDepthPassThrough.uniform().is_dirty())
+            uDepthPassThrough = iDepthPassThrough ? 1u : 0u;
 
         auto const& offset = aContext.offset();
         if (uTransformationMatrix.uniform().is_dirty() || iOffset == std::nullopt || *iOffset != offset)

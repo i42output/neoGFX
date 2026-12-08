@@ -239,6 +239,8 @@ namespace neogfx
     public:
         virtual void clear(color const& aColor, std::optional<scalar> const& aZpos = std::optional<scalar>{}) = 0;
         virtual void clear_depth_buffer() = 0;
+        // (aDepth: what it is cleared to: 1 (the far plane; as clear_depth_buffer()), or 0 for reversed depth (see draw_entities))
+        virtual void clear_depth_buffer(scalar aDepth) = 0;
         virtual void clear_stencil_buffer() = 0;
         virtual void enable_stencil_test() = 0;
         virtual void disable_stencil_test() = 0;
@@ -277,6 +279,11 @@ namespace neogfx
         virtual void draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer = 0) = 0;
         // aTransformation is applied on the GPU to entity vertices relative to the origin; it may be projective
         virtual void draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer, mat44 const& aTransformation) = 0;
+        // aReversedDepth: aTransformation gives the clip space depth itself, in [0, w] and reversed (the near plane at w, the far 
+        // plane at 0), so that a float depth buffer's precision is (nearly) independent of distance: it isn't mapped by the logical 
+        // coordinates' projection, and the depth test passes greater (nearer) depths, over a depth buffer cleared to 0 
+        // (clear_depth_buffer(0.0))
+        virtual void draw_entities(game::i_ecs& aEcs, game::scene_layer aLayer, mat44 const& aTransformation, bool aReversedDepth) = 0;
         virtual void draw_focus_rect(rect const& aRect) = 0;
         // text
     public:

@@ -167,6 +167,7 @@ namespace neogfx
 
         struct clear_depth_buffer
         {
+            scalar depth = 1.0; // (0 for reversed depth: see draw_entities)
         };
 
         struct clear_stencil_buffer
@@ -345,6 +346,7 @@ namespace neogfx
             game::i_ecs* ecs;
             game::scene_layer layer;
             mat44 transformation;
+            bool reversedDepth = false; // (see i_graphics_context::draw_entities)
         };
 
         struct draw_glyphs

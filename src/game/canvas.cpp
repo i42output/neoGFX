@@ -190,6 +190,16 @@ namespace neogfx::game
     {
         iEntityTransformation = aTransformation;
     }
+
+    bool canvas::reversed_depth() const
+    {
+        return iReversedDepth;
+    }
+
+    void canvas::set_reversed_depth(bool aReversedDepth)
+    {
+        iReversedDepth = aReversedDepth;
+    }
         
     logical_coordinate_system canvas::logical_coordinate_system() const
     {
@@ -252,17 +262,23 @@ namespace neogfx::game
             {
                 if (have_ecs() && ecs().component_registered<mesh_renderer>())
                 {
+                    scoped_component_data_lock<mesh_renderer> lgMeshRenderer{ ecs() };
+                    // (n.b. the state below after RenderingEntities, whose handlers may set the face culling, the entity transformation 
+                    // and reversed depth)
+                    RenderingEntities(aGc, 0);
                     std::optional<scoped_face_culling> sfc;
                     if (iFaceCulling.value_or(face_culling::None) != face_culling::None)
                         sfc.emplace(aGc, *iFaceCulling);
-                    scoped_component_data_lock<mesh_renderer> lgMeshRenderer{ ecs() };
-                    aGc.clear_depth_buffer();
-                    RenderingEntities(aGc, 0);
+                    bool const reversedDepth = iReversedDepth && iEntityTransformation;
+                    aGc.clear_depth_buffer(reversedDepth ? 0.0 : 1.0);
                     if (iEntityTransformation)
-                        aGc.draw_entities(ecs(), 0, *iEntityTransformation);
+                        aGc.draw_entities(ecs(), 0, *iEntityTransformation, reversedDepth);
                     else
                         aGc.draw_entities(ecs());
                     EntitiesRendered(aGc, 0);
+                    // (what is drawn afterwards (2D: e.g. a HUD, overlays, child widgets) uses ordinary depth, cleared to the far plane)
+                    if (reversedDepth)
+                        aGc.clear_depth_buffer(1.0);
                 }
             });
 
@@ -278,13 +294,16 @@ namespace neogfx::game
                     {
                         if (!layer_visible(layer))
                             continue;
-                        aGc.clear_depth_buffer();
                         RenderingEntities(aGc, layer);
+                        bool const reversedDepth = iReversedDepth && iEntityTransformation;
+                        aGc.clear_depth_buffer(reversedDepth ? 0.0 : 1.0);
                         if (iEntityTransformation)
-                            aGc.draw_entities(ecs(), layer, *iEntityTransformation);
+                            aGc.draw_entities(ecs(), layer, *iEntityTransformation, reversedDepth);
                         else
                             aGc.draw_entities(ecs(), layer);
                         EntitiesRendered(aGc, layer);
+                        if (reversedDepth)
+                            aGc.clear_depth_buffer(1.0);
                     }
                 }
             });

@@ -60,6 +60,7 @@ namespace neogfx
         d3d12_image& frame_buffer_image() const;
         bool need_to_create_frame_buffer() const;
         void create_frame_buffer() const;
+        void update_depth_stencil_buffer() const;
     private:
         mutable optional_texture iFrameBufferTexture;
         mutable std::unique_ptr<d3d12_image> iDepthStencilBuffer;

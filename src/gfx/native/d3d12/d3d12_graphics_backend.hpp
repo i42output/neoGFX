@@ -323,9 +323,10 @@ namespace neogfx
         void set_xor_blending() final;
         void enable_smoothing(bool aEnable) final;
         void clear(color const& aColor) final;
-        void clear_depth_buffer() final;
+        void clear_depth_buffer(float aDepth) final;
         void clear_stencil_buffer(std::int32_t aValue) final;
         void apply_stencil(bool aEnabled, bool aUpdating, std::int32_t aRef) final;
+        void set_reversed_depth(bool aReversed) final;
         bool depth_test_enabled() const final;
         void enable_depth_test(bool aEnable) final;
     public:
@@ -349,6 +350,8 @@ namespace neogfx
     public:
         std::unique_ptr<d3d12_image> create_image(std::uint32_t aWidth, std::uint32_t aHeight, DXGI_FORMAT aFormat, std::uint32_t aTexelSize,
             std::uint32_t aSamples = 1u, std::uint32_t aMipLevels = 1u);
+        // (the format depth buffers are made in: the rendering engine's depth precision's (see i_rendering_engine::depth_precision))
+        DXGI_FORMAT depth_stencil_format() const;
         std::unique_ptr<d3d12_image> create_depth_stencil_image(std::uint32_t aWidth, std::uint32_t aHeight, std::uint32_t aSamples);
         void destroy_image(std::unique_ptr<d3d12_image>& aImage);
         // aRowPitch: bytes per row of the data
@@ -439,6 +442,7 @@ namespace neogfx
             bool depthTest = false;
             bool depthWrite = true;
             D3D12_COMPARISON_FUNC depthCompare = D3D12_COMPARISON_FUNC_LESS;
+            bool reversedDepth = false;
             bool stencilTest = false;
             D3D12_COMPARISON_FUNC stencilCompare = D3D12_COMPARISON_FUNC_ALWAYS;
             D3D12_STENCIL_OP stencilPassOp = D3D12_STENCIL_OP_KEEP;

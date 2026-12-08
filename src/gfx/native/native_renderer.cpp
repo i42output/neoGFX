@@ -441,6 +441,26 @@ namespace neogfx
         }
     }
 
+    neogfx::scene_depth native_renderer::scene_depth() const
+    {
+        return iSceneDepth;
+    }
+
+    void native_renderer::set_scene_depth(neogfx::scene_depth aSceneDepth)
+    {
+        iSceneDepth = aSceneDepth;
+    }
+
+    neogfx::depth_precision native_renderer::depth_precision() const
+    {
+        return iDepthPrecision;
+    }
+
+    void native_renderer::set_depth_precision(neogfx::depth_precision aDepthPrecision)
+    {
+        iDepthPrecision = aDepthPrecision;
+    }
+
     bool native_renderer::frame_rate_limited() const
     {
         return iLimitFrameRate && neolib::service<neolib::i_power>().green_mode_active(); 

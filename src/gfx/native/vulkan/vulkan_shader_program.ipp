@@ -90,10 +90,14 @@ namespace neogfx
             string invokeResults;
             neolib::set<shader_variable> ins;
             neolib::set<shader_variable> outs;
+            bool depthPassThrough = false;
             for (auto const& shader : shaders)
             {
                 if (shader->disabled())
                     continue;
+                for (auto const& uniform : shader->uniforms())
+                    if (std::string_view{ uniform.name().c_str() } == "uDepthPassThrough")
+                        depthPassThrough = true;
                 code += "\n"_s;
                 for (auto const& in : shader->in_variables())
                     ins.insert(in);
@@ -107,9 +111,11 @@ namespace neogfx
                 invokeDeclarations += "    "_s + enum_to_string<shader_data_type>(out.type()) + " arg"_s + out.name() + " = "_s + out.link().name() + ";\n"_s;
                 invokeResults += "    "_s + out.name() + " = arg"_s + out.name() + ";\n"_s;
             }
-            // OpenGL clip space depth ([-w, w]) to Vulkan's ([0, w]) (see vulkan_graphics_backend)
+            // OpenGL clip space depth ([-w, w]) to Vulkan's ([0, w]) (see vulkan_graphics_backend), unless passed through (see 
+            // i_standard_vertex_shader::set_depth_pass_through)
             if (stage->type() == shader_type::Vertex)
-                invokeResults += "    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n"_s;
+                invokeResults += (depthPassThrough ? "    if (uDepthPassThrough == 0u)\n        "_s : "    "_s) + 
+                    "gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n"_s;
             static const string mainFunction =
             {
                 "\n"

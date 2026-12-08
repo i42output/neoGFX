@@ -82,6 +82,7 @@ namespace neogfx
     public:
         void set_projection_matrix(const optional_mat44& aProjectionMatrix) final;
         void set_transformation_matrix(const optional_mat44& aTransformationMatrix) final;
+        void set_depth_pass_through(bool aPassThrough) final;
         void set_opacity(scalar aOpacity) final;
         void set_model_table_base(std::uint32_t aBase) final;
         void set_scene_light(std::optional<vec3> const& aDirection, scene_lighting aLighting = scene_lighting::PerVertex) final;
@@ -95,6 +96,7 @@ namespace neogfx
     private:
         optional_mat44 iProjectionMatrix;
         optional_mat44 iTransformationMatrix;
+        bool iDepthPassThrough = false;
         scalar iOpacity;
         std::uint32_t iModelTableBase;
         std::optional<vec3> iSceneLight;
@@ -103,6 +105,7 @@ namespace neogfx
     private:
         cache_uniform(uProjectionMatrix)
         cache_uniform(uTransformationMatrix)
+        cache_uniform(uDepthPassThrough)
         cache_uniform(uOpacity)
         cache_uniform(uModelTableBase)
         cache_uniform(uSceneLight)

@@ -74,6 +74,9 @@ namespace neogfx
     public:
         virtual void set_projection_matrix(const optional_mat44& aProjectionMatrix) = 0;
         virtual void set_transformation_matrix(const optional_mat44& aProjectionMatrix) = 0;
+        // the transformation gives the clip space depth itself, in [0, w] (as Vulkan and Direct3D expect; e.g. reversed depth: 
+        // see i_graphics_context::draw_entities): the projection doesn't map it (nor is it then mapped from OpenGL's [-w, w])
+        virtual void set_depth_pass_through(bool aPassThrough) = 0;
         virtual void set_opacity(scalar aOpacity) = 0;
         // the start of the current frame's model table (see game::model_transformation)
         virtual void set_model_table_base(std::uint32_t aBase) = 0;

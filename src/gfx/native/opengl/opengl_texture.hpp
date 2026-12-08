@@ -156,6 +156,7 @@ namespace neogfx
         mutable std::optional<std::int32_t> iPreviouslyBoundTexture;
         mutable GLuint iFrameBuffer;
         mutable GLuint iDepthStencilBuffer;
+        mutable GLenum iDepthStencilFormat = GL_DEPTH24_STENCIL8;
         mutable std::vector<T> iPixelData;
         mutable std::uint32_t iTargetUseCount = 0u;
     };

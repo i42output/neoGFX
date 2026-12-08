@@ -1281,7 +1281,7 @@ namespace hover_racer
     void race_view::menu_input(bool aUp, bool aDown, bool aLeft, bool aRight, bool aSelect, bool aBack)
     {
         // (the main menu with a race paused: resume, new race, settings, quit; otherwise: race, settings, quit)
-        std::size_t const items = iScreen == screen::Settings ? 6 : iSuspended ? 4 : 3;
+        std::size_t const items = iScreen == screen::Settings ? 7 : iSuspended ? 4 : 3;
         if (aUp)
             iMenuSelection = (iMenuSelection + items - 1) % items;
         if (aDown)
@@ -1318,8 +1318,8 @@ namespace hover_racer
             }
             return;
         }
-        // settings: track, time of day, shadows, physics, laps, back
-        if (aBack || (aSelect && iMenuSelection == 5))
+        // settings: track, time of day, shadows, physics, laps, depth, back
+        if (aBack || (aSelect && iMenuSelection == 6))
         {
             iScreen = screen::MainMenu;
             iMenuSelection = iSuspended ? 2 : 1;
@@ -1353,6 +1353,17 @@ namespace hover_racer
                 iRace.set_laps(std::min(iRace.laps() + 1, 9));
             else if (aSelect)
                 iRace.set_laps(iRace.laps() % 9 + 1);
+        }
+        else if (iMenuSelection == 5 && (aLeft || aRight || aSelect))
+        {
+            // the rendering engine's depth ordering and precision (see ng::i_rendering_engine::scene_depth and depth_precision), as 
+            // one of four: standard 24-bit, standard float, reversed 24-bit, reversed float
+            auto& renderer = ng::service<ng::i_rendering_engine>();
+            std::size_t const current = (renderer.scene_depth() == ng::scene_depth::Reversed ? 2u : 0u) +
+                (renderer.depth_precision() == ng::depth_precision::Float32 ? 1u : 0u);
+            std::size_t const next = aLeft ? (current + 3u) % 4u : (current + 1u) % 4u;
+            renderer.set_scene_depth(next >= 2u ? ng::scene_depth::Reversed : ng::scene_depth::Standard);
+            renderer.set_depth_precision(next % 2u == 1u ? ng::depth_precision::Float32 : ng::depth_precision::Fixed24);
         }
     }
 
@@ -1695,9 +1706,13 @@ namespace hover_racer
         auto const physicsName = std::string{ iPhysicsModel == physics_model::NeoGfx ? "NEOGFX" : "HOVER RACER" };
         auto const shadowsName = std::string{ iShadowMode == shadow_mode::Off ? "OFF" : iShadowMode == shadow_mode::Scene ? "SCENE" :
             iShadowMode == shadow_mode::Cascaded ? "CASCADED" : "CAMERA" };
+        bool const reversedDepth = ng::service<ng::i_rendering_engine>().scene_depth() == ng::scene_depth::Reversed;
+        bool const floatDepth = ng::service<ng::i_rendering_engine>().depth_precision() == ng::depth_precision::Float32;
+        auto const depthName = std::string{ reversedDepth ? "REVERSED" : "STANDARD" } + (floatDepth ? " FLOAT" : " 24-BIT");
         std::vector<std::string> const items = iScreen == screen::Settings ?
             std::vector<std::string>{ "TRACK  <  " + iTrack.name() + "  >", std::string{ "TIME  <  " } + sTimeNames[static_cast<std::size_t>(iTimeOfDay)] + "  >",
-                "SHADOWS  <  " + shadowsName + "  >", "PHYSICS  <  " + physicsName + "  >", "LAPS  <  " + std::to_string(iRace.laps()) + "  >", "BACK" } :
+                "SHADOWS  <  " + shadowsName + "  >", "PHYSICS  <  " + physicsName + "  >", "LAPS  <  " + std::to_string(iRace.laps()) + "  >",
+                "DEPTH  <  " + depthName + "  >", "BACK" } :
             iSuspended ? std::vector<std::string>{ "RESUME", "NEW RACE", "SETTINGS", "QUIT" } : std::vector<std::string>{ "RACE", "SETTINGS", "QUIT" };
         // the rows: from below the subtitle down to above the help and the selected setting's description (in the smaller
         // font if the window is too short for the large one)
@@ -1749,6 +1764,10 @@ namespace hover_racer
             text(iPhysicsModel == physics_model::NeoGfx ?
                 "crafts are neoGFX rigid bodies: simple_physics_3d, collision_detector_3d" :
                 "the race's own track relative integration", *iSmallFont, dim, descriptionY);
+        else if (iScreen == screen::Settings && iMenuSelection == 5)
+            text(std::string{ reversedDepth ? "reversed depth (the far plane at 0)" : "standard depth (the far plane at 1)" } +
+                (floatDepth ? ", a 32-bit float depth buffer (more memory bandwidth)" : ", a 24-bit depth buffer") +
+                (reversedDepth && floatDepth ? ": precise at any distance" : ": less precise with distance"), *iSmallFont, dim, descriptionY);
         text("Up/Down: select   Left/Right: change   Enter: confirm   Esc: back", *iSmallFont, dim, 30.0);
     }
 

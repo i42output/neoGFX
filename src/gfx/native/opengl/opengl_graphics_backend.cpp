@@ -502,6 +502,9 @@ namespace neogfx
         sGlslVersion = std::min(version, 46) * 10;
         iTextureBarrier = (version >= 45 || has_extension("GL_ARB_texture_barrier"));
         iTextureBarrierNV = (!iTextureBarrier && has_extension("GL_NV_texture_barrier"));
+        iClipControl = (version >= 45 || has_extension("GL_ARB_clip_control"));
+        if (!iClipControl)
+            service<debug::logger>() << neolib::logger::severity::Debug << "OpenGL: no clip control (reversed depth without float depth's precision)" << std::endl;
         if (!iTextureBarrier && !iTextureBarrierNV)
             service<debug::logger>() << neolib::logger::severity::Debug << "OpenGL: no texture barrier (no subpixel text rendering)" << std::endl;
         // flat shaded attributes from the first vertex, as Vulkan
@@ -899,7 +902,7 @@ namespace neogfx
         glCheck(glClear(GL_COLOR_BUFFER_BIT));
     }
 
-    void opengl_graphics_backend::clear_depth_buffer()
+    void opengl_graphics_backend::clear_depth_buffer(float aDepth)
     {
         if (scissored_out())
             return;
@@ -907,10 +910,38 @@ namespace neogfx
         glCheck(glGetBooleanv(GL_DEPTH_WRITEMASK, &depthMask));
         if (!depthMask)
             glCheck(glDepthMask(GL_TRUE));
-        glCheck(glClearDepth(1.0));
+        glCheck(glClearDepth(static_cast<GLdouble>(aDepth)));
         glCheck(glClear(GL_DEPTH_BUFFER_BIT));
         if (!depthMask)
             glCheck(glDepthMask(GL_FALSE));
+    }
+
+    GLenum opengl_depth_stencil_format()
+    {
+        return service<i_rendering_engine>().depth_precision() == depth_precision::Float32 ? GL_DEPTH32F_STENCIL8 : GL_DEPTH24_STENCIL8;
+    }
+
+    void opengl_graphics_backend::set_reversed_depth(bool aReversed)
+    {
+        if (iReversedDepth == aReversed)
+            return;
+        iReversedDepth = aReversed;
+        // the clip space depth: reversed depth's [0, w] (as Vulkan and Direct3D) is the window depth's [0, 1], so a float depth buffer
+        // has its precision (n.b. without clip control its window depth is [0.5, 1]: the ordering is right but there is none of that 
+        // precision)
+        if (iClipControl)
+            glCheck(glClipControl(GL_LOWER_LEFT, aReversed ? GL_ZERO_TO_ONE : GL_NEGATIVE_ONE_TO_ONE));
+        // (the comparison mirrored, so reversing it again restores it)
+        GLint depthFunc = GL_LESS;
+        glCheck(glGetIntegerv(GL_DEPTH_FUNC, &depthFunc));
+        switch (depthFunc)
+        {
+        case GL_LESS: glCheck(glDepthFunc(GL_GREATER)); break;
+        case GL_GREATER: glCheck(glDepthFunc(GL_LESS)); break;
+        case GL_LEQUAL: glCheck(glDepthFunc(GL_GEQUAL)); break;
+        case GL_GEQUAL: glCheck(glDepthFunc(GL_LEQUAL)); break;
+        default: break;
+        }
     }
 
     void opengl_graphics_backend::clear_stencil_buffer(std::int32_t aValue)
@@ -1029,6 +1060,9 @@ namespace neogfx
         glCheck(glBindFramebuffer(GL_FRAMEBUFFER, resources.framebuffer));
         glCheck(glUseProgram(resources.program));
         glCheck(glUniform1ui(resources.modelTableBase, aModelTableBase));
+        // (the shadow maps' depth is OpenGL's: [-w, w])
+        if (iReversedDepth && iClipControl)
+            glCheck(glClipControl(GL_LOWER_LEFT, GL_NEGATIVE_ONE_TO_ONE));
         // alpha tested meshes' base colour textures are bound to reserved_texture_unit::Pbr0 (unbound by the time it is used)
         glCheck(glUniform1i(resources.baseTexture, static_cast<GLint>(reserved_texture_unit::Pbr0)));
         glCheck(glEnable(GL_DEPTH_TEST));
@@ -1116,6 +1150,8 @@ namespace neogfx
         glCheck(glScissor(previousScissor[0], previousScissor[1], previousScissor[2], previousScissor[3]));
         glCheck(glDepthFunc(static_cast<GLenum>(previousDepthFunc)));
         glCheck(glDepthMask(previousDepthMask));
+        if (iReversedDepth && iClipControl)
+            glCheck(glClipControl(GL_LOWER_LEFT, GL_ZERO_TO_ONE));
         if (!previousDepthTest)
             glCheck(glDisable(GL_DEPTH_TEST));
         if (!previousScissorTest)
