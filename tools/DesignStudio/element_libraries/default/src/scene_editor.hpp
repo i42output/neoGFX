@@ -1028,6 +1028,18 @@ namespace neogfx::DesignStudio
             iHierarchy.show(aShow);
             iInspector.show(aShow);
         }
+    public:
+        // (clicked, even if already active and focused: the Explorer and Properties show its Scene tabs)
+        void update_click_focus(i_widget& aCandidateWidget, const point& aClickPos) override
+        {
+            if (!iUpdatingClickFocus)
+                if (auto const ide = scene_editor_ide())
+                    ide->show_scene_tabs(true);
+            neolib::scoped_flag updating{ iUpdatingClickFocus };
+            base_type::update_click_focus(aCandidateWidget, aClickPos);
+        }
+    private:
+        bool iUpdatingClickFocus = false;   ///< (update_click_focus calls itself for the clicked widget's ancestors)
         typedef scene_graph::index node_index;
         typedef basic_item_tree_model<node_index> hierarchy_model;
         typedef basic_item_presentation_model<hierarchy_model> hierarchy_presentation_model;
