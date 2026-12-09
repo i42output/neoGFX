@@ -167,16 +167,25 @@ namespace shooter
 
     void match::spawn(fighter& aFighter)
     {
-        // the team's spawn point furthest from the nearest living enemy (give or take a little, so that it isn't always the same one)
+        // the team's spawn point furthest from the nearest living enemy (give or take a little, so that it isn't always the same one),
+        // and not one someone is standing on
         std::optional<neogames::scene::spawn_point> best;
-        scalar bestDistance = -1.0;
+        scalar bestDistance = -1e9;
         for (auto const& p : iLevel.spawn_points(aFighter.team))
         {
             scalar nearest = 1e6;
+            bool occupied = false;
             for (auto const& other : iFighters)
-                if (&other != &aFighter && other.alive() && other.team != aFighter.team)
-                    nearest = std::min(nearest, (other.feet - p.position).magnitude());
+                if (&other != &aFighter && other.alive())
+                {
+                    if (other.team != aFighter.team)
+                        nearest = std::min(nearest, (other.feet - p.position).magnitude());
+                    if (std::hypot(other.feet.x - p.position.x, other.feet.z - p.position.z) < 2.0 * Radius + 0.25 && std::abs(other.feet.y - p.position.y) < Height)
+                        occupied = true;
+                }
             nearest += std::uniform_real_distribution<scalar>{ 0.0, 3.0 }(iRandom);
+            if (occupied)
+                nearest -= 1e7;
             if (nearest > bestDistance)
             {
                 bestDistance = nearest;
@@ -220,6 +229,24 @@ namespace shooter
         auto const from = aFighter.feet;
         aFighter.feet = iLevel.move(aFighter.feet, v * aDelta, Radius, Height, StepHeight, grounded);
         aFighter.grounded = grounded;
+        // (fighters don't overlap: pushed out of any living one it's in (its feet and head within the other's), through the level,
+        // which still blocks it)
+        for (auto const& other : iFighters)
+        {
+            if (&other == &aFighter || !other.alive() || std::abs(other.feet.y - aFighter.feet.y) >= Height)
+                continue;
+            vec3 apart{ aFighter.feet.x - other.feet.x, 0.0, aFighter.feet.z - other.feet.z };
+            auto const distance = apart.magnitude();
+            if (distance >= 2.0 * Radius)
+                continue;
+            // (on top of each other: out to its right)
+            if (distance < 1e-6)
+                apart = vec3{ std::cos(aFighter.yaw), 0.0, -std::sin(aFighter.yaw) };
+            else
+                apart = apart / distance;
+            bool pushedGrounded = false;
+            aFighter.feet = iLevel.move(aFighter.feet, apart * (2.0 * Radius - distance), Radius, Height, StepHeight, pushedGrounded);
+        }
         if (grounded && v.y < 0.0)
             v.y = 0.0;
         if (v.y > 0.0 && aFighter.feet.y - from.y < v.y * aDelta * 0.5)

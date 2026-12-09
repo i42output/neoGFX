@@ -221,7 +221,12 @@ namespace fantasy_mmo
             auto const distance = std::sqrt(unit(iRandom)) * m.homeRadius;
             vec3 const at = m.home + vec3{ std::cos(angle) * distance, 0.0, std::sin(angle) * distance };
             neogames::scene::box const body{ at - vec3{ m.def->radius, 0.0, m.def->radius }, at + vec3{ m.def->radius, m.def->height, m.def->radius }, {} };
-            if (iLevel.clear(body) && !in_safe_zone(at))
+            // (and not in another living monster)
+            bool const taken = std::any_of(iMonsters.begin(), iMonsters.end(), [&](monster const& aOther)
+            {
+                return &aOther != &m && aOther.alive() && flat_distance(aOther.feet, at) < aOther.def->radius + m.def->radius;
+            });
+            if (iLevel.clear(body) && !in_safe_zone(at) && !taken)
             {
                 m.feet = at;
                 break;
@@ -323,6 +328,28 @@ namespace fantasy_mmo
             // (monsters stay out)
             to = iLevel.move(aFeet, vec3{ 0.0, delta.y, 0.0 }, aRadius, aHeight, StepHeight, grounded);
         }
+        // (bodies don't overlap: pushed out of the hero, or a living monster, it's in (side by side and their heights 
+        // overlapping), through the level, which still blocks it)
+        auto const separate = [&](vec3 const& aOther, scalar aOtherRadius, scalar aOtherHeight)
+        {
+            if (aOther.y >= to.y + aHeight || to.y >= aOther.y + aOtherHeight)
+                return;
+            vec3 apart{ to.x - aOther.x, 0.0, to.z - aOther.z };
+            auto const distance = apart.magnitude();
+            auto const minimum = aRadius + aOtherRadius;
+            if (distance >= minimum)
+                return;
+            apart = distance < 1e-6 ? vec3{ 1.0, 0.0, 0.0 } : apart / distance;
+            bool pushedGrounded = false;
+            auto const pushed = iLevel.move(to, apart * (minimum - distance), aRadius, aHeight, StepHeight, pushedGrounded);
+            if (!aAvoidSafeZones || !in_safe_zone(pushed) || in_safe_zone(from))
+                to = pushed;
+        };
+        if (&aFeet != &iHero.feet && iHero.alive())
+            separate(iHero.feet, HeroRadius, HeroHeight);
+        for (auto const& other : iMonsters)
+            if (&aFeet != &other.feet && other.alive())
+                separate(other.feet, other.def->radius, other.def->height);
         aFeet = to;
         aGrounded = grounded;
         if (grounded)
