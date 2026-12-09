@@ -93,6 +93,8 @@ namespace neogfx::DesignStudio
         void show_scene_tabs(bool aScene) override;
     public:
         void set_focused_widget(ng::i_widget& aWidget, ng::focus_reason aFocusReason) override;
+    private:
+        void select_scene_tabs(bool aScene);
     protected:
         bool can_undo() const override;
         bool can_redo() const override;
@@ -153,6 +155,7 @@ namespace neogfx::DesignStudio
         ng::table_view iPropertyTable;
         ng::tab_page iScenePropertiesTab;
         ng::vertical_layout iScenePropertiesTabLayout;
+        ng::i_window const* iSceneWindow = nullptr; // (the window that last showed the Scene tabs (a scene editor, as it was activated))
         ng::tab_page iTranslationsTab;
         ng::vertical_layout iTranslationsTabLayout;
         ng::horizontal_layout iTranslationLanguageLayout;

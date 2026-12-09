@@ -2041,17 +2041,29 @@ namespace neogfx::DesignStudio
 
     void main_window_ex::show_scene_tabs(bool aScene)
     {
+        // (asked for by a scene editor as it is activated: the window it is)
+        auto const& windowManager = ng::service<ng::i_window_manager>();
+        iSceneWindow = aScene && windowManager.window_activated() ? &windowManager.active_window() : nullptr;
+        select_scene_tabs(aScene);
+    }
+
+    void main_window_ex::select_scene_tabs(bool aScene)
+    {
         (aScene ? iSceneObjectsTab : iObjectsTab).tab().select();
         (aScene ? iScenePropertiesTab : iPropertiesTab).tab().select();
     }
 
     void main_window_ex::set_focused_widget(ng::i_widget& aWidget, ng::focus_reason aFocusReason)
     {
-        // (focus going to the workspace (a design surface, or a window nested in it): the Explorer and Properties show the project's
-        // elements, unless (as the focus is given) it activates a scene editor, which shows its Scene tabs (see scene_editor))
-        if (aWidget.is_descendent_of(iWorkspace))
-            show_scene_tabs(false);
         main_window::set_focused_widget(aWidget, aFocusReason);
+        // (focus gone to the workspace (a design surface, or a window nested in it): the Explorer and Properties show the project's
+        // elements, unless it went to the scene editor that showed its Scene tabs (as it was activated: before it is given the focus 
+        // when clicked))
+        if (aWidget.is_descendent_of(iWorkspace))
+        {
+            auto const& window = aWidget.root();
+            select_scene_tabs(&window != static_cast<ng::i_window const*>(this) && &window == iSceneWindow);
+        }
     }
 
     void main_window_ex::add_dockable(i_dockable& aDockable)
