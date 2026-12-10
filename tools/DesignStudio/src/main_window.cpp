@@ -17,6 +17,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <neogfx/gfx/utility.hpp>
 #include <neogfx/tools/DesignStudio/DesignStudio.hpp>
 #include <neogfx/tools/DesignStudio/context_menu.hpp>
 #include <neogfx/tools/DesignStudio/i_node.hpp>
@@ -24,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/tools/DesignStudio/scene_template.hpp>
 #include <neogfx/support/file/gfx/gltf.hpp>
 #include "main_window.hpp"
+#include "../element_libraries/default/src/editor_panels.hpp"
 #include "widget_caddy.hpp"
 #include <neogfx/gui/dialog/color_dialog.hpp>
 #include <neogfx/gui/dialog/font_dialog.hpp>
@@ -311,8 +313,11 @@ namespace neogfx::DesignStudio
         workspaceGridColor{ aSettings.setting("environment.workspace.grid_color"_s) },
         iLeftDock{ dock_layout(ng::dock_area::Left), ng::dock_area::Left, ng::size{ leftDockWidth.value<double>() }, ng::size{ leftDockWeight.value<double>() } },
         iRightDock{ dock_layout(ng::dock_area::Right), ng::dock_area::Right, ng::size{ rightDockWidth.value<double>() }, ng::size{ rightDockWeight.value<double>() } },
-        iProject{ ng::make_dockable<compact_tree_view>("Project"_t, ng::dock_area::Left, true, ng::frame_style::NoFrame) },
-        iToolbox{ ng::make_dockable<ng::tree_view>("Toolbox"_t, ng::dock_area::Left, true, ng::frame_style::NoFrame) },
+        iToolbox{ ng::make_dockable<ng::widget<>>("Toolbox"_t, ng::dock_area::Left) },
+        iToolboxLayout{ iToolbox.docked_widget<ng::widget<>>() },
+        iToolboxTree{ iToolboxLayout, true, ng::frame_style::NoFrame },
+        iSceneToolbox{ iToolboxLayout },
+        iSceneToolboxLayout{ iSceneToolbox },
         iWorkflow{ ng::make_dockable<ng::list_view>("Workflow"_t, ng::dock_area::Left, true, ng::frame_style::NoFrame) },
         iObjects{ ng::make_dockable<ng::tab_page_container<>>("Explorer"_t, ng::dock_area::Right, false, ng::tab_container_style::TabAlignmentTop) },
         iObjectsTab{ iObjects.docked_widget<ng::tab_page_container<>>(), "Object"_t },
@@ -337,7 +342,6 @@ namespace neogfx::DesignStudio
         iWorkspace{ iWorkspaceLayout },
         iBackgroundTexture1{ ng::image{ ":/neogfx/DesignStudio/resources/neoGFX.png" } },
         iBackgroundTexture2{ ng::image{ ":/neogfx/DesignStudio/resources/logo_i42.png" } },
-        iProjectPresentationModel{ aProjectManager },
         iToolboxPresentationModel{ aProjectManager },
         iWorkflowPresentationModel{ aProjectManager },
         iObjectPresentationModel{ aProjectManager }
@@ -469,17 +473,19 @@ namespace neogfx::DesignStudio
                 rightDockWeight.set_value(std::get<ng::size>(aValue).cx);
         });
 
-        iProject.set_weight(ng::size{ 0.0 });
         iToolbox.set_weight(ng::size{ 3.0 });
         iWorkflow.set_weight(ng::size{ 1.0 });
 
-        iProject.dock(iLeftDock);
         iToolbox.dock(iLeftDock);
         iWorkflow.dock(iLeftDock);
         iObjects.dock(iRightDock);
         iProperties.dock(iRightDock);
 
-        iToolbox.docked_widget<ng::tree_view>().enable_drag_drop_source();
+        iToolboxLayout.set_padding(ng::padding{});
+        iSceneToolboxLayout.set_padding(ng::padding{});
+        iSceneToolbox.set_size_policy(ng::size_constraint::Expanding);
+        iSceneToolbox.hide();
+        iToolboxTree.enable_drag_drop_source();
         iWorkflow.docked_widget<ng::list_view>().enable_drag_drop_source();
 
         ng::i_layout& mainLayout = client_layout();
@@ -577,17 +583,105 @@ namespace neogfx::DesignStudio
         workspaceGridSubdivisions.changed(workspaceGridChanged);
     }
 
-    // the Project, Toolbox and Workflow views
+    // the perspectives, and the Toolbox and Workflow views
     void main_window_ex::init_tool_views()
     {
-        populate_project_model(iProjectModel, iProjectPresentationModel);
-        auto& projectTree = iProject.docked_widget<compact_tree_view>();
-        projectTree.set_presentation_model(iProjectPresentationModel);
-        projectTree.selection_model().set_mode(ng::item_selection_mode::SingleSelection);
-        projectTree.set_focus_policy(ng::focus_policy::TabFocus);
+        // (the perspectives: icons, one chosen at a time, at the end of the standard toolbar (in its layout but not its buttons, so 
+        // their icons keep their own size: see update_perspective_icons))
+        standardToolbar.add_separator();
+        for (auto const& plugin : ng::service<ng::i_app>().plugin_manager().plugins())
+        {
+            ng::ref_ptr<ds::i_element_library> elementLibrary;
+            plugin->discover(elementLibrary);
+            if (!elementLibrary)
+                continue;
+            // (its App elements, and 3D Game (not offered for new projects, so not one of its ordered elements: see the default 
+            // library) before the 3D games that are)
+            std::vector<ng::string> tools;
+            for (auto const& element : elementLibrary->elements_ordered())
+                tools.emplace_back(element);
+            if (std::find(tools.begin(), tools.end(), ng::string{ "3D_game" }) == tools.end())
+                try
+                {
+                    if (elementLibrary->element_group(ng::string{ "3D_game" }) == ds::element_group::App)
+                        tools.insert(std::find(tools.begin(), tools.end(), ng::string{ "3D_FPS_game" }), ng::string{ "3D_game" });
+                }
+                catch (...)
+                {
+                    // (not one of its elements)
+                }
+            for (auto const& tool : tools)
+            {
+                if (elementLibrary->element_group(tool) != ds::element_group::App)
+                    continue;
+                // (no perspectives of their own: those of "App")
+                if (tool.to_std_string() == "MVC_app" || tool.to_std_string() == "dialog_app")
+                    continue;
+                // ("3D_FPS_game" -> "3D FPS Game")
+                std::string text;
+                for (auto const& bit : neolib::tokens(tool.to_std_string(), std::string{ "_" }))
+                {
+                    if (!text.empty())
+                        text += ' ';
+                    text += static_cast<char>(std::toupper(static_cast<unsigned char>(bit[0])));
+                    text += bit.substr(1);
+                }
+                // (first and third person view)
+                if (tool.to_std_string() == "3D_FPS_game")
+                    text = "3D 1PV Game";
+                else if (tool.to_std_string() == "3D_top_down_game")
+                    text = "3D 3PV Game";
+                // (a game perspective: the scene editors shown and the GUI editors (the windows and dialogs on the design surface) hidden; 
+                // an app perspective: the other way round)
+                bool const game = tool.to_std_string().find("game") != std::string::npos;
+                // (its icon; its name and what it does in its tooltip)
+                std::string const camera = 
+                    tool.to_std_string() == "3D_game" ? " (orbit camera)" :
+                    tool.to_std_string() == "2.5D_game" ? " (isometric camera)" :
+                    tool.to_std_string() == "3D_FPS_game" ? " (first person view camera)" :
+                    tool.to_std_string() == "3D_top_down_game" ? " (third person view camera, showing the player)" : "";
+                auto const toolTip = text + (game ? 
+                    ": scene editors shown" + camera + ", GUI editors hidden" : 
+                    ": GUI editors shown, scene editors hidden");
+                // (its icon: see update_perspective_icons)
+                iPerspectiveTools.emplace_back(tool);
+                std::optional<ng::texture> svg;
+                try
+                {
+                    ng::image const image{ ng::string{ ":/neogfx/DesignStudio/default_nel/resources/perspectives/" + tool.to_std_string() + ".svg" } };
+                    if (!image.is_empty())
+                        svg.emplace(image);
+                }
+                catch (...)
+                {
+                    // (not one of the default library's: its element icon)
+                }
+                iPerspectiveIcons.push_back(svg ? *svg : ng::texture{ elementLibrary->element_icon(tool) });
+                iPerspectiveIconsOutlined.push_back(!svg);
+                auto& action = *iPerspectiveActions.emplace_back(std::make_unique<ng::action>(ng::translate(ng::string{ text })));
+                action.set_checkable();
+                action.set_button_text(ng::string{});
+                action.set_tool_tip_text(ng::translate(ng::string{ toolTip }));
+                iPerspectiveButtons.emplace_back(std::make_unique<ng::toolbar_button>(standardToolbar.layout(), action));
+                iSink += action.triggered([this, perspective = iPerspectiveButtons.size() - 1u]()
+                {
+                    select_perspective(perspective);
+                });
+            }
+        }
+        update_perspective_icons();
+        // (to start with: App (see restore_perspective))
+        if (!iPerspectiveButtons.empty())
+        {
+            auto const initial = find_perspective("app").value_or(0u);
+            iPerspective = iPerspectiveTools[initial];
+            iPerspectiveButtons[initial]->set_checked(true);
+        }
+        // (each project's as it was)
+        iSink += iProjectManager.ProjectActivated([this](i_project& aProject) { restore_perspective(aProject); });
 
         populate_toolbox_model(iToolboxModel, iToolboxPresentationModel);
-        auto& toolboxTree = iToolbox.docked_widget<ng::tree_view>();
+        auto& toolboxTree = iToolboxTree;
         toolboxTree.set_minimum_size(ng::size{ 128_dip, 128_dip });
         toolboxTree.set_presentation_model(iToolboxPresentationModel);
         toolboxTree.selection_model().set_mode(ng::item_selection_mode::SingleSelection);
@@ -626,6 +720,15 @@ namespace neogfx::DesignStudio
             {
                 auto& element = *iObjectModel.item(iObjectPresentationModel.to_item_model_index(*aCurrentIndex));
                 element.set_mode(element_mode::Edit);
+                // (a window or dialog (or one of their widgets) on the design surface: the App perspective, where they are shown)
+                if (element.has_caddy())
+                {
+                    auto* topLevel = &element;
+                    while (topLevel->has_parent() && topLevel->parent().has_caddy())
+                        topLevel = &topLevel->parent();
+                    iLastGuiEditor = weak_ref_ptr<i_element>{ *topLevel };
+                    choose_perspective_for(element);
+                }
                 // (sticky notes are workflow annotations, consoles are tools and scripts and scenes are files, not objects with properties: 
                 // they aren't shown in the property explorer)
                 if (element.type().to_std_string_view() != "sticky_note" && element.type().to_std_string_view() != "console" && 
@@ -705,7 +808,7 @@ namespace neogfx::DesignStudio
         // Toolbox, adds them): onto a container (layout, window, group box, tab page) appends to it, onto any other element inserts before it, 
         // onto the project/user interface makes a widget top level (not from the Toolbox); an element opened beside the project (e.g. a 
         // script: Script|Open Script...) dropped onto the project is added to it
-        auto& toolboxTree = iToolbox.docked_widget<ng::tree_view>();
+        auto& toolboxTree = iToolboxTree;
         objectTree.enable_drag_drop_source();
         objectTree.enable_drag_drop_target();
         struct object_drop
@@ -1087,6 +1190,7 @@ namespace neogfx::DesignStudio
                 if (element.has_caddy())
                     element.caddy().update_layout(true, true);
                 iProjectManager.active_project().set_dirty();
+                iProjectManager.active_project().set_element_modified(element);
                 iPropertiesNeedUpdate = true; // (e.g. an attribute added: it is no longer one that can be added)
                 return;
             }
@@ -1105,6 +1209,7 @@ namespace neogfx::DesignStudio
                 return;
             element.apply_attributes(show_ids());
             iProjectManager.active_project().set_dirty();
+            iProjectManager.active_project().set_element_modified(element);
         });
         // a property's row or one of its components' rows (a property and, for a component's row, the component)
         using property_row = std::pair<i_property*, std::optional<std::uint32_t>>;
@@ -1532,7 +1637,7 @@ namespace neogfx::DesignStudio
     // the workspace (design surface): drops, painting, rubber band selection, context menu, keyboard, preview and display ids
     void main_window_ex::init_workspace(main_app& aApp)
     {
-        auto& toolboxTree = iToolbox.docked_widget<ng::tree_view>();
+        auto& toolboxTree = iToolboxTree;
         auto& objectTree = iObjectTable;
 
         // an element dragged from Object Explorer (otherwise it is from the Toolbox or Workflow (which add it when it is dropped))
@@ -2039,18 +2144,226 @@ namespace neogfx::DesignStudio
         return iScenePropertiesTabLayout;
     }
 
+    i_layout& main_window_ex::scene_toolbox_layout()
+    {
+        return iSceneToolboxLayout;
+    }
+
     void main_window_ex::show_scene_tabs(bool aScene)
     {
         // (asked for by a scene editor as it is activated: the window it is)
         auto const& windowManager = ng::service<ng::i_window_manager>();
         iSceneWindow = aScene && windowManager.window_activated() ? &windowManager.active_window() : nullptr;
         select_scene_tabs(aScene);
+        // (and a game perspective: its scene's game's)
+        if (iSceneWindow && iProjectManager.project_active())
+        {
+            i_element const* sceneElement = nullptr;
+            iProjectManager.active_project().root().visit([&](i_element& aElement)
+            {
+                if (!sceneElement && aElement.group() == element_group::Scene && aElement.has_layout_item() && aElement.layout_item().is_widget() &&
+                    aElement.layout_item().as_widget().is_root() && &aElement.layout_item().as_widget().root() == iSceneWindow)
+                    sceneElement = &aElement;
+            });
+            if (sceneElement)
+            {
+                iLastSceneEditor = weak_ref_ptr<i_element>{ const_cast<i_element&>(*sceneElement) };
+                choose_perspective_for(*sceneElement);
+            }
+        }
+    }
+
+    i_string const& main_window_ex::perspective() const
+    {
+        return iPerspective;
+    }
+
+    std::optional<std::size_t> main_window_ex::find_perspective(std::string_view aTool) const
+    {
+        for (std::size_t perspective = 0u; perspective < iPerspectiveTools.size(); ++perspective)
+            if (iPerspectiveTools[perspective].to_std_string_view() == aTool)
+                return perspective;
+        return {};
+    }
+
+    // (a perspective's App element type kept as a number: its hash (32 bits, so exactly a scalar))
+    namespace
+    {
+        ng::scalar perspective_hash(std::string_view aTool)
+        {
+            std::uint32_t hash = 2166136261u; // (FNV-1a)
+            for (unsigned char ch : aTool)
+            {
+                hash ^= ch;
+                hash *= 16777619u;
+            }
+            return static_cast<ng::scalar>(hash);
+        }
+    }
+
+    // a project's perspective as it was when it was last chosen (kept between sessions with the project's editors' numbers: see 
+    // editor_panels), else App
+    void main_window_ex::restore_perspective(i_project const& aProject)
+    {
+        std::optional<std::size_t> perspective;
+        if (auto const saved = editor_panels::load(aProject, "perspective"); saved.size() == 1u)
+            for (std::size_t p = 0u; !perspective && p < iPerspectiveTools.size(); ++p)
+                if (perspective_hash(iPerspectiveTools[p].to_std_string_view()) == saved[0])
+                    perspective = p;
+        if (!perspective)
+            perspective = find_perspective("app");
+        if (perspective)
+            select_perspective(*perspective);
+    }
+
+    // a perspective chosen (its button clicked, or see choose_perspective_for): a game perspective: the scene editors shown and the 
+    // GUI editors (the windows and dialogs on the design surface) hidden; an app perspective: the other way round
+    void main_window_ex::select_perspective(std::size_t aPerspective)
+    {
+        auto const& chosen = iPerspectiveTools[aPerspective];
+        bool const game = chosen.to_std_string().find("game") != std::string::npos;
+        for (std::size_t perspective = 0u; perspective < iPerspectiveButtons.size(); ++perspective)
+            iPerspectiveButtons[perspective]->set_checked(perspective == aPerspective);
+        // (e.g. the scene editors' cameras: see scene_editor::apply_perspective)
+        if (iPerspective != chosen)
+        {
+            iPerspective = chosen;
+            PerspectiveChanged();
+        }
+        if (!iProjectManager.project_active())
+            return;
+        // (the project's, kept: see restore_perspective)
+        editor_panels::save(iProjectManager.active_project(), "perspective", { perspective_hash(chosen.to_std_string_view()) }, false);
+        iProjectManager.active_project().root().visit([game](ds::i_element& aElement)
+        {
+            if (aElement.group() == ds::element_group::Scene)
+            {
+                if (aElement.has_layout_item() && aElement.layout_item().is_widget() &&
+                    aElement.layout_item().as_widget().is_root() && !aElement.layout_item().as_widget().root().is_closed())
+                    aElement.layout_item().as_widget().show(game);
+            }
+            else if (aElement.has_caddy() && aElement.has_parent() && !aElement.parent().has_caddy())
+                aElement.caddy().show(!game); // (a top-level one: in the workspace)
+        });
+        if (!game)
+            select_scene_tabs(false);
+        // (the editor last active in this perspective: active again)
+        if (game && iLastSceneEditor.valid())
+        {
+            auto& element = *iLastSceneEditor;
+            if (element.has_layout_item() && element.layout_item().is_widget() && element.layout_item().as_widget().is_root() &&
+                !element.layout_item().as_widget().root().is_closed())
+                element.layout_item().as_widget().root().activate();
+        }
+        else if (!game && iLastGuiEditor.valid())
+        {
+            auto& element = *iLastGuiEditor;
+            if (element.has_caddy())
+                element.caddy().set_focus();
+        }
+    }
+
+    // the perspective switched to suit an editor opened (or activated) for aElement, if it doesn't already: a scene: a game 
+    // perspective (its game's, else 3D Game's); a window or dialog (or one of their widgets): the App perspective
+    void main_window_ex::choose_perspective_for(i_element const& aElement)
+    {
+        auto const is_game = [](std::string const& aTool) { return aTool.find("game") != std::string::npos; };
+        bool const scene = aElement.group() == element_group::Scene;
+        if (!scene && !aElement.has_caddy())
+            return;
+        if (scene == is_game(iPerspective.to_std_string()))
+            return;
+        auto const find = [&](std::string const& aTool) { return find_perspective(aTool); };
+        std::optional<std::size_t> perspective;
+        if (scene)
+        {
+            // (the game it is part of: its App element)
+            for (auto const* e = &aElement; !perspective && e->has_parent(); e = &e->parent())
+                if (e->parent().group() == element_group::App && is_game(e->parent().type().to_std_string()))
+                    perspective = find(e->parent().type().to_std_string());
+            if (!perspective)
+                perspective = find("3D_game");
+            for (std::size_t p = 0u; !perspective && p < iPerspectiveTools.size(); ++p)
+                if (is_game(iPerspectiveTools[p].to_std_string()))
+                    perspective = p;
+        }
+        else
+            perspective = find("app");
+        if (perspective)
+            select_perspective(*perspective);
+    }
+
+    // the perspectives' icons: their SVGs, in their own colours, with a black outline (so seen on a light theme too), 16 dip (made 
+    // for the window's DPI, so not scaled), the chosen one glowing (its checked image); both with room for the glow, so they are the 
+    // same size (else (not the default library's) their element icons, outlined already)
+    void main_window_ex::update_perspective_icons()
+    {
+        static ng::color const GlowColor{ 0xFF, 0xE0, 0x82 };
+        auto const dpiScale = dpi_scale_factor();
+        ng::scalar const extent = std::round(16.0 * dpiScale);
+        ng::scalar const outline = 1.5 * dpiScale;
+        // (a small glow, made brighter, so the buttons are not much bigger than the toolbar's others)
+        ng::scalar const glow = 2.5 * dpiScale;
+        auto const margin = std::ceil(ng::blur_filter{ ng::rect{}, glow }.outset());
+        ng::size const iconExtents{ extent, extent };
+        // (the element icons' outline: colored_icon's default)
+        auto const elementIconOutline = std::ceil(ng::blur_filter{ ng::rect{}, 4.0_dip }.outset());
+        auto const icon = [&](std::size_t aPerspective, bool aGlow)
+        {
+            auto const& source = iPerspectiveIcons[aPerspective];
+            bool const outlined = iPerspectiveIconsOutlined[aPerspective];
+            ng::texture result{ iconExtents + ng::size{ margin * 2.0 }, dpiScale, ng::texture_sampling::Multisample };
+            ng::graphics_context gc{ result };
+            ng::scoped_render_target srt{ gc };
+            ng::rect const all{ ng::point{}, result.extents() };
+            ng::rect target{ ng::point{ margin, margin }, iconExtents };
+            if (outlined)
+            {
+                // (the icon (within its outline) the size of the target: its outline around it)
+                auto const around = elementIconOutline * extent / std::max<ng::scalar>(source.extents().cx - elementIconOutline * 2.0, 1.0);
+                target = ng::rect{ ng::point{ margin - around, margin - around }, iconExtents + ng::size{ around * 2.0 } };
+            }
+            if (aGlow)
+            {
+                ng::scoped_filter sf{ gc, ng::blur_filter{ all, glow, ng::gain{ 2.0 } } };
+                sf.front_buffer().draw_texture(target, source, GlowColor, ng::shader_effect::ColorizeAlpha);
+            }
+            if (!outlined)
+            {
+                ng::scoped_filter sf{ gc, ng::blur_filter{ all, outline } };
+                sf.front_buffer().draw_texture(target, source, ng::color::Black);
+            }
+            gc.draw_texture(target, source);
+            return result;
+        };
+        for (std::size_t perspective = 0u; perspective < iPerspectiveActions.size(); ++perspective)
+        {
+            auto const plain = icon(perspective, false);
+            iPerspectiveActions[perspective]->set_image(plain);
+            iPerspectiveActions[perspective]->set_checked_image(icon(perspective, true));
+            auto& image = iPerspectiveButtons[perspective]->image_widget();
+            ng::scoped_units su{ image, ng::units::Pixels };
+            image.set_fixed_size(plain.extents());
+        }
     }
 
     void main_window_ex::select_scene_tabs(bool aScene)
     {
         (aScene ? iSceneObjectsTab : iObjectsTab).tab().select();
         (aScene ? iScenePropertiesTab : iPropertiesTab).tab().select();
+        iSceneTabs = aScene;
+        update_scene_toolbox();
+    }
+
+    // the Toolbox: with the Scene tabs, the active scene editor's panels (its brushes in brush mode, else its selection's material: 
+    // see scene_editor::update_toolbox) if one is shown, else its tree
+    void main_window_ex::update_scene_toolbox()
+    {
+        bool scene = false;
+        for (ng::layout_item_index item = 0u; iSceneTabs && !scene && item < iSceneToolboxLayout.count(); ++item)
+            scene = iSceneToolboxLayout.item_at(item).visible();
+        iToolboxTree.show(!scene);
+        iSceneToolbox.show(scene);
     }
 
     void main_window_ex::set_focused_widget(ng::i_widget& aWidget, ng::focus_reason aFocusReason)
@@ -2063,6 +2376,14 @@ namespace neogfx::DesignStudio
         {
             auto const& window = aWidget.root();
             select_scene_tabs(&window != static_cast<ng::i_window const*>(this) && &window == iSceneWindow);
+            // (a GUI editor (a top-level window or dialog on the design surface): the one last active)
+            if (&window == static_cast<ng::i_window const*>(this) && iProjectManager.project_active())
+                iProjectManager.active_project().root().visit([&](i_element& aElement)
+                {
+                    if (aElement.has_caddy() && aElement.has_parent() && !aElement.parent().has_caddy() &&
+                        (&aWidget == static_cast<ng::i_widget const*>(&aElement.caddy()) || aWidget.is_descendent_of(aElement.caddy())))
+                        iLastGuiEditor = weak_ref_ptr<i_element>{ aElement };
+                });
         }
     }
 
@@ -2675,6 +2996,7 @@ namespace neogfx::DesignStudio
         if (element.has_caddy())
             element.caddy().update_layout(true, true);
         iProjectManager.active_project().set_dirty();
+        iProjectManager.active_project().set_element_modified(element);
         return true;
     }
 

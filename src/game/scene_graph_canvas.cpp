@@ -395,6 +395,36 @@ namespace neogfx::game
         update();
     }
 
+    void scene_graph_canvas::material_changed(sg::index aMaterial)
+    {
+        // (a build due anyway: it will read the material)
+        if (!has_graph() || iBuiltRevision != graph().revision())
+        {
+            update();
+            return;
+        }
+        auto const scene = scene_index();
+        if (scene == sg::invalid_index)
+            return;
+        auto const& g = graph();
+        std::optional<std::vector<std::optional<mat44>>> world;
+        for (sg::index n = 0u; n < g.node_count() && n < iBuiltMeshes.size(); ++n)
+        {
+            auto const mesh = iBuiltMeshes[n];
+            if (mesh == sg::invalid_index || mesh >= g.mesh_count())
+                continue;
+            bool uses = false;
+            for (std::uint32_t p = 0u; !uses && p < g.mesh(mesh).primitive_count(); ++p)
+                uses = g.mesh(mesh).primitive(p).has_material() && g.mesh(mesh).primitive(p).material() == aMaterial;
+            if (!uses)
+                continue;
+            if (!world)
+                world = sg::world_transformations(g, scene);
+            build_node(n, (*world)[n]);
+        }
+        update();
+    }
+
     sg::index scene_graph_canvas::displayed_scene() const
     {
         return iScene;
@@ -1208,7 +1238,7 @@ namespace neogfx::game
             // the owner's camera
             cameraWorld = iCameraView->world;
             iLastYfov = iCameraView->yfov;
-            projection = perspective_matrix(aspectRatio, iCameraView->yfov, iCameraView->znear, iCameraView->zfar);
+            projection = camera_view_projection(*iCameraView, aspectRatio);
         }
         else if (iOrbit)
         {
@@ -1314,14 +1344,20 @@ namespace neogfx::game
         return iLastProjection;
     }
 
+    mat44 scene_graph_canvas::camera_view_projection(camera_view const& aView, scalar aAspectRatio)
+    {
+        if (aView.ymag)
+            return orthographic_matrix(*aView.ymag * aAspectRatio, *aView.ymag, aView.znear, aView.zfar);
+        return perspective_matrix(aAspectRatio, aView.yfov, aView.znear, aView.zfar);
+    }
+
     std::optional<std::pair<vec3, vec3>> scene_graph_canvas::ray(point const& aPosition) const
     {
         auto const extents = client_rect().extents();
         scalar const width = std::max(extents.cx, 1.0);
         scalar const height = std::max(extents.cy, 1.0);
         auto const& world = iCameraView ? iCameraView->world : iLastCameraWorld;
-        auto const projection = iCameraView ?
-            perspective_matrix(width / height, iCameraView->yfov, iCameraView->znear, iCameraView->zfar) : iLastProjection;
+        auto const projection = iCameraView ? camera_view_projection(*iCameraView, width / height) : iLastProjection;
         if (projection[0][0] == 0.0 || projection[1][1] == 0.0)
             return {};
         // normalized device coordinates (y up)
@@ -1360,8 +1396,7 @@ namespace neogfx::game
         scalar const width = std::max(extents.cx, 1.0);
         scalar const height = std::max(extents.cy, 1.0);
         auto const& world = iCameraView ? iCameraView->world : iLastCameraWorld;
-        auto const projection = iCameraView ?
-            perspective_matrix(width / height, iCameraView->yfov, iCameraView->znear, iCameraView->zfar) : iLastProjection;
+        auto const projection = iCameraView ? camera_view_projection(*iCameraView, width / height) : iLastProjection;
         auto const view = inverse(world);
         vec4 const p{ aPoint.x, aPoint.y, aPoint.z, 1.0 };
         auto const multiply = [](mat44 const& m, vec4 const& v)

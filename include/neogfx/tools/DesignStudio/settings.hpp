@@ -23,6 +23,7 @@
 #include <neogfx/gfx/color.hpp>
 #include <neogfx/gfx/text/font.hpp>
 #include <neogfx/app/settings.hpp>
+#include <vector>
 
 namespace neogfx::DesignStudio
 {
@@ -50,6 +51,38 @@ namespace neogfx::DesignStudio
         Native  = 0x00000001,
         Neotif  = 0x00000002
     };
+
+    // the physics engines (neoGFX's own and those it was built with: see NEOGFX_PHYSICS_JOLT etc.) that the scene editor's player 
+    // (in its first and third person views) is kept out of the scene's colliders by
+    enum class physics_engine : std::int32_t
+    {
+        NeoGfx  = 0x00000000,
+        Jolt    = 0x00000001,
+        Bullet  = 0x00000002,
+        PhysX   = 0x00000003,
+        Box3D   = 0x00000004
+    };
+
+    inline std::vector<physics_engine> const& available_physics_engines()
+    {
+        static std::vector<physics_engine> const sAvailable
+        {
+            physics_engine::NeoGfx,
+#ifdef NEOGFX_PHYSICS_JOLT
+            physics_engine::Jolt,
+#endif
+#ifdef NEOGFX_PHYSICS_BULLET
+            physics_engine::Bullet,
+#endif
+#ifdef NEOGFX_PHYSICS_PHYSX
+            physics_engine::PhysX,
+#endif
+#ifdef NEOGFX_PHYSICS_BOX3D
+            physics_engine::Box3D,
+#endif
+        };
+        return sAvailable;
+    }
 }
 
 begin_declare_enum(neogfx::DesignStudio::workspace_grid)
@@ -73,6 +106,23 @@ declare_enum_string(neogfx::DesignStudio::widget_skin, Default)
 declare_enum_string(neogfx::DesignStudio::widget_skin, Native)
 declare_enum_string(neogfx::DesignStudio::widget_skin, Neotif)
 end_declare_enum(neogfx::DesignStudio::widget_skin)
+
+// (the engines available: the setting chooses from these)
+begin_declare_enum(neogfx::DesignStudio::physics_engine)
+declare_enum_string(neogfx::DesignStudio::physics_engine, NeoGfx)
+#ifdef NEOGFX_PHYSICS_JOLT
+declare_enum_string(neogfx::DesignStudio::physics_engine, Jolt)
+#endif
+#ifdef NEOGFX_PHYSICS_BULLET
+declare_enum_string(neogfx::DesignStudio::physics_engine, Bullet)
+#endif
+#ifdef NEOGFX_PHYSICS_PHYSX
+declare_enum_string(neogfx::DesignStudio::physics_engine, PhysX)
+#endif
+#ifdef NEOGFX_PHYSICS_BOX3D
+declare_enum_string(neogfx::DesignStudio::physics_engine, Box3D)
+#endif
+end_declare_enum(neogfx::DesignStudio::physics_engine)
 
 namespace neogfx::DesignStudio
 {

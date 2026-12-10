@@ -291,6 +291,12 @@ namespace neogfx::DesignStudio
                 // todo: something more granular
                 update_model(); 
             }); 
+            // (an element changed, or saved: its node in bold, or not (see cell_font))
+            iSink2 += aProject.element_modified_changed([this](i_element& aElement)
+            {
+                if (auto const modelIndex = item_model().find_item_maybe(&aElement))
+                    item_model().ItemChanged(*modelIndex);
+            });
             // elements already in the project (e.g. loaded from an .nrc file) 
             aProject.root().visit([&](i_element& aElement) { subscribe(aElement); });
         };
@@ -322,6 +328,18 @@ namespace neogfx::DesignStudio
         }
         else
             return {};
+    }
+
+    // (an element changed since it was last saved: in bold)
+    ng::optional_font object_presentation_model::cell_font(const ng::item_presentation_model_index& aIndex) const
+    {
+        if (aIndex.column() == 0)
+        {
+            auto const& e = *item_model().item(to_item_model_index(aIndex));
+            if (e.project().element_modified(e))
+                return default_font().with_style(default_font().style() | ng::font_style::Bold);
+        }
+        return {};
     }
 
     ng::item_cell_flags object_presentation_model::cell_flags(ng::item_presentation_model_index const& aIndex) const

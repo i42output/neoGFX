@@ -89,6 +89,9 @@ namespace neogfx::game
         // re-create the entities (done automatically when the graph's revision changes; when a node's mesh changes, which doesn't
         // change the revision, just that node's entities are updated: they are stable, their components replaced)
         void rebuild();
+        // a material changed (e.g. by an editor: n.b. that doesn't change the graph's revision): the entities of the nodes whose 
+        // meshes use it made again (in place, as when a node's mesh changes: see update_entities), not the whole scene
+        void material_changed(neogfx::scene_graph::index aMaterial);
         // the node of one of the canvas's entities (e.g. from EntityClicked), or invalid_index
         neogfx::scene_graph::index entity_node(entity_id aEntity) const;
         // 2D: the glow of emissive primitives (drawn again, in their emissive colour, blurred and lightening what is drawn): its
@@ -143,15 +146,19 @@ namespace neogfx::game
         // discard any mouse camera changes
         void reset_view();
         // 3D: a camera of the canvas's owner (e.g. an editor's orbit or fly camera), in place of the scene's camera and mouse
-        // camera control: its world transformation (it looks along its -z, its +y up) and its perspective projection
+        // camera control: its world transformation (it looks along its -z, its +y up) and its perspective projection (or, given 
+        // ymag (half the view's height, as glTF's), its orthographic projection: e.g. an isometric camera)
         struct camera_view
         {
             mat44 world;
             scalar yfov;
             scalar znear;
             scalar zfar;
+            std::optional<scalar> ymag = {};
         };
         std::optional<camera_view> const& camera_view_override() const;
+        // (a camera_view's projection, for an aspect ratio)
+        static mat44 camera_view_projection(camera_view const& aView, scalar aAspectRatio);
         void set_camera_view(std::optional<camera_view> const& aView);
         // 3D: the camera last drawn with (its world transformation and projection)
         mat44 const& last_camera_world() const;

@@ -719,6 +719,7 @@ namespace neogfx::DesignStudio
             {
                 set_text_attribute(*textElement, static_cast<text_edit&>(*editor).text().to_std_string());
                 iProject.set_dirty();
+                iProject.set_element_modified(*textElement);
             }
             textElement->apply_attributes(show_ids()); // committed text, or undo the text shown while editing
         }
@@ -1441,6 +1442,7 @@ namespace neogfx::DesignStudio
             else
                 attributes.push_back(neolib::pair<string, string>{ string{ "default_size" }, value });
             iProject.set_dirty();
+            iProject.set_element_modified(element());
             element().ev_attributes_changed().trigger();
         }
         if (wasMoved && external_element_drag_handler() && has_element())

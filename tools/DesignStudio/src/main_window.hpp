@@ -29,6 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/gui/widget/dockable.hpp>
 #include <neogfx/gui/widget/table_view.hpp>
 #include <neogfx/gui/widget/push_button.hpp>
+#include <neogfx/gui/widget/toolbar_button.hpp>
 #include <neogfx/gui/widget/tab_page_container.hpp>
 #include <neogfx/gui/widget/tab_page.hpp>
 #include <neogfx/gui/widget/drop_list.hpp>
@@ -90,7 +91,18 @@ namespace neogfx::DesignStudio
         i_widget& workspace() override;
         i_layout& scene_explorer_layout() override;
         i_layout& scene_properties_layout() override;
+        i_layout& scene_toolbox_layout() override;
         void show_scene_tabs(bool aScene) override;
+        void update_scene_toolbox() override;
+    public:
+        define_declared_event(PerspectiveChanged, perspective_changed)
+        i_string const& perspective() const override;
+    private:
+        void update_perspective_icons();
+        std::optional<std::size_t> find_perspective(std::string_view aTool) const;
+        void select_perspective(std::size_t aPerspective);
+        void choose_perspective_for(i_element const& aElement);
+        void restore_perspective(i_project const& aProject);
     public:
         void set_focused_widget(ng::i_widget& aWidget, ng::focus_reason aFocusReason) override;
     private:
@@ -140,8 +152,11 @@ namespace neogfx::DesignStudio
         project_manager& iProjectManager;
         ng::dock iLeftDock;
         ng::dock iRightDock;
-        ng::dockable iProject;
-        ng::dockable iToolbox;
+        ng::dockable iToolbox; // (the elements' tools (the tree), or while a scene editor is active its tools (see show_scene_tabs))
+        ng::vertical_layout iToolboxLayout;
+        ng::tree_view iToolboxTree;
+        ng::widget<> iSceneToolbox;
+        ng::vertical_layout iSceneToolboxLayout;
         ng::dockable iWorkflow;
         ng::dockable iObjects; // Explorer (tabs: Object (the object table: the project's elements) and Scene (a scene editor's hierarchy))
         ng::tab_page iObjectsTab;
@@ -167,8 +182,19 @@ namespace neogfx::DesignStudio
         ng::mvc::scrollable_view_container iWorkspace;
         ng::texture iBackgroundTexture1;
         ng::texture iBackgroundTexture2;
-        project_model iProjectModel;
-        project_presentation_model iProjectPresentationModel;
+        // the perspectives (the element libraries' App elements: an app or a game of each kind), one chosen at a time: toolbar 
+        // buttons (icons; their tooltips say what they do) at the end of the standard toolbar, after a separator (see init_tool_views)
+        std::vector<ng::string> iPerspectiveTools; // (their App element types)
+        std::vector<ng::texture> iPerspectiveIcons; // (their SVGs, else their (outlined) element icons: see update_perspective_icons)
+        std::vector<bool> iPerspectiveIconsOutlined;
+        // (the editors last active: a scene editor (its scene) and a GUI editor (a top-level window or dialog on the design surface): 
+        // made active again when their perspective is chosen again)
+        weak_ref_ptr<i_element> iLastSceneEditor;
+        weak_ref_ptr<i_element> iLastGuiEditor;
+        bool iSceneTabs = false; // (see select_scene_tabs)
+        std::vector<std::unique_ptr<ng::action>> iPerspectiveActions;
+        std::vector<std::unique_ptr<ng::toolbar_button>> iPerspectiveButtons;
+        ng::string iPerspective;
         toolbox_model iToolboxModel;
         toolbox_presentation_model iToolboxPresentationModel;
         workflow_model iWorkflowModel;

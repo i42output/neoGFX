@@ -42,6 +42,8 @@ namespace neogfx::DesignStudio
         register_group("text_editor.tabs_and_indentation"_s, "Tabs and Indentation"_t);
         register_group("text_editor.syntax_highlighting"_s, "Syntax Highlighting"_t);
         register_category("node_editor"_s, "Node Editor"_t);
+        register_category("scene_editor"_s, "Scene Editor"_t);
+        register_group("scene_editor.general"_s, "General"_t);
         register_category("scripting"_s, "Scripting"_t);
         register_category("debugging"_s, "Debugging"_t);
         register_category("projects"_s, "Projects"_t);
@@ -53,7 +55,7 @@ namespace neogfx::DesignStudio
         register_friendly_text(widgetSkin, "Default"_s, "Lunar"_s);
         register_friendly_text(widgetSkin, "Native"_s, "Native (operating system)"_s);
         register_friendly_text(widgetSkin, "Neotif"_s, "Neotif"_s);
-        auto& toolbarIconSize = register_setting<toolbar_icon_size>("environment.toolbars.icon_size"_s, toolbar_icon_size::Size24x24, "Icon size: %?%"_t);
+        auto& toolbarIconSize = register_setting<toolbar_icon_size>("environment.toolbars.icon_size"_s, toolbar_icon_size::Size16x16, "Icon size: %?%"_t);
         register_friendly_text(toolbarIconSize, "Size8x8"_s, "8dp x 8dp"_s);
         register_friendly_text(toolbarIconSize, "Size16x16"_s, "16dp x 16dp"_s);
         register_friendly_text(toolbarIconSize, "Size24x24"_s, "24dp x 24dp"_s);
@@ -68,6 +70,22 @@ namespace neogfx::DesignStudio
         register_friendly_text(scriptEditorIconSize, "Size48x48"_s, "48dp x 48dp"_s);
         register_friendly_text(scriptEditorIconSize, "Size64x64"_s, "64dp x 64dp"_s);
         register_setting<bool>("environment.windows_and_tabs.autoscale_docks"_s, false, "Autoscale docks: %?%"_t);
+        // (the physics engines available: see available_physics_engines)
+        auto& physicsEngine = register_setting<physics_engine>("scene_editor.general.physics_engine"_s, physics_engine::NeoGfx, 
+            "Physics engine (first and third person views): %?%"_t);
+        register_friendly_text(physicsEngine, "NeoGfx"_s, "neoGFX"_s);
+#ifdef NEOGFX_PHYSICS_JOLT
+        register_friendly_text(physicsEngine, "Jolt"_s, "Jolt Physics"_s);
+#endif
+#ifdef NEOGFX_PHYSICS_BULLET
+        register_friendly_text(physicsEngine, "Bullet"_s, "Bullet"_s);
+#endif
+#ifdef NEOGFX_PHYSICS_PHYSX
+        register_friendly_text(physicsEngine, "PhysX"_s, "PhysX"_s);
+#endif
+#ifdef NEOGFX_PHYSICS_BOX3D
+        register_friendly_text(physicsEngine, "Box3D"_s, "Box3D"_s);
+#endif
         register_setting<ng::size>("environment.windows_and_tabs.workspace_size"_s, {});
         register_setting<ng::point>("environment.windows_and_tabs.workspace_position"_s, {});
         register_setting<double>("environment.windows_and_tabs.left_dock_width"_s, 192.0_dip);

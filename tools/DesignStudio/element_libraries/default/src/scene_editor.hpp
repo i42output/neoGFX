@@ -44,8 +44,11 @@
 #include <neogfx/app/action.hpp>
 #include <neogfx/gui/window/window.hpp>
 #include <neogfx/gui/widget/toolbar.hpp>
+#include <neogfx/gui/widget/push_button.hpp>
+#include <neogfx/gui/layout/grid_layout.hpp>
 #include <neogfx/app/file_dialog.hpp>
 #include <neogfx/gui/widget/check_box.hpp>
+#include <neogfx/gui/widget/color_widget.hpp>
 #include <neogfx/gui/widget/group_box.hpp>
 #include <neogfx/gui/widget/splitter.hpp>
 #include "editor_panels.hpp"
@@ -67,6 +70,25 @@
 #include <neogfx/support/file/gfx/gltf.hpp>
 #include <neogfx/game/scene_graph_canvas.hpp>
 #include <neogfx/game/scene_components.hpp>
+#include <neogfx/game/box_collider.hpp>
+#include <neogfx/game/entity_info.hpp>
+#include <neogfx/game/entity_archetype.hpp>
+#include <neogfx/game/rigid_body.hpp>
+#include <neogfx/game/physics.hpp>
+#include <neogfx/game/clock.hpp>
+#include <neogfx/game/game_world.hpp>
+#ifdef NEOGFX_PHYSICS_JOLT
+#include <neogfx/game/jolt_physics.hpp>
+#endif
+#ifdef NEOGFX_PHYSICS_BULLET
+#include <neogfx/game/bullet_physics.hpp>
+#endif
+#ifdef NEOGFX_PHYSICS_PHYSX
+#include <neogfx/game/physx_physics.hpp>
+#endif
+#ifdef NEOGFX_PHYSICS_BOX3D
+#include <neogfx/game/box3d_physics.hpp>
+#endif
 #include <neogfx/game/ecs.hpp>
 #include <neogfx/game/ecs_helpers.hpp>
 #include <neogfx/game/renderable_entity_archetype.hpp>
@@ -477,11 +499,29 @@ namespace neogfx::DesignStudio
     // and in a colour of its own (it only emits light: black, so that the scene's lights and shadows hardly change it).
     //     orbit: right drag orbits, middle (or shift + right) drag pans, wheel dollies, W/A/S/D pan over the ground, Q/E down/up
     //     fly:   right drag looks, W/A/S/D/Q/E move (shift: faster), wheel moves forward
+    //     walk (first person view): as fly but at eye height over the ground (W/A/S/D walk, shift: run)
+    //     chase (third person view): as orbit but around a point at eye height over the ground (where a player would be: W/A/S/D 
+    //            walk it, shift: run), from a few metres behind and above it (wheel: nearer or further)
+    //     isometric (2.5D): an orthographic camera looking down at the isometric angle (35.26 degrees) from one of the four 
+    //            diagonals: right (or middle) drag and W/A/S/D pan over the ground, Q/E turn the view a quarter turn, wheel zooms
+    //     (walk and chase: the player is a capsule kept out of the scene's colliders (by neoGFX's own collision, or by a physics 
+    //     engine: see set_physics_engine and move_player), up steps and falling onto what is below it, or onto the ground (y = 0); 
+    //     the chase camera comes nearer rather than go through them)
     class scene_viewport : public scene_graph_canvas
     {
         typedef scene_graph_canvas base_type;
     public:
-        enum class camera_mode { Orbit, Fly };
+        enum class camera_mode { Orbit, Fly, Walk, Chase, Isometric };
+        // (isometric: the angle down (atan(1/sqrt(2))), and how far back its (orthographic) camera is: far enough not to clip)
+        static constexpr scalar IsometricPitch = 0.6154797086703873;
+        static scalar isometric_eye_distance(scalar aHalfHeight) { return std::max(200.0, aHalfHeight * 20.0); }
+        static constexpr scalar EyeHeight = 1.7;
+        static constexpr scalar ChaseDistance = 4.0;
+        // the player (walk and chase): a capsule (feet to head), the height of a step it walks up, and gravity
+        static constexpr scalar PlayerRadius = 0.3;
+        static constexpr scalar PlayerHeight = 1.8;
+        static constexpr scalar StepHeight = 0.35;
+        static constexpr scalar Gravity = 9.81;
     public:
         std::function<void(point const&, key_modifier)> OnLeftPressed;
         std::function<void(point const&)> OnLeftDragged;
@@ -504,7 +544,10 @@ namespace neogfx::DesignStudio
             iGridSink += EntitiesRendered([this](i_graphics_context& aGc, std::int32_t aLayer)
             {
                 if (aLayer == 0)
+                {
                     draw_grid(aGc);
+                    draw_player(aGc);
+                }
             });
             apply_camera();
         }
@@ -517,15 +560,44 @@ namespace neogfx::DesignStudio
         {
             if (iMode == aMode)
                 return;
-            // keep looking at the same thing
+            // keep looking at the same thing (isometric: from as far away as would show as much)
             auto const world = camera_world();
-            auto const eye = scene_editing::translation_of(world);
+            auto const eye = iMode == camera_mode::Isometric ? iTarget + orbit_direction() * (iDistance / std::tan(iYfov / 2.0)) : 
+                scene_editing::translation_of(world);
             auto const forward = -vec3{ world[2][0], world[2][1], world[2][2] };
-            if (aMode == camera_mode::Fly)
+            auto const focused = focus();
+            if (aMode == camera_mode::Fly || aMode == camera_mode::Walk)
             {
                 iEye = eye;
                 iYaw = std::atan2(-forward.x, -forward.z);
                 iPitch = std::asin(std::clamp(forward.y, -1.0, 1.0));
+                if (aMode == camera_mode::Walk)
+                    iPitch = std::clamp(iPitch, -0.4, 0.4); // (looking ahead: dropped onto what is below, see settle)
+            }
+            else if (aMode == camera_mode::Isometric)
+            {
+                // (looking at what was being looked at (on the ground), from the diagonal nearest the way it was looked at, showing as 
+                // much as was shown there (iDistance: half the view's height))
+                iTarget = iMode == camera_mode::Fly || iMode == camera_mode::Walk ? vec3{ focused.x, 0.0, focused.z } : focused;
+                auto const shown = iMode == camera_mode::Fly || iMode == camera_mode::Walk ? 10.0 : iDistance;
+                iDistance = std::clamp(shown * std::tan(iYfov / 2.0), 0.5, 5000.0);
+                auto const quarter = std::numbers::pi / 2.0;
+                iYaw = std::round((std::atan2(-forward.x, -forward.z) - quarter / 2.0) / quarter) * quarter + quarter / 2.0;
+                iPitch = IsometricPitch;
+            }
+            else if (aMode == camera_mode::Chase)
+            {
+                // (behind and above what was being looked at, facing the same way)
+                iTarget = vec3{ focused.x, focused.y + EyeHeight, focused.z };
+                iDistance = ChaseDistance;
+                iYaw = std::atan2(-forward.x, -forward.z);
+                iPitch = 0.3;
+            }
+            else if (iMode == camera_mode::Isometric)
+            {
+                // (orbiting where it was looking, as far away as shows as much)
+                iDistance = iDistance / std::tan(iYfov / 2.0);
+                iPitch = std::asin(std::clamp(-forward.y, -1.0, 1.0));
             }
             else
             {
@@ -534,24 +606,44 @@ namespace neogfx::DesignStudio
                 iPitch = std::asin(std::clamp(-forward.y, -1.0, 1.0));
             }
             iMode = aMode;
+            settle();
             apply_camera();
         }
-        // the camera as numbers (kept between sessions: see scene_editor::save_camera): its mode (0: orbit, 1: fly), orbit target 
-        // and distance, fly eye, yaw and pitch
+        // the physics engine that keeps the player (walk and chase) out of the scene's colliders (neoGFX's own (the default), or 
+        // one that neoGFX was built with: see available_physics_engines)
+        physics_engine physics() const
+        {
+            return iPhysicsEngine;
+        }
+        void set_physics_engine(physics_engine aEngine)
+        {
+            auto const& available = available_physics_engines();
+            if (std::find(available.begin(), available.end(), aEngine) == available.end())
+                aEngine = physics_engine::NeoGfx;
+            if (iPhysicsEngine == aEngine)
+                return;
+            iPhysicsEngine = aEngine;
+            iEngineWorld = std::nullopt;
+            settle();
+            apply_camera();
+        }
+        // the camera as numbers (kept between sessions: see scene_editor::save_camera): its mode (0: orbit, 1: fly, 2: walk, 
+        // 3: chase), orbit target and distance, fly eye, yaw and pitch
         std::vector<scalar> camera_state() const
         {
-            return { iMode == camera_mode::Fly ? 1.0 : 0.0, iTarget.x, iTarget.y, iTarget.z, iDistance, iEye.x, iEye.y, iEye.z, iYaw, iPitch };
+            return { static_cast<scalar>(iMode), iTarget.x, iTarget.y, iTarget.z, iDistance, iEye.x, iEye.y, iEye.z, iYaw, iPitch };
         }
         bool set_camera_state(std::vector<scalar> const& aState)
         {
             if (aState.size() != 10u || !std::all_of(aState.begin(), aState.end(), [](scalar aValue) { return std::isfinite(aValue); }))
                 return false;
-            iMode = (aState[0] != 0.0 ? camera_mode::Fly : camera_mode::Orbit);
+            iMode = static_cast<camera_mode>(std::clamp(static_cast<int>(aState[0]), 0, static_cast<int>(camera_mode::Isometric)));
             iTarget = vec3{ aState[1], aState[2], aState[3] };
             iDistance = std::max(aState[4], 0.05);
             iEye = vec3{ aState[5], aState[6], aState[7] };
             iYaw = aState[8];
             iPitch = std::clamp(aState[9], -1.55, 1.55);
+            settle();
             apply_camera();
             return true;
         }
@@ -583,17 +675,28 @@ namespace neogfx::DesignStudio
                 iTarget = aCentre;
                 iDistance = distance;
             }
+            else if (iMode == camera_mode::Isometric)
+            {
+                iTarget = aCentre;
+                iDistance = std::max(aRadius, 0.25) * 1.2; // (half the view's height)
+            }
+            else if (iMode == camera_mode::Chase)
+                iTarget = vec3{ aCentre.x, aCentre.y + EyeHeight, aCentre.z };
             else
                 iEye = aCentre - forward() * distance;
+            settle();
             apply_camera();
         }
         mat44 camera_world() const
         {
             vec3 eye;
             vec4 rotation;
-            if (iMode == camera_mode::Orbit)
+            if (orbiting())
             {
-                eye = iTarget + vec3{ std::cos(iPitch) * std::sin(iYaw), std::sin(iPitch), std::cos(iPitch) * std::cos(iYaw) } * iDistance;
+                // (chase: nearer if something is between the camera and the player, see chase_clearance)
+                auto const distance = iMode == camera_mode::Chase ? std::min(iDistance, iChaseClearance) : 
+                    iMode == camera_mode::Isometric ? isometric_eye_distance(iDistance) : iDistance;
+                eye = iTarget + orbit_direction() * distance;
                 rotation = scene_graph::scene_graph_3d::look_at(eye, iTarget);
             }
             else
@@ -605,21 +708,26 @@ namespace neogfx::DesignStudio
             }
             return scene_graph::i_node::to_matrix(scene_graph::i_node::trs_transform{ eye, rotation });
         }
+        // (isometric: where a perspective camera that showed as much would be (e.g. for the size of handles drawn))
         vec3 eye() const
         {
+            if (iMode == camera_mode::Isometric)
+                return iTarget + orbit_direction() * (iDistance / std::tan(iYfov / 2.0));
             return scene_editing::translation_of(camera_world());
         }
         // where the camera is looking at on (or towards) the ground: the orbit target, or a point ahead of the fly camera
         vec3 focus() const
         {
-            return iMode == camera_mode::Orbit ? iTarget : iEye + forward() * 10.0;
+            return orbiting() ? iTarget : iEye + forward() * 10.0;
         }
         // the near plane: as far as it can be without clipping what is being looked at, as the depth buffer's precision at a
         // distance is in proportion to it (with it at a few centimetres, surfaces a centimetre apart (e.g. a road on the ground) 
         // fight a few tens of metres away)
         scalar near_plane() const
         {
-            return iMode == camera_mode::Orbit ? std::clamp(iDistance * 0.02, 0.05, 5.0) : 0.25;
+            if (iMode == camera_mode::Isometric)
+                return 1.0;
+            return orbiting() ? std::clamp(iDistance * 0.02, 0.05, 5.0) : 0.25;
         }
         // the grid's spacing (0 for no grid)
         void set_grid(scalar aStep)
@@ -644,8 +752,14 @@ namespace neogfx::DesignStudio
                 return base_type::mouse_wheel_scrolled(aWheel, aPosition, aDelta, aKeyModifier);
             // (the delta is in wheel units: 120 a notch (finer on a high resolution wheel or a touchpad))
             auto const notches = aDelta.dy / 120.0;
-            if (iMode == camera_mode::Orbit)
+            if (iMode == camera_mode::Chase)
+                iDistance = std::clamp(iDistance * std::pow(0.85, notches), 1.5, 20.0);
+            else if (iMode == camera_mode::Orbit)
                 iDistance = std::clamp(iDistance * std::pow(0.85, notches), 0.05, 1e5);
+            else if (iMode == camera_mode::Isometric)
+                iDistance = std::clamp(iDistance * std::pow(0.85, notches), 0.5, 5000.0); // (half the view's height)
+            else if (iMode == camera_mode::Walk)
+                move_player(forward() * (notches * speed(aKeyModifier) * 0.25), 0.0);
             else
                 iEye = iEye + forward() * (notches * speed(aKeyModifier) * 0.25);
             apply_camera();
@@ -694,7 +808,16 @@ namespace neogfx::DesignStudio
                     OnLeftDragged(aPosition);
                 return;
             }
-            if (iMode == camera_mode::Orbit && iPanning)
+            if (iMode == camera_mode::Isometric)
+            {
+                // (panned over the ground: what is under the mouse stays there)
+                auto const world = camera_world();
+                vec3 const right{ world[0][0], 0.0, world[0][2] };
+                vec3 const ahead = vec3{ -world[2][0], 0.0, -world[2][2] }.normalized();
+                auto const unitsPerPixel = 2.0 * iDistance / std::max(client_rect().extents().cy, 1.0);
+                iTarget = iTarget - right.normalized() * (dx * unitsPerPixel) + ahead * (dy * unitsPerPixel / std::sin(IsometricPitch));
+            }
+            else if (iMode == camera_mode::Orbit && iPanning)
             {
                 auto const world = camera_world();
                 vec3 const right{ world[0][0], world[0][1], world[0][2] };
@@ -702,10 +825,10 @@ namespace neogfx::DesignStudio
                 auto const unitsPerPixel = 2.0 * iDistance * std::tan(iYfov / 2.0) / std::max(client_rect().extents().cy, 1.0);
                 iTarget = iTarget - right * (dx * unitsPerPixel) + up * (dy * unitsPerPixel);
             }
-            else if (iMode == camera_mode::Orbit)
+            else if (orbiting())
             {
                 iYaw -= dx * 0.01;
-                iPitch = std::clamp(iPitch + dy * 0.01, -1.55, 1.55);
+                iPitch = std::clamp(iPitch + dy * 0.01, iMode == camera_mode::Chase ? -0.3 : -1.55, iMode == camera_mode::Chase ? 1.3 : 1.55);
             }
             else
             {
@@ -716,6 +839,14 @@ namespace neogfx::DesignStudio
         }
         bool key_pressed(scan_code_e aScanCode, key_code_e aKeyCode, key_modifier aKeyModifier) override
         {
+            // (isometric: Q/E turn the view a quarter turn)
+            if (iMode == camera_mode::Isometric && (aKeyModifier & key_modifier::CTRL) == key_modifier::None && 
+                (aKeyCode == KeyCode_q || aKeyCode == KeyCode_e))
+            {
+                iYaw += (aKeyCode == KeyCode_q ? -1.0 : 1.0) * std::numbers::pi / 2.0;
+                apply_camera();
+                return true;
+            }
             if ((aKeyModifier & key_modifier::CTRL) == key_modifier::None && is_movement_key(aKeyCode))
             {
                 iKeysDown.insert(aKeyCode);
@@ -760,7 +891,9 @@ namespace neogfx::DesignStudio
         }
         scalar speed(key_modifier aKeyModifier) const
         {
-            scalar const base = iMode == camera_mode::Orbit ? std::max(iDistance * 0.6, 2.0) : 6.0;
+            // (walking, and the chase camera's player walking: 4 m/s (running: 16))
+            scalar const base = iMode == camera_mode::Orbit ? std::max(iDistance * 0.6, 2.0) : 
+                iMode == camera_mode::Isometric ? std::max(iDistance * 1.2, 2.0) : iMode == camera_mode::Fly ? 6.0 : 4.0;
             return (aKeyModifier & key_modifier::SHIFT) != key_modifier::None ? base * 4.0 : base;
         }
         vec3 forward() const
@@ -773,7 +906,8 @@ namespace neogfx::DesignStudio
             auto const now = std::chrono::steady_clock::now();
             scalar const seconds = std::min(std::chrono::duration<scalar>(now - iLastMove).count(), 0.1);
             iLastMove = now;
-            if (iKeysDown.empty())
+            // (and while the player falls)
+            if (iKeysDown.empty() && !(on_ground() && iFall > 0.0))
             {
                 iMover = std::nullopt;
                 return;
@@ -782,7 +916,7 @@ namespace neogfx::DesignStudio
             auto const world = camera_world();
             vec3 const right{ world[0][0], world[0][1], world[0][2] };
             vec3 ahead = forward();
-            if (iMode == camera_mode::Orbit)
+            if (iMode != camera_mode::Fly)
             {
                 // over the ground
                 ahead.y = 0.0;
@@ -793,20 +927,429 @@ namespace neogfx::DesignStudio
             if (iKeysDown.contains(KeyCode_s)) move -= ahead;
             if (iKeysDown.contains(KeyCode_d)) move += right;
             if (iKeysDown.contains(KeyCode_a)) move -= right;
-            if (iKeysDown.contains(KeyCode_e)) move += vec3{ 0.0, 1.0, 0.0 };
-            if (iKeysDown.contains(KeyCode_q)) move -= vec3{ 0.0, 1.0, 0.0 };
-            if (move.magnitude() == 0.0)
+            if (!on_ground() && iMode != camera_mode::Isometric && iKeysDown.contains(KeyCode_e)) move += vec3{ 0.0, 1.0, 0.0 };
+            if (!on_ground() && iMode != camera_mode::Isometric && iKeysDown.contains(KeyCode_q)) move -= vec3{ 0.0, 1.0, 0.0 };
+            if (move.magnitude() != 0.0)
+                move = move.normalized() * (speed(iModifiers) * seconds);
+            else if (!on_ground())
                 return;
-            move = move.normalized() * (speed(iModifiers) * seconds);
-            if (iMode == camera_mode::Orbit)
+            if (on_ground())
+                move_player(move, seconds);
+            else if (orbiting())
                 iTarget += move;
             else
                 iEye += move;
             apply_camera();
         }
+        // orbit and chase: around a target (else the camera is where it is: fly and walk)
+        bool orbiting() const
+        {
+            return iMode == camera_mode::Orbit || iMode == camera_mode::Chase || iMode == camera_mode::Isometric;
+        }
+        // walk and chase: at eye height over the ground
+        bool on_ground() const
+        {
+            return iMode == camera_mode::Walk || iMode == camera_mode::Chase;
+        }
+        vec3 orbit_direction() const
+        {
+            return vec3{ std::cos(iPitch) * std::sin(iYaw), std::sin(iPitch), std::cos(iPitch) * std::cos(iYaw) };
+        }
+    private:
+        // the player (walk and chase): its eye (the walk camera's eye, the chase camera's target)
+        vec3& player_eye()
+        {
+            return iMode == camera_mode::Chase ? iTarget : iEye;
+        }
+        static bool overlap(aabb const& aLeft, aabb const& aRight)
+        {
+            return aLeft.min.x <= aRight.max.x && aLeft.max.x >= aRight.min.x && aLeft.min.y <= aRight.max.y && aLeft.max.y >= aRight.min.y &&
+                aLeft.min.z <= aRight.max.z && aLeft.max.z >= aRight.min.z;
+        }
+        struct nearby_collider
+        {
+            game::box_collider_3d const* collider;
+            std::optional<mat44> transformation;
+        };
+        // the scene's colliders (made by scene_graph_canvas from its "collider" components) whose bounds meet aBounds (n.b. used while 
+        // their data is locked)
+        std::vector<nearby_collider> colliders_near(aabb const& aBounds) const
+        {
+            std::vector<nearby_collider> result;
+            auto& colliders = ecs().component<game::box_collider_3d>();
+            auto& infos = ecs().component<game::entity_info>();
+            for (auto entity : colliders.entities())
+            {
+                if (infos.has_entity_record_no_lock(entity) && infos.entity_record_no_lock(entity).destroyed)
+                    continue;
+                auto const& collider = colliders.entity_record_no_lock(entity);
+                if (collider.hull.empty())
+                    continue;
+                std::optional<mat44> transformation;
+                if (collider.transformation)
+                    transformation = collider.transformation->as<scalar>();
+                if (overlap(game::collider_aabb(collider, transformation), aBounds))
+                    result.push_back(nearby_collider{ &collider, transformation });
+            }
+            return result;
+        }
+        // the player's capsule, its feet at aFeet
+        static game::box_collider_3d player_collider(vec3 const& aFeet)
+        {
+            game::box_collider_3d result{ 0u };
+            result.shape = game::collider_shape::Hull;
+            result.hull.push_back((aFeet + vec3{ 0.0, PlayerRadius, 0.0 }).as<float>());
+            result.hull.push_back((aFeet + vec3{ 0.0, PlayerHeight - PlayerRadius, 0.0 }).as<float>());
+            result.radius = static_cast<float>(PlayerRadius);
+            return result;
+        }
+        // the player out of the colliders: moved by its deepest penetration (along its normal, by its depth) until it is in none 
+        // (as far as eight moves go); whether it was pushed up (onto something: standing on it). aDown: coming down (onto something,
+        // so moved straight up out of it, not back off an edge that it is coming down onto)
+        static bool resolve(std::vector<nearby_collider> const& aColliders, vec3& aFeet, bool aDown = false)
+        {
+            bool standing = false;
+            for (int i = 0; i < 8; ++i)
+            {
+                auto const player = player_collider(aFeet);
+                std::optional<game::shape_penetration> deepest;
+                for (auto const& nearby : aColliders)
+                    if (auto const penetration = game::colliders_penetration(player, std::nullopt, *nearby.collider, nearby.transformation); 
+                        penetration && (!deepest || penetration->depth > deepest->depth))
+                        deepest = penetration;
+                if (!deepest || deepest->depth <= 1e-5)
+                    break;
+                if (aDown && deepest->normal.y > 0.1)
+                {
+                    aFeet.y += std::min(deepest->depth / deepest->normal.y, StepHeight) + 1e-4;
+                    standing = true;
+                    continue;
+                }
+                aFeet += deepest->normal * (deepest->depth + 1e-4);
+                if (deepest->normal.y > 0.6)
+                    standing = true;
+            }
+            return standing;
+        }
+        static bool penetrates(std::vector<nearby_collider> const& aColliders, vec3 const& aFeet)
+        {
+            auto const player = player_collider(aFeet);
+            for (auto const& nearby : aColliders)
+                if (game::colliders_overlap(player, std::nullopt, *nearby.collider, nearby.transformation))
+                    return true;
+            return false;
+        }
+        // the player moved (over the ground by aMove, up a step if there is one, and down by its fall over aSeconds) and kept out 
+        // of the colliders (moving no more than half its radius at a time, so as not to pass through thin ones)
+        void move_player(vec3 aMove, scalar aSeconds)
+        {
+            if (!on_ground())
+                return;
+            aMove.y = 0.0;
+            if (iPhysicsEngine != physics_engine::NeoGfx)
+            {
+                move_engine_player(aMove, aSeconds);
+                return;
+            }
+            auto& eye = player_eye();
+            vec3 feet = eye - vec3{ 0.0, EyeHeight, 0.0 };
+            iFall += Gravity * aSeconds;
+            auto const fall = iFall * aSeconds;
+            auto const reach = aMove.magnitude() + PlayerRadius + StepHeight + fall + 1.0;
+            std::optional<scoped_component_data_lock<game::box_collider_3d>> lock;
+            std::vector<nearby_collider> colliders;
+            if (have_ecs())
+            {
+                lock.emplace(ecs());
+                colliders = colliders_near(aabb{ feet - vec3{ reach, reach, reach }, feet + vec3{ reach, reach + PlayerHeight, reach } });
+            }
+            scalar const substep = PlayerRadius * 0.5;
+            // up a step (unless something is above)
+            vec3 at = feet + vec3{ 0.0, StepHeight, 0.0 };
+            scalar raised = StepHeight;
+            if (penetrates(colliders, at))
+            {
+                at = feet;
+                raised = 0.0;
+            }
+            // across
+            auto const across = std::max<std::size_t>(1u, static_cast<std::size_t>(std::ceil(aMove.magnitude() / substep)));
+            for (std::size_t i = 0u; i < across; ++i)
+            {
+                at += aMove / static_cast<scalar>(across);
+                resolve(colliders, at);
+            }
+            // and down (by the step and its fall), onto what is below (or the ground)
+            auto const down = raised + fall;
+            auto const downs = std::max<std::size_t>(1u, static_cast<std::size_t>(std::ceil(down / substep)));
+            bool standing = false;
+            for (std::size_t i = 0u; i < downs && !standing; ++i)
+            {
+                at.y -= down / static_cast<scalar>(downs);
+                standing = resolve(colliders, at, true);
+                if (at.y <= 0.0)
+                {
+                    at.y = 0.0;
+                    standing = true;
+                }
+            }
+            if (standing)
+                iFall = 0.0;
+            eye = at + vec3{ 0.0, EyeHeight, 0.0 };
+        }
+        // the player (walk and chase) out of the colliders and dropped onto what is below it (or the ground)
+        void settle()
+        {
+            if (!on_ground())
+                return;
+            iFall = 0.0;
+            if (iPhysicsEngine != physics_engine::NeoGfx)
+            {
+                settle_engine_player();
+                return;
+            }
+            auto& eye = player_eye();
+            vec3 at = eye - vec3{ 0.0, EyeHeight, 0.0 };
+            at.y = std::max(at.y, 0.0);
+            std::optional<scoped_component_data_lock<game::box_collider_3d>> lock;
+            std::vector<nearby_collider> colliders;
+            if (have_ecs())
+            {
+                lock.emplace(ecs());
+                auto const reach = PlayerRadius + 1.0;
+                colliders = colliders_near(aabb{ vec3{ at.x - reach, -1.0, at.z - reach }, vec3{ at.x + reach, at.y + PlayerHeight + 1.0, at.z + reach } });
+            }
+            bool standing = resolve(colliders, at);
+            scalar const substep = PlayerRadius * 0.5;
+            while (!standing && at.y > 0.0)
+            {
+                at.y -= std::min(substep, at.y);
+                standing = resolve(colliders, at, true);
+            }
+            at.y = std::max(at.y, 0.0);
+            eye = at + vec3{ 0.0, EyeHeight, 0.0 };
+        }
+        // A physics engine's world (see set_physics_engine): an ECS of its own with the engine's system (stepped in fixed steps by
+        // the editor), the scene's colliders (copies of the canvas's: static bodies, kept in step with them), the ground (y = 0) 
+        // and the player: a dynamic capsule (kept upright), walked by its velocity, the engine resolving its collisions (so up 
+        // what its rounded foot rides over) and gravity bringing it down.
+        static constexpr scalar EngineTimeStep = 1.0 / 120.0;
+        static constexpr float PlayerMass = 80.0f;
+        struct engine_world
+        {
+            std::shared_ptr<game::ecs> ecs;
+            std::function<void(std::uint32_t)> step;
+            entity_id player = {};
+            std::map<entity_id, entity_id> colliders; // (the canvas's colliders: their copies)
+            scalar owed = 0.0; // (time not yet stepped)
+        };
+        static game::entity_archetype const& engine_collider_archetype()
+        {
+            static game::entity_archetype const sArchetype{ "SceneEditorCollider", { game::box_collider_3d::meta::id() } };
+            return sArchetype;
+        }
+        static game::entity_archetype const& engine_player_archetype()
+        {
+            static game::entity_archetype const sArchetype{ "SceneEditorPlayer", { game::rigid_body::meta::id(), game::box_collider_3d::meta::id() } };
+            return sArchetype;
+        }
+        engine_world& physics_world()
+        {
+            if (iEngineWorld)
+                return *iEngineWorld;
+            auto constexpr flags = game::ecs_flags::Default | game::ecs_flags::NoThreads;
+            engine_world world;
+            switch (iPhysicsEngine)
+            {
+#ifdef NEOGFX_PHYSICS_JOLT
+            case physics_engine::Jolt:
+                world.ecs = game::make_ecs<game::jolt_physics_3d>(flags);
+                world.step = [ecs = world.ecs.get()](std::uint32_t aSteps) { ecs->system<game::jolt_physics_3d>().step(aSteps); };
+                break;
+#endif
+#ifdef NEOGFX_PHYSICS_BULLET
+            case physics_engine::Bullet:
+                world.ecs = game::make_ecs<game::bullet_physics_3d>(flags);
+                world.step = [ecs = world.ecs.get()](std::uint32_t aSteps) { ecs->system<game::bullet_physics_3d>().step(aSteps); };
+                break;
+#endif
+#ifdef NEOGFX_PHYSICS_PHYSX
+            case physics_engine::PhysX:
+                world.ecs = game::make_ecs<game::physx_physics_3d>(flags);
+                world.step = [ecs = world.ecs.get()](std::uint32_t aSteps) { ecs->system<game::physx_physics_3d>().step(aSteps); };
+                break;
+#endif
+#ifdef NEOGFX_PHYSICS_BOX3D
+            case physics_engine::Box3D:
+                world.ecs = game::make_ecs<game::box3d_physics_3d>(flags);
+                world.step = [ecs = world.ecs.get()](std::uint32_t aSteps) { ecs->system<game::box3d_physics_3d>().step(aSteps); };
+                break;
+#endif
+            default:
+                throw std::logic_error("neogfx::DesignStudio::scene_viewport: no such physics engine");
+            }
+            for (auto const* archetype : { &engine_collider_archetype(), &engine_player_archetype() })
+                if (!world.ecs->archetype_registered(*archetype))
+                    world.ecs->register_archetype(*archetype);
+            // (stepped by the editor, in fixed steps, under gravity)
+            auto& gameWorld = world.ecs->system<game::game_world>();
+            gameWorld.set_physics_pump(game::physics_pump::Step);
+            gameWorld.set_time_step(EngineTimeStep);
+            auto& worldClock = world.ecs->shared_component<game::clock>()[0];
+            worldClock.timestepGrowth = 1.0;
+            worldClock.maximumTimestep = worldClock.timestep;
+            world.ecs->shared_component<game::physics>()[0].uniformGravity = vec3f{ 0.0f, static_cast<float>(-Gravity), 0.0f };
+            // the ground (as far as neoGFX's own colliders' octree reaches: see scene_graph_canvas)
+            game::box_collider_3d ground{ SceneColliderMask };
+            ground.hull.push_back(vec3f{ -4096.0f, -1.0f, -4096.0f });
+            ground.hull.push_back(vec3f{ 4096.0f, 0.0f, 4096.0f });
+            world.ecs->create_entity(engine_collider_archetype(), ground);
+            // the player (its rigid body at its feet)
+            auto capsule = player_collider(vec3{});
+            auto const feet = player_eye() - vec3{ 0.0, EyeHeight, 0.0 };
+            world.player = world.ecs->create_entity(engine_player_archetype(), game::rigid_body{ feet.as<float>(), PlayerMass }, capsule);
+            iEngineWorld.emplace(std::move(world));
+            return *iEngineWorld;
+        }
+        // the engine's copies of the canvas's colliders: new ones made, those moved moved, those gone gone
+        void update_engine_colliders(engine_world& aWorld) const
+        {
+            if (!have_ecs())
+                return;
+            scoped_component_data_lock<game::box_collider_3d> lock{ ecs() };
+            auto& colliders = ecs().component<game::box_collider_3d>();
+            auto& infos = ecs().component<game::entity_info>();
+            auto& copies = aWorld.ecs->component<game::box_collider_3d>();
+            std::set<entity_id> present;
+            for (auto entity : colliders.entities())
+            {
+                if (infos.has_entity_record_no_lock(entity) && infos.entity_record_no_lock(entity).destroyed)
+                    continue;
+                auto const& collider = colliders.entity_record_no_lock(entity);
+                if (collider.hull.empty())
+                    continue;
+                present.insert(entity);
+                auto const existing = aWorld.colliders.find(entity);
+                if (existing == aWorld.colliders.end())
+                    aWorld.colliders.emplace(entity, aWorld.ecs->create_entity(engine_collider_archetype(), game::box_collider_3d{ collider }));
+                else
+                {
+                    auto& copy = copies.entity_record_no_lock(existing->second);
+                    if (copy.transformation != collider.transformation || copy.hull.size() != collider.hull.size() || copy.shape != collider.shape)
+                        copy = collider;
+                }
+            }
+            for (auto i = aWorld.colliders.begin(); i != aWorld.colliders.end();)
+                if (!present.contains(i->first))
+                {
+                    aWorld.ecs->destroy_entity(i->second);
+                    i = aWorld.colliders.erase(i);
+                }
+                else
+                    ++i;
+        }
+        // the player's rigid body: upright (and, if given, at aFeet, still)
+        game::rigid_body& engine_player(engine_world& aWorld, std::optional<vec3> const& aFeet = {})
+        {
+            auto& body = aWorld.ecs->component<game::rigid_body>().entity_record_no_lock(aWorld.player);
+            body.angle = vec3f{};
+            body.spin = vec3f{};
+            if (aFeet)
+            {
+                body.position = aFeet->as<float>();
+                body.velocity = vec3f{};
+            }
+            return body;
+        }
+        // the player walked (by aMove over aSeconds: its velocity over the ground, keeping its vertical velocity) and the engine 
+        // stepped for the time (aSeconds 0 (e.g. the wheel): moved there, then one step)
+        void move_engine_player(vec3 const& aMove, scalar aSeconds)
+        {
+            auto& world = physics_world();
+            update_engine_colliders(world);
+            auto& eye = player_eye();
+            std::uint32_t steps = 1u;
+            {
+                auto& body = engine_player(world);
+                if (aSeconds > 0.0)
+                {
+                    body.velocity = vec3f{ static_cast<float>(aMove.x / aSeconds), body.velocity.y, static_cast<float>(aMove.z / aSeconds) };
+                    world.owed += std::min(aSeconds, 0.1);
+                    steps = static_cast<std::uint32_t>(world.owed / EngineTimeStep);
+                    world.owed -= steps * EngineTimeStep;
+                }
+                else
+                    body.position = (body.position.as<scalar>() + aMove).as<float>();
+            }
+            if (steps > 0u)
+                world.step(steps);
+            auto& body = engine_player(world);
+            // (still falling: see move_tick)
+            iFall = std::abs(body.velocity.y) > 0.05f ? std::abs(body.velocity.y) : 0.0;
+            eye = body.position.as<scalar>() + vec3{ 0.0, EyeHeight, 0.0 };
+        }
+        // the player put where it is (out of the colliders, by the engine) and dropped onto what is below it: stepped until it 
+        // is at rest (as far as five seconds go)
+        void settle_engine_player()
+        {
+            auto& world = physics_world();
+            update_engine_colliders(world);
+            auto& eye = player_eye();
+            auto feet = eye - vec3{ 0.0, EyeHeight, 0.0 };
+            feet.y = std::max(feet.y, 0.0);
+            engine_player(world, feet);
+            world.owed = 0.0;
+            for (int i = 0; i < static_cast<int>(5.0 / EngineTimeStep); ++i)
+            {
+                auto const before = engine_player(world).position;
+                world.step(1u);
+                auto const& body = engine_player(world);
+                if (i > 1 && std::abs(body.velocity.y) < 0.05f && (body.position - before).magnitude() < 1e-4f)
+                    break;
+            }
+            auto& body = engine_player(world);
+            body.velocity = vec3f{};
+            iFall = 0.0;
+            eye = body.position.as<scalar>() + vec3{ 0.0, EyeHeight, 0.0 };
+        }
+        // how far the chase camera can be from the player before something is in the way (a small sphere (the camera) moved out 
+        // from the player's eye in steps of less than its size, so as not to pass through thin colliders; not below the ground)
+        scalar chase_clearance() const
+        {
+            static constexpr scalar Size = 0.15;
+            static constexpr scalar Step = 0.1;
+            auto const direction = orbit_direction();
+            if (!have_ecs())
+                return iDistance;
+            scoped_component_data_lock<game::box_collider_3d> lock{ ecs() };
+            auto const end = iTarget + direction * iDistance;
+            aabb const bounds{ vec3{ std::min(iTarget.x, end.x), std::min(iTarget.y, end.y), std::min(iTarget.z, end.z) } - vec3{ Size, Size, Size },
+                vec3{ std::max(iTarget.x, end.x), std::max(iTarget.y, end.y), std::max(iTarget.z, end.z) } + vec3{ Size, Size, Size } };
+            auto const colliders = colliders_near(bounds);
+            game::box_collider_3d camera{ 0u };
+            camera.shape = game::collider_shape::Hull;
+            camera.radius = static_cast<float>(Size);
+            for (scalar distance = PlayerRadius + Size; distance < iDistance; distance += Step)
+            {
+                auto const at = iTarget + direction * distance;
+                camera.hull.clear();
+                camera.hull.push_back(at.as<float>());
+                bool blocked = at.y < Size;
+                for (auto const& nearby : colliders)
+                    if (!blocked && game::colliders_overlap(camera, std::nullopt, *nearby.collider, nearby.transformation))
+                        blocked = true;
+                if (blocked)
+                    return std::max(distance - Step, PlayerRadius + Size);
+            }
+            return iDistance;
+        }
         void apply_camera()
         {
-            set_camera_view(camera_view{ camera_world(), iYfov, near_plane(), 5000.0 });
+            if (iMode == camera_mode::Chase)
+                iChaseClearance = chase_clearance();
+            set_camera_view(camera_view{ camera_world(), iYfov, near_plane(), 
+                iMode == camera_mode::Isometric ? isometric_eye_distance(iDistance) * 2.0 + 5000.0 : 5000.0,
+                iMode == camera_mode::Isometric ? std::optional<scalar>{ iDistance } : std::nullopt });
             if (OnCameraChanged)
                 OnCameraChanged();
         }
@@ -852,20 +1395,35 @@ namespace neogfx::DesignStudio
                 }
             }
             auto const world = camera_world();
-            grid_view const view{ world, extents, iGridStep, near_plane(), iMode == camera_mode::Orbit ? iDistance : 0.0 };
+            grid_view const view{ world, extents, iGridStep, near_plane(), 
+                iMode == camera_mode::Isometric ? iDistance / std::tan(iYfov / 2.0) : orbiting() ? iDistance : 0.0 };
             if (iGridView != view)
             {
                 iGridView = view;
-                // rays through the view's edges
+                // rays through the view's edges (isometric: as seen by a (perspective) camera looking the same way, as far away as would
+                // show as much, so its lines are spaced and drawn as for orbiting)
                 std::vector<vec3> rays;
+                auto eye = scene_editing::translation_of(world);
+                if (iMode == camera_mode::Isometric)
+                    eye = iTarget + orbit_direction() * view.distance;
                 for (int i = 0; i <= 8; ++i)
                 {
                     scalar const s = i / 8.0;
                     for (auto const& at : { point{ s * extents.cx, 0.0 }, point{ s * extents.cx, extents.cy }, point{ 0.0, s * extents.cy }, point{ extents.cx, s * extents.cy } })
-                        if (auto const r = ray(at))
+                        if (iMode == camera_mode::Isometric)
+                        {
+                            vec3 const right{ world[0][0], world[0][1], world[0][2] };
+                            vec3 const up{ world[1][0], world[1][1], world[1][2] };
+                            vec3 const back{ world[2][0], world[2][1], world[2][2] };
+                            auto const tanHalf = std::tan(iYfov / 2.0);
+                            auto const x = at.x / std::max(extents.cx, 1.0) * 2.0 - 1.0;
+                            auto const y = 1.0 - at.y / std::max(extents.cy, 1.0) * 2.0;
+                            rays.push_back((-back + right * (x * tanHalf * extents.cx / std::max(extents.cy, 1.0)) + up * (y * tanHalf)).normalized());
+                        }
+                        else if (auto const r = ray(at))
                             rays.push_back(r->second);
                 }
-                auto meshes = scene_editing::ground_grid(scene_editing::translation_of(world), view.distance, rays, iGridStep,
+                auto meshes = scene_editing::ground_grid(eye, view.distance, rays, iGridStep,
                     2.0 * std::tan(iYfov / 2.0) / extents.cy, near_plane(), Bands);
                 for (std::size_t band = 1u; band <= Bands; ++band)
                 {
@@ -878,6 +1436,78 @@ namespace neogfx::DesignStudio
                 }
             }
             aGc.draw_entities(*iGridEcs, 0, *entity_transformation(), reversed_depth());
+        }
+        // 3PV (chase): the player, its capsule (see move_player) where it stands, half transparent (so that it is seen as the 
+        // editor's, not the scene's, and what is behind it can be seen)
+        void draw_player(i_graphics_context& aGc)
+        {
+            if (iMode != camera_mode::Chase || !entity_transformation())
+                return;
+            if (!iPlayerEcs)
+            {
+                iPlayerEcs = std::make_shared<game::ecs>(ecs_flags::Default | ecs_flags::NoThreads);
+                iPlayerEcs->component<game::mesh_filter>();
+                iPlayerEcs->component<game::mesh_renderer>();
+                iPlayerEcs->component<game::mesh_render_cache>();
+                static game::renderable_entity_archetype const sArchetype
+                {
+                    { 0xa8d57bed, 0xb47f, 0x4cf6, 0x9a79, { 0x65, 0xc8, 0x37, 0xfc, 0x2a, 0xac } },
+                    "SceneEditorPlayer",
+                    { game::mesh_renderer::meta::id(), game::mesh_filter::meta::id(), game::model_transformation::meta::id() }
+                };
+                if (!iPlayerEcs->archetype_registered(sArchetype))
+                    iPlayerEcs->register_archetype(sArchetype);
+                // (a capsule, its feet at its origin: rings from pole to pole, outward faces anticlockwise, smooth)
+                static constexpr std::uint32_t Segments = 24u;
+                static constexpr std::uint32_t Rings = 8u; // (each hemisphere's)
+                game::mesh mesh;
+                game::model_transformation model;
+                for (std::uint32_t ring = 0u; ring <= Rings * 2u + 1u; ++ring)
+                {
+                    bool const top = ring > Rings;
+                    auto const latitude = std::numbers::pi * ((top ? ring - 1u : ring) / static_cast<scalar>(Rings * 2u) - 0.5);
+                    auto const y = (top ? PlayerHeight - PlayerRadius : PlayerRadius) + PlayerRadius * std::sin(latitude);
+                    auto const across = PlayerRadius * std::cos(latitude);
+                    for (std::uint32_t segment = 0u; segment < Segments; ++segment)
+                    {
+                        auto const longitude = 2.0 * std::numbers::pi * segment / Segments;
+                        vec3 const out{ std::sin(longitude), 0.0, std::cos(longitude) };
+                        mesh.vertices.push_back(vec3{ out.x * across, y, out.z * across }.as<float>());
+                        mesh.uv.push_back(vec2f{ static_cast<float>(segment) / Segments, static_cast<float>(y / PlayerHeight) });
+                        model.vertexNormals.push_back((out * std::cos(latitude) + vec3{ 0.0, std::sin(latitude), 0.0 }).as<float>());
+                    }
+                }
+                for (std::uint32_t ring = 0u; ring <= Rings * 2u; ++ring)
+                    for (std::uint32_t segment = 0u; segment < Segments; ++segment)
+                    {
+                        auto const a = ring * Segments + segment;
+                        auto const b = ring * Segments + (segment + 1u) % Segments;
+                        auto const c = a + Segments;
+                        auto const d = b + Segments;
+                        mesh.faces.push_back(game::face{ a, b, d });
+                        mesh.faces.push_back(game::face{ a, d, c });
+                    }
+                game::material material{ neogfx::to_ecs_component(color{ 0xFF, 0x8A, 0x3D }.with_alpha(0.5)) };
+                game::pbr_material pbr;
+                pbr.metallic = 0.0;
+                pbr.roughness = 0.5;
+                material.pbr = pbr;
+                iPlayer = iPlayerEcs->create_entity(sArchetype,
+                    game::mesh_filter{ {}, std::move(mesh), {} },
+                    game::mesh_renderer{ material },
+                    std::move(model));
+            }
+            {
+                scoped_component_data_lock<game::model_transformation> lock{ *iPlayerEcs };
+                // where it stands (moved on the GPU: its vertices are unchanged)
+                auto& model = iPlayerEcs->component<game::model_transformation>().entity_record_no_lock(iPlayer);
+                auto const feet = iTarget - vec3{ 0.0, EyeHeight, 0.0 };
+                model.matrix = mat44f::identity();
+                model.matrix[3][0] = static_cast<float>(feet.x);
+                model.matrix[3][1] = static_cast<float>(feet.y);
+                model.matrix[3][2] = static_cast<float>(feet.z);
+            }
+            aGc.draw_entities(*iPlayerEcs, 0, *entity_transformation(), reversed_depth());
         }
     private:
         // what the grid was made for
@@ -895,6 +1525,10 @@ namespace neogfx::DesignStudio
         scalar iYfov = to_rad(60.0);
         vec3 iTarget{};
         scalar iDistance = 25.0;
+        scalar iChaseClearance = std::numeric_limits<scalar>::max(); // (see chase_clearance)
+        scalar iFall = 0.0; // (the player's speed falling)
+        physics_engine iPhysicsEngine = physics_engine::NeoGfx;
+        std::optional<engine_world> iEngineWorld; // (see physics_world)
         vec3 iEye{ 0.0, 1.7, 10.0 };
         scalar iYaw = std::numbers::pi / 4.0;
         scalar iPitch = 0.6;
@@ -911,17 +1545,25 @@ namespace neogfx::DesignStudio
         std::vector<entity_id> iGridEntities;
         std::optional<grid_view> iGridView;
         sink iGridSink;
+        std::shared_ptr<game::i_ecs> iPlayerEcs; // (see draw_player)
+        entity_id iPlayer = {};
     };
 
     // A scene's editor (the element's id is its glTF file's path, .gltf or .glb): the scene's node hierarchy, a 3D view of it and an
     // inspector of the selected node: its name, transformation and game components (its NEOGFX_game extension: see
     // neogfx/game/scene_components.hpp), edited as JSON.
     //
-    // In the view the left button selects a node (a mesh, or the marker drawn for a node without one: spawn points, lights) and drags
+    // In the view the left button selects a node (a mesh, or the marker drawn for a node without one: spawn points, lights; with Ctrl
+    // or Shift, adds it to the selection or takes it out of it) and drags
     // the selected node's gizmo: Move (along the world's axes), Rotate (about the node's own axes) and Scale (along them); with Snap,
     // to the grid (the scene's "editor" component's "grid" metres), 15 degrees and tenths. Brushes, for blocking out levels, are
-    // scaled unit boxes with a collider component. Keys: 1-4 tools, F frame the selection, Delete, Ctrl+D duplicate, Ctrl+Z/Y undo
-    // and redo, Ctrl+S save. A changed scene (its title is marked "*") is saved when the project is (File|Save), or by its own Save.
+    // scaled unit shapes (a box, a wedge, a cylinder, stairs and so on: see scene_template_detail::brush_shape) with a collider 
+    // component: the Brush button toggles brush mode, in which a click in the view (not on the gizmo) puts a brush of the shape 
+    // chosen in the Toolbox (it shows the shapes while a scene editor is active) where it is clicked (on what is there, else on the
+    // ground). Alt with a gizmo handle duplicates the selection (as Unreal Engine's editor): 
+    // Alt+drag drags the copies (the originals left where they were), Alt+click puts them beside the originals along the handle's
+    // axis (as far as the selection is long along it: again for a row). Keys: 1-4 tools, F frame the selection, Delete, Ctrl+D 
+    // duplicate, Ctrl+Z/Y undo and redo, Ctrl+S save. A changed scene (its title is marked "*") is saved when the project is (File|Save), or by its own Save.
     // An inspector spin box, with a lock for the mouse wheel to the left of its step buttons: unlocked, the wheel isn't the box's
     // (it scrolls what the box is in); locked, the wheel steps it, and its steps (by the wheel, its step buttons or its arrow
     // keys) step the other locked boxes of its row (see scene_editor::init_inspector) as much, so that, e.g., x, y and z can be
@@ -1023,10 +1665,13 @@ namespace neogfx::DesignStudio
             static std::vector<scene_editor*> sEditors;
             return sEditors;
         }
+        // (the Toolbox: see update_toolbox)
         void show_panels(bool aShow)
         {
             iHierarchy.show(aShow);
             iInspector.show(aShow);
+            iBrushes.show(aShow && brush_mode());
+            iMaterial.show(aShow && !brush_mode() && selected_material().has_value());
         }
     public:
         // (clicked, even if already active and focused: the Explorer and Properties show its Scene tabs)
@@ -1056,6 +1701,8 @@ namespace neogfx::DesignStudio
             scalar startParameter = 0.0;        ///< (Move/Scale: along the axis; Rotate: unused)
             point startMouse;
             bool changed = false;
+            bool clone = false;                 ///< (Alt: the selection's copies dragged (see left_pressed))
+            bool moved = false;                 ///< (a clone's: dragged (more than a click's jitter), else put beside on release)
             std::vector<scene_graph::i_node::trs_transform> starts; ///< (the selection's (iSelected's), local)
             std::vector<vec3> startPositions;   ///< (the selection's, world)
         };
@@ -1070,6 +1717,22 @@ namespace neogfx::DesignStudio
             iViewport{ iSplitter.layout() },
             iInspector{ panel_layout(iSplitter, &i_ide::scene_properties_layout) },
             iInspectorLayout{ iInspector },
+            iBrushes{ panel_layout(iSplitter, &i_ide::scene_toolbox_layout) },
+            iBrushesLayout{ iBrushes, 5u, 3u, alignment::Left | alignment::Top },
+            iMaterial{ panel_layout(iSplitter, &i_ide::scene_toolbox_layout) },
+            iMaterialLayout{ iMaterial },
+            iMaterialName{ iMaterialLayout },
+            iMaterialGrid{ iMaterialLayout, 5u, 2u, alignment::Left | alignment::VCenter },
+            iBaseColorLabel{ iMaterialGrid, "Base colour"_t },
+            iBaseColor{ iMaterialGrid },
+            iMetallicLabel{ iMaterialGrid, "Metallic"_t },
+            iMetallic{ iMaterialGrid },
+            iRoughnessLabel{ iMaterialGrid, "Roughness"_t },
+            iRoughness{ iMaterialGrid },
+            iEmissiveLabel{ iMaterialGrid, "Emissive colour"_t },
+            iEmissive{ iMaterialGrid },
+            iDoubleSidedLabel{ iMaterialGrid, "Double sided"_t },
+            iDoubleSided{ iMaterialGrid },
             iNameRow{ iInspectorLayout },
             iNameLabel{ iNameRow, "Name"_t },
             iName{ iNameRow },
@@ -1179,12 +1842,15 @@ namespace neogfx::DesignStudio
                 show_panels(false);
                 iHierarchy.set_size_policy(size_constraint::Expanding);
                 iInspector.set_size_policy(size_constraint::Expanding);
+                iBrushes.set_size_policy(size_constraint::Expanding);
+                iMaterial.set_size_policy(size_constraint::Expanding);
                 iSink += activated([this, ide]()
                 {
                     for (auto* editor : editors())
                         editor->show_panels(editor == this);
                     ide->show_scene_tabs(true);
                 });
+                iSink += ide->perspective_changed([this]() { apply_perspective(); });
                 iSink += closed([this, ide]()
                 {
                     show_panels(false);
@@ -1275,19 +1941,69 @@ namespace neogfx::DesignStudio
                 return false;
             }
         }
-        // a new node at the focus of the view (on the ground in front of the camera), made the selection
-        node_index add_brush()
+        // a new node at aBase (its base's centre), else the focus of the view (on the ground in front of the camera), made the selection
+        node_index add_brush(scene_template_detail::brush_shape aShape = scene_template_detail::brush_shape::Box, std::optional<vec3> const& aBase = {})
         {
             begin_change();
-            auto const at = new_node_position();
-            vec3 const size{ 2.0, 2.0, 2.0 };
-            auto const n = iModel->add_node(unique_name("brush"), vec3{ at.x, at.y + size.y / 2.0, at.z }, vec4{ 0.0, 0.0, 0.0, 1.0 }, size,
-                new_node_parent(), scene_template_detail::brush_mesh(*iModel, color{ 160, 160, 160 }));
-            iModel->node(n).set_extensions(scene_template_detail::components("\"collider\":{}"));
+            auto const& shape = scene_template_detail::brush_shape_of(aShape);
+            auto const at = aBase ? *aBase : new_node_position();
+            auto const size = shape.size;
+            auto const n = iModel->add_node(unique_name(aShape == scene_template_detail::brush_shape::Box ? std::string{ "brush" } : std::string{ shape.name }),
+                vec3{ at.x, at.y + size.y / 2.0, at.z }, vec4{ 0.0, 0.0, 0.0, 1.0 }, size,
+                new_node_parent(), scene_template_detail::brush_mesh(*iModel, aShape, color{ 160, 160, 160 }));
+            iModel->node(n).set_extensions(scene_template_detail::components(scene_template_detail::brush_collider(aShape)));
             attach_root(n);
             end_change(true);
             select(n);
             return n;
+        }
+        // brush mode (the Brush button): a click in the view puts a brush (see place_brush)
+        bool brush_mode() const
+        {
+            return iAddBrush.is_checked();
+        }
+        void choose_brush(scene_template_detail::brush_shape aShape)
+        {
+            iBrushShape = aShape;
+            for (std::size_t i = 0u; i < iBrushButtons.size(); ++i)
+                iBrushButtons[i]->set_checked(scene_template_detail::brush_shapes()[i].shape == aShape);
+        }
+        // (brush mode: a brush where the view is clicked, its base on top of what is there (a mesh's bounds), else on the ground, 
+        // on the grid)
+        void place_brush(point const& aPosition)
+        {
+            auto const ray = iViewport.ray(aPosition);
+            if (!ray)
+                return;
+            std::optional<vec3> at;
+            if (auto const hit = pick_nearest(aPosition))
+            {
+                at = ray->first + ray->second.normalized() * hit->first;
+                auto const world = world_of(hit->second);
+                auto const& node = iModel->node(hit->second);
+                auto const bounds = node.has_mesh() ? scene_editing::mesh_bounds(*iModel, node.mesh()) : std::nullopt;
+                if (world && bounds)
+                {
+                    std::optional<scalar> top;
+                    for (int corner = 0; corner < 8; ++corner)
+                    {
+                        auto const y = scene_editing::transform_point(*world, vec3{ (corner & 1) ? bounds->second.x : bounds->first.x,
+                            (corner & 2) ? bounds->second.y : bounds->first.y, (corner & 4) ? bounds->second.z : bounds->first.z }).y;
+                        top = top ? std::max(*top, y) : y;
+                    }
+                    at->y = *top;
+                }
+            }
+            else if (ray->second.y < -1e-9)
+            {
+                auto const t = -ray->first.y / ray->second.y;
+                if (t > 0.0 && t < 1000.0)
+                    at = ray->first + ray->second * t;
+            }
+            if (!at)
+                return;
+            add_brush(iBrushShape, vec3{ scene_editing::snapped(at->x, grid()), snapping() ? scene_editing::snapped(at->y, grid()) : at->y,
+                scene_editing::snapped(at->z, grid()) });
         }
         node_index add_marker(std::string const& aName, std::string const& aComponents)
         {
@@ -1347,7 +2063,8 @@ namespace neogfx::DesignStudio
             select(n);
             return n;
         }
-        void duplicate()
+        // (beside: the copies a grid square (or a metre) along x; else where the originals are)
+        void duplicate(bool aBeside = true)
         {
             if (!iSelection)
                 return;
@@ -1362,9 +2079,12 @@ namespace neogfx::DesignStudio
                 if (!parent)
                     attach_root(copy);
                 // (beside it)
-                auto trs = scene_editing::node_trs(iModel->node(copy));
-                trs.translation.x += std::max(grid(), 1.0);
-                iModel->node(copy).set_trs(trs);
+                if (aBeside)
+                {
+                    auto trs = scene_editing::node_trs(iModel->node(copy));
+                    trs.translation.x += std::max(grid(), 1.0);
+                    iModel->node(copy).set_trs(trs);
+                }
                 copies.push_back(copy);
                 if (is_self_or_descendant(*iSelection, n))
                     primary = copy;
@@ -1445,6 +2165,12 @@ namespace neogfx::DesignStudio
         }
         void frame_selection()
         {
+            if (auto const bounds = selection_bounds())
+                iViewport.frame((bounds->first + bounds->second) / 2.0, std::max((bounds->second - bounds->first).magnitude() / 2.0, 1.0));
+        }
+        // the selection's (else the scene's) bounds, world
+        std::optional<std::pair<vec3, vec3>> selection_bounds() const
+        {
             auto const world = scene_graph::world_transformations(*iModel, iModel->active_scene());
             std::optional<std::pair<vec3, vec3>> bounds;
             auto include = [&](vec3 const& aPoint)
@@ -1481,8 +2207,7 @@ namespace neogfx::DesignStudio
                     include(scene_editing::transform_point(aWorld, vec3{ (corner & 1) ? aBounds.second.x : aBounds.first.x,
                         (corner & 2) ? aBounds.second.y : aBounds.first.y, (corner & 4) ? aBounds.second.z : aBounds.first.z }));
             });
-            if (bounds)
-                iViewport.frame((bounds->first + bounds->second) / 2.0, std::max((bounds->second - bounds->first).magnitude() / 2.0, 1.0));
+            return bounds;
         }
     private:
         // the scene's file, else a new scene (empty: the New Scene command writes its template first)
@@ -1516,6 +2241,7 @@ namespace neogfx::DesignStudio
             iViewport.set_lighting(true);
             apply_editor_component();
             restore_camera();
+            apply_perspective();
             rebuild_hierarchy();
             select(std::nullopt);
             update_title();
@@ -1532,19 +2258,64 @@ namespace neogfx::DesignStudio
         {
             return editor_panels::key("scene-camera", iPath);
         }
+        // (the camera in a perspective: see apply_perspective)
+        std::string camera_key(std::string const& aPerspective) const
+        {
+            return editor_panels::key("scene-camera-" + aPerspective, iPath);
+        }
         void save_camera()
         {
             editor_panels::save(iPanels, camera_key(), iViewport.camera_state(), false);
+            if (!iCameraPerspective.empty())
+                editor_panels::save(iPanels, camera_key(iCameraPerspective), iViewport.camera_state(), false);
         }
         // the camera mode button: showing the camera's mode
         void update_camera_mode()
         {
-            bool const fly = iViewport.mode() == scene_viewport::camera_mode::Fly;
+            // (walk as fly, chase as orbit)
+            auto const mode = iViewport.mode();
+            bool const fly = mode == scene_viewport::camera_mode::Fly || mode == scene_viewport::camera_mode::Walk;
             iCameraMode.set_image(string{ fly ? 
                 ":/neogfx/DesignStudio/default_nel/resources/scene_editor/fly.svg" : 
                 ":/neogfx/DesignStudio/default_nel/resources/scene_editor/orbit.svg" });
-            iCameraMode.set_text(fly ? "Fly"_t : "Orbit"_t);
-            iCameraMode.set_tool_tip_text(fly ? "Fly camera (click to orbit)"_t : "Orbit camera (click to fly)"_t);
+            iCameraMode.set_text(mode == scene_viewport::camera_mode::Walk ? "1PV"_t : mode == scene_viewport::camera_mode::Chase ? "3PV"_t : 
+                mode == scene_viewport::camera_mode::Isometric ? "Isometric"_t : fly ? "Fly"_t : "Orbit"_t);
+            iCameraMode.set_tool_tip_text(mode == scene_viewport::camera_mode::Walk ? "First person view camera (click to fly)"_t : 
+                mode == scene_viewport::camera_mode::Chase ? "Third person view camera (click to fly)"_t : 
+                mode == scene_viewport::camera_mode::Isometric ? "Isometric camera (Q/E: turn the view; click to fly)"_t : 
+                fly ? "Fly camera (click to orbit)"_t : "Orbit camera (click to fly)"_t);
+        }
+        // the IDE's perspective: 3D 1PV Game: the camera in first person view (walk); 3D 3PV Game: in third person view (chase);
+        // 2.5D Game: isometric; 3D Game: orbit (the default)
+        // (the camera is remembered for each perspective (for each scene, between sessions): as it was when the perspective was last 
+        // left, else as the perspective's mode puts it)
+        void apply_perspective()
+        {
+            auto const ide = scene_editor_ide();
+            if (!ide)
+                return;
+            auto const perspective = ide->perspective().to_std_string();
+            if (perspective == iCameraPerspective)
+                return;
+            if (!iCameraPerspective.empty())
+                editor_panels::save(iPanels, camera_key(iCameraPerspective), iViewport.camera_state(), false);
+            iCameraPerspective = perspective;
+            if (iViewport.set_camera_state(editor_panels::load(iPanels, camera_key(perspective))))
+            {
+                update_camera_mode();
+                return;
+            }
+            if (perspective == "3D_FPS_game")
+                iViewport.set_mode(scene_viewport::camera_mode::Walk);
+            else if (perspective == "3D_top_down_game")
+                iViewport.set_mode(scene_viewport::camera_mode::Chase);
+            else if (perspective == "2.5D_game")
+                iViewport.set_mode(scene_viewport::camera_mode::Isometric);
+            else if (perspective == "3D_game")
+                iViewport.set_mode(scene_viewport::camera_mode::Orbit);
+            else
+                return;
+            update_camera_mode();
         }
         void restore_camera()
         {
@@ -1617,6 +2388,14 @@ namespace neogfx::DesignStudio
             iSink += iconSize.changing(icon_size_changed);
             iSink += iconSize.changed(icon_size_changed);
             icon_size_changed();
+            // (the physics engine that the player (1PV and 3PV) is kept out of the scene's colliders by: a setting)
+            auto& physicsEngine = settings->setting("scene_editor.general.physics_engine"_s);
+            auto physics_engine_changed = [this, &physicsEngine]()
+            {
+                iViewport.set_physics_engine(physicsEngine.value<physics_engine>(true));
+            };
+            iSink += physicsEngine.changed(physics_engine_changed);
+            physics_engine_changed();
             for (auto* toolAction : { &iSelectTool, &iMoveTool, &iRotateTool, &iScaleTool })
                 toolAction->set_checkable(true);
             iMoveTool.set_checked(true);
@@ -1636,12 +2415,12 @@ namespace neogfx::DesignStudio
             iSnap.set_tool_tip_text("Snap to the grid (and to 15 degrees, and to tenths of a scale)"_t);
             iShowGrid.set_tool_tip_text("Show the grid (G)"_t);
             iFrame.set_tool_tip_text("Frame the selection (F)"_t);
-            iAddBrush.set_tool_tip_text("Add a brush (a box with a collider)"_t);
+            iAddBrush.set_tool_tip_text("Brush mode: click in the scene to put a brush (a shape with a collider) there; its shape is chosen in the Toolbox (Esc: leave brush mode)"_t);
             iAddSpawn.set_tool_tip_text("Add a spawn point"_t);
             iAddLight.set_tool_tip_text("Add a point light"_t);
             iAddEmpty.set_tool_tip_text("Add an empty node"_t);
             iAddModel.set_tool_tip_text("Add a model (a node referring to a .gltf or .glb file)"_t);
-            iDuplicate.set_tool_tip_text("Duplicate (Ctrl+D)"_t);
+            iDuplicate.set_tool_tip_text("Duplicate (Ctrl+D); or Alt+drag a gizmo handle (Alt+click: beside along its axis)"_t);
             iDelete.set_tool_tip_text("Delete (Delete)"_t);
             iCollapseAll.set_tool_tip_text("Collapse the hierarchy"_t);
             iExpandAll.set_tool_tip_text("Expand the hierarchy"_t);
@@ -1700,7 +2479,31 @@ namespace neogfx::DesignStudio
             });
             update_camera_mode();
             iSink += iFrame.triggered([this]() { frame_selection(); });
-            iSink += iAddBrush.triggered([this]() { add_brush(); });
+            // (brush mode; its shapes (in the Toolbox: see i_ide::scene_toolbox_layout))
+            iAddBrush.set_checkable(true);
+            // (the brushes in the Toolbox while in brush mode: see update_toolbox)
+            iSink += iAddBrush.checked([this]() { update_toolbox(); });
+            iSink += iAddBrush.unchecked([this]() { update_toolbox(); });
+            iBrushesLayout.set_padding(neogfx::padding{ 4.0_dip });
+            iBrushesLayout.set_spacing(size{ 2.0_dip });
+            for (auto const& shape : scene_template_detail::brush_shapes())
+            {
+                auto& button = *iBrushButtons.emplace_back(std::make_unique<push_button>(iBrushesLayout, translate(string{ shape.title }),
+                    neogfx::image{ string{ std::string{ ":/neogfx/DesignStudio/default_nel/resources/scene_editor/brush_" } + shape.name + ".svg" } },
+                    push_button_style::Toolbar));
+                button.set_checkable();
+                // (its name centred below its icon)
+                button.label().layout().set_alignment(alignment::Center | alignment::VCenter);
+                button.label().text_widget().set_alignment(alignment::Center | alignment::VCenter);
+                button.label().set_placement(label_placement::ImageTextVertical);
+                button.set_focus_policy(focus_policy::NoFocus);
+                iSink += button.clicked([this, aShape = shape.shape]()
+                {
+                    choose_brush(aShape);
+                    iAddBrush.set_checked(true);
+                });
+            }
+            choose_brush(iBrushShape);
             iSink += iAddSpawn.triggered([this]() { add_marker("spawn point", "\"spawn_point\":{}"); });
             iSink += iAddLight.triggered([this]() { add_light(); });
             iSink += iAddEmpty.triggered([this]() { add_marker("node", {}); });
@@ -1754,6 +2557,76 @@ namespace neogfx::DesignStudio
             iLightIntensity.set_minimum(0.0);
             iLightIntensity.set_maximum(1e6);
             iLightIntensity.set_step(1.0);
+            // (the material inspector (in the Toolbox): the selection's material's (glTF's PBR) factors; changing one changes the 
+            // material (so every mesh that uses it), undoably)
+            iMaterialLayout.set_padding(neogfx::padding{ 4.0_dip });
+            iMaterialLayout.set_spacing(size{ 4.0_dip });
+            iMaterialGrid.set_spacing(size{ 8.0_dip, 4.0_dip });
+            iMaterialLayout.add_spacer();
+            // (clicking them leaves the focus with the editor (as its inspector's buttons): see set_buttons_no_focus)
+            iBaseColor.set_focus_policy(focus_policy::NoFocus);
+            iEmissive.set_focus_policy(focus_policy::NoFocus);
+            iDoubleSided.set_focus_policy(focus_policy::NoFocus);
+            for (auto* box : { &iMetallic, &iRoughness })
+            {
+                box->set_minimum(0.0);
+                box->set_maximum(1.0);
+                box->set_step(0.05);
+            }
+            // (aField: which of the material's factors: changes to the same one, one after another (e.g. as a colour dialog's 
+            // selection changes), are one change (to undo))
+            auto const edit_material = [this](int aField, auto aEdit)
+            {
+                if (iUpdatingInspector)
+                    return;
+                auto const material = selected_material();
+                if (!material)
+                    return;
+                bool const continuing = iLastMaterialEdit == std::make_pair(*material, aField) && iChanges == iLastMaterialEditChange && 
+                    iUndo_.size() == iLastMaterialEditUndo && !iUndo_.empty() && iRedo_.empty();
+                if (!continuing)
+                    begin_change();
+                aEdit(iModel->material(*material));
+                if (!iDrag)
+                    iInChange = false;
+                iLastMaterialEdit = std::make_pair(*material, aField);
+                iLastMaterialEditUndo = iUndo_.size();
+                iLastMaterialEditChange = iChanges;
+                material_changed(*material);
+            };
+            iSink += iBaseColor.ColorChanged([this, edit_material]()
+            {
+                edit_material(0, [this](scene_graph::material& aMaterial)
+                {
+                    // (glTF's colour factors are linear; its alpha: blended if less than 1 (unless masked))
+                    auto const color = iBaseColor.color();
+                    auto const linear = color.to_linear();
+                    aMaterial.pbr_metallic_roughness().set_base_color_factor(
+                        vec4{ linear.red<scalar>(), linear.green<scalar>(), linear.blue<scalar>(), color.alpha<scalar>() });
+                    if (aMaterial.alpha_mode() != scene_graph::alpha_mode::Mask)
+                        aMaterial.set_alpha_mode(color.alpha() != 0xFF ? scene_graph::alpha_mode::Blend : scene_graph::alpha_mode::Opaque);
+                });
+            });
+            iSink += iMetallic.ValueChanged([this, edit_material]()
+            {
+                edit_material(1, [this](scene_graph::material& aMaterial) { aMaterial.pbr_metallic_roughness().set_metallic_factor(iMetallic.value()); });
+            });
+            iSink += iRoughness.ValueChanged([this, edit_material]()
+            {
+                edit_material(2, [this](scene_graph::material& aMaterial) { aMaterial.pbr_metallic_roughness().set_roughness_factor(iRoughness.value()); });
+            });
+            iSink += iEmissive.ColorChanged([this, edit_material]()
+            {
+                edit_material(3, [this](scene_graph::material& aMaterial)
+                {
+                    auto const linear = iEmissive.color().to_linear();
+                    aMaterial.set_emissive_factor(vec3{ linear.red<scalar>(), linear.green<scalar>(), linear.blue<scalar>() });
+                });
+            });
+            iSink += iDoubleSided.Toggled([this, edit_material]()
+            {
+                edit_material(4, [this](scene_graph::material& aMaterial) { aMaterial.set_double_sided(iDoubleSided.is_checked()); });
+            });
             iComponents.set_size_policy(size_constraint::Expanding);
             iComponents.set_minimum_size(size{ 0.0, 120.0_dip });
             iSink += iName.TextChanged([this]()
@@ -1888,7 +2761,7 @@ namespace neogfx::DesignStudio
         {
             iViewport.set_minimum_size(size{ 240.0_dip, 160.0_dip });
             iViewport.set_size_policy(size_constraint::Expanding);
-            iViewport.OnLeftPressed = [this](point const& aPosition, key_modifier) { left_pressed(aPosition); };
+            iViewport.OnLeftPressed = [this](point const& aPosition, key_modifier aModifiers) { left_pressed(aPosition, aModifiers); };
             iViewport.OnLeftDragged = [this](point const& aPosition) { left_dragged(aPosition); };
             iViewport.OnLeftReleased = [this](point const&) { left_released(); };
             iViewport.OnKey = [this](key_code_e aKey, key_modifier aModifiers) { return key(aKey, aModifiers); };
@@ -1902,6 +2775,7 @@ namespace neogfx::DesignStudio
             if (iInChange)
                 return;
             iInChange = true;
+            ++iChanges;
             iUndo_.push_back(*iModel);
             if (iUndo_.size() > MaxUndo)
                 iUndo_.erase(iUndo_.begin());
@@ -1998,6 +2872,8 @@ namespace neogfx::DesignStudio
         void update_title()
         {
             title_bar().set_title(string{ std::filesystem::path{ iPath }.filename().string() + (iModified ? " *" : "") });
+            // (Object Explorer shows it changed)
+            iElement.project().set_element_modified(iElement, iModified);
             // (revert: to a saved scene that has changed)
             iRevert.enable(iModified && std::filesystem::exists(iPath));
         }
@@ -2246,8 +3122,62 @@ namespace neogfx::DesignStudio
                 iColliderModel.enable(false);
                 iColliderModel.set_checked(false);
             }
+            update_material_inspector();
             update_actions();
             iUpdatingInspector = false;
+            update_toolbox();
+        }
+        // the selection's material (its mesh's first primitive's that has one), if any
+        std::optional<scene_graph::index> selected_material() const
+        {
+            if (!iSelection || *iSelection >= iModel->node_count())
+                return {};
+            auto const& node = iModel->node(*iSelection);
+            if (!node.has_mesh() || node.mesh() >= iModel->mesh_count())
+                return {};
+            auto const& mesh = iModel->mesh(node.mesh());
+            for (std::uint32_t p = 0u; p < mesh.primitive_count(); ++p)
+                if (mesh.primitive(p).has_material() && mesh.primitive(p).material() < iModel->material_count())
+                    return mesh.primitive(p).material();
+            return {};
+        }
+        // (a material changed: not structural (no rebuild, a copy of the scene or the hierarchy made again), so quick enough to show 
+        // as a colour dialog's selection changes: the displayed scene (a copy, if it has models) given it, and the viewport's entities 
+        // of the meshes that use it made again)
+        void material_changed(scene_graph::index aMaterial)
+        {
+            if (iDisplay && iDisplay != iModel && aMaterial < iDisplay->material_count())
+                iDisplay->material(aMaterial) = iModel->material(aMaterial);
+            modified();
+            update_actions();
+            iViewport.material_changed(aMaterial);
+        }
+        // (n.b. while iUpdatingInspector: its boxes set, not changed)
+        void update_material_inspector()
+        {
+            auto const material = selected_material();
+            if (!material)
+                return;
+            auto const& m = iModel->material(*material);
+            iMaterialName.set_text(string{ "Material: " + (m.name().has_value() ? m.name().value().to_std_string() : std::to_string(*material)) });
+            auto const& base = m.pbr_metallic_roughness().base_color_factor();
+            iBaseColor.set_color(color::from_linear(linear_color{ vec4{ base[0], base[1], base[2], 1.0 } }).with_alpha(std::clamp(base[3], 0.0, 1.0)));
+            iMetallic.set_value(m.pbr_metallic_roughness().metallic_factor(), false);
+            iRoughness.set_value(m.pbr_metallic_roughness().roughness_factor(), false);
+            auto const& emissive = m.emissive_factor();
+            iEmissive.set_color(color::from_linear(linear_color{ vec4{ emissive[0], emissive[1], emissive[2], 1.0 } }));
+            iDoubleSided.set_checked(m.double_sided());
+        }
+        // the Toolbox (with an IDE, while this is the active editor (its panels are shown)): the brushes in brush mode, else the 
+        // selection's material (if it has one), else (neither shown) the IDE's own (see main_window_ex::update_scene_toolbox)
+        void update_toolbox()
+        {
+            auto const ide = scene_editor_ide();
+            if (!ide || !iHierarchy.visible())
+                return;
+            iBrushes.show(brush_mode());
+            iMaterial.show(!brush_mode() && selected_material().has_value());
+            ide->update_scene_toolbox();
         }
         // (the transformation boxes, as a gizmo is dragged)
         void update_inspector_transform()
@@ -2337,12 +3267,21 @@ namespace neogfx::DesignStudio
             auto const eye = iViewport.eye();
             std::ostringstream text;
             text.precision(1);
-            text << std::fixed << (iViewport.mode() == scene_viewport::camera_mode::Fly ? "Fly" : "Orbit") << "  (" << eye.x << ", " << eye.y << ", " << eye.z << ")";
+            auto const mode = iViewport.mode();
+            text << std::fixed << (mode == scene_viewport::camera_mode::Fly ? "Fly" : mode == scene_viewport::camera_mode::Walk ? "1PV" : 
+                mode == scene_viewport::camera_mode::Chase ? "3PV" : mode == scene_viewport::camera_mode::Isometric ? "Isometric" : "Orbit") << "  (" << eye.x << ", " << eye.y << ", " << eye.z << ")";
             iCameraInfo->set_text(string{ text.str() });
         }
     private:
         // the view: picking, gizmos and keys
         std::optional<node_index> pick(point const& aPosition) const
+        {
+            if (auto const hit = pick_nearest(aPosition))
+                return hit->second;
+            return {};
+        }
+        // (the node picked, and how far along the ray it is)
+        std::optional<std::pair<scalar, node_index>> pick_nearest(point const& aPosition) const
         {
             auto const ray = iViewport.ray(aPosition);
             if (!ray)
@@ -2388,9 +3327,7 @@ namespace neogfx::DesignStudio
                         nearest.emplace(distance, aOwner);
                 }
             });
-            if (nearest)
-                return nearest->second;
-            return {};
+            return nearest;
         }
         // a node drawn (and picked) as a marker: no mesh and no children (e.g. a spawn point or a light)
         bool is_marker(node_index aNode) const
@@ -2450,14 +3387,25 @@ namespace neogfx::DesignStudio
             }
             return nearest;
         }
-        void left_pressed(point const& aPosition)
+        void left_pressed(point const& aPosition, key_modifier aModifiers)
         {
             iViewport.set_focus();
             auto const handle = gizmo_handle_at(aPosition);
             if (handle >= 0)
             {
+                // (Alt: the selection duplicated where it is, and the copies (now the selection) dragged: one change, undone at once)
+                bool const clone = (aModifiers & key_modifier::ALT) != key_modifier::None;
+                if (clone)
+                {
+                    begin_change();
+                    duplicate(false);
+                    if (!iSelection)
+                        return;
+                }
                 auto const g = *gizmo();
                 drag d;
+                d.clone = clone;
+                d.changed = clone;
                 d.axis = handle;
                 d.start = scene_editing::node_trs(iModel->node(*iSelection));
                 for (auto n : iSelected)
@@ -2474,13 +3422,44 @@ namespace neogfx::DesignStudio
                 iDrag = d;
                 return;
             }
-            select(pick(aPosition));
+            // (Ctrl or Shift: the picked node added to the selection (made its primary), or taken out of it if already in it)
+            auto const picked = pick(aPosition);
+            if ((aModifiers & (key_modifier::CTRL | key_modifier::SHIFT)) != key_modifier::None)
+            {
+                if (!picked)
+                    return;
+                auto selection = iSelected;
+                if (selected(*picked))
+                {
+                    std::erase(selection, *picked);
+                    select(selection.empty() ? std::nullopt : std::optional<node_index>{ selection.back() }, selection, true);
+                }
+                else
+                {
+                    selection.push_back(*picked);
+                    select(picked, selection, true);
+                }
+                return;
+            }
+            if (brush_mode())
+            {
+                place_brush(aPosition);
+                return;
+            }
+            select(picked);
         }
         void left_dragged(point const& aPosition)
         {
             if (!iDrag || !iSelection)
                 return;
             auto& d = *iDrag;
+            // (a clone's click (Alt+click) not a drag, unless the mouse moves more than a little)
+            if (d.clone && !d.moved)
+            {
+                if ((aPosition - d.startMouse).magnitude() < 4.0_dip)
+                    return;
+                d.moved = true;
+            }
             auto trs = d.start;
             // (the rest of the selection's: from their starts)
             std::function<scene_graph::i_node::trs_transform(node_index, std::size_t)> others;
@@ -2578,9 +3557,48 @@ namespace neogfx::DesignStudio
             if (!iDrag)
                 return;
             bool const changed = iDrag->changed;
+            if (iDrag->clone && !iDrag->moved)
+                put_beside(*iDrag);
             iDrag = std::nullopt;
             if (changed)
                 end_change(false);
+        }
+        // (Alt+click: the copies beside the originals along the handle's axis, as far as the selection is long along it (or a grid
+        // square, or a metre))
+        void put_beside(drag const& aDrag)
+        {
+            scalar extent = 0.0;
+            if (auto const bounds = selection_bounds())
+            {
+                std::optional<std::pair<scalar, scalar>> range;
+                for (int corner = 0; corner < 8; ++corner)
+                {
+                    vec3 const cornerPoint{ (corner & 1) ? bounds->second.x : bounds->first.x, (corner & 2) ? bounds->second.y : bounds->first.y,
+                        (corner & 4) ? bounds->second.z : bounds->first.z };
+                    auto const along = cornerPoint.dot(aDrag.direction);
+                    range = range ? std::make_pair(std::min(range->first, along), std::max(range->second, along)) : std::make_pair(along, along);
+                }
+                extent = range->second - range->first;
+            }
+            if (extent < 1e-6)
+                extent = std::max(grid(), 1.0);
+            auto const offset = aDrag.direction * extent;
+            // (n.b. the nodes whose ancestors are selected move with them)
+            auto const roots = selection_roots();
+            for (std::size_t i = 0u; i < iSelected.size() && i < aDrag.starts.size(); ++i)
+            {
+                auto const node = iSelected[i];
+                if (std::find(roots.begin(), roots.end(), node) == roots.end())
+                    continue;
+                auto const parent = parent_of(node);
+                auto const parentWorld = parent ? world_of(*parent) : std::nullopt;
+                auto const inverseParent = parentWorld ? scene_editing::inverse(*parentWorld) : std::nullopt;
+                auto const worldPosition = aDrag.startPositions[i] + offset;
+                auto trs = aDrag.starts[i];
+                trs.translation = inverseParent ? scene_editing::transform_point(*inverseParent, worldPosition) : worldPosition;
+                iModel->node(node).set_trs(trs);
+            }
+            update_inspector_transform();
         }
         bool key(key_code_e aKey, key_modifier aModifiers)
         {
@@ -2631,7 +3649,11 @@ namespace neogfx::DesignStudio
                 remove_selection();
                 return true;
             case KeyCode_ESCAPE:
-                select(std::nullopt);
+                // (brush mode left, else the selection cleared)
+                if (brush_mode())
+                    iAddBrush.set_checked(false);
+                else
+                    select(std::nullopt);
                 return true;
             default:
                 return false;
@@ -2806,6 +3828,30 @@ namespace neogfx::DesignStudio
         scene_viewport iViewport;
         widget<> iInspector;
         vertical_layout iInspectorLayout;
+        widget<> iBrushes;                  ///< (the brush shapes: in the IDE's Toolbox (see i_ide::scene_toolbox_layout))
+        grid_layout iBrushesLayout;
+        std::vector<std::unique_ptr<push_button>> iBrushButtons;
+        scene_template_detail::brush_shape iBrushShape = scene_template_detail::brush_shape::Box;
+        widget<> iMaterial;                 ///< (the selection's material: in the IDE's Toolbox (see update_toolbox))
+        vertical_layout iMaterialLayout;
+        label iMaterialName;
+        grid_layout iMaterialGrid;          ///< (two columns: the factors' names and their controls)
+        label iBaseColorLabel;
+        color_widget iBaseColor;
+        label iMetallicLabel;
+        double_spin_box iMetallic;
+        label iRoughnessLabel;
+        double_spin_box iRoughness;
+        label iEmissiveLabel;
+        color_widget iEmissive;
+        label iDoubleSidedLabel;
+        check_box iDoubleSided;
+        // (the last material edit (its material and factor) and the undo it began: see edit_material)
+        std::optional<std::pair<scene_graph::index, int>> iLastMaterialEdit;
+        std::size_t iLastMaterialEditUndo = 0u;
+        std::uint64_t iLastMaterialEditChange = 0u;
+        std::uint64_t iChanges = 0u; ///< (changes begun: see begin_change)
+        std::string iCameraPerspective; ///< (the perspective the camera is in: see apply_perspective)
         horizontal_layout iNameRow;
         label iNameLabel;
         line_edit iName;

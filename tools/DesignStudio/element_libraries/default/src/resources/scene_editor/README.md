@@ -13,7 +13,7 @@ resources are themable (see `neogfx::image`).
 | `grid.svg` | Show the grid | green (#A5D6A7) |
 | `orbit.svg`, `fly.svg` | The camera's mode (orbit or fly; the button shows the current one) | light blue (#81D4FA) |
 | `frame.svg` | Frame the selection | cyan (#80DEEA) |
-| `brush.svg` | Add a brush | orange (#FFCC80) |
+| `brush.svg` | Brush mode (a click in the view puts a brush) | orange (#FFCC80) |
 | `spawn_point.svg` | Add a spawn point | red (#EF9A9A) |
 | `light.svg` | Add a light | yellow (#FFF59D) |
 | `empty.svg` | Add an empty node | blue grey (#B0BEC5) |
@@ -29,3 +29,24 @@ same way at 12 dip:
 |---|---|---|
 | `wheel_locked.svg` | locked: the wheel and step buttons change every locked box of the row | amber (#FFCA28) |
 | `wheel_unlocked.svg` | unlocked: the wheel scrolls the inspector | blue grey (#90A4AE) |
+
+The brush shapes (the Toolbox shows them while a scene editor is in brush mode), drawn as solid shapes: each brush's own
+triangles (`scene_template_detail::brush_triangles`, at a new brush's proportions) seen from above and to one side, lit from
+above left, in the brush's orange (#FFCC80):
+
+| Icon | Shape |
+|---|---|
+| `brush_box.svg` | Box |
+| `brush_wedge.svg` | Wedge (a triangular prism: a ramp) |
+| `brush_cylinder.svg` | Cylinder |
+| `brush_cone.svg` | Cone |
+| `brush_sphere.svg` | Sphere |
+| `brush_capsule.svg` | Capsule |
+| `brush_torus.svg` | Torus |
+| `brush_pipe.svg` | Pipe (a hollow cylinder) |
+| `brush_arch.svg` | Arch |
+| `brush_doorway.svg` | Doorway (a wall with a doorway) |
+| `brush_stairs.svg` | Stairs |
+| `brush_curved_stairs.svg` | Curved stairs (a quarter turn) |
+| `brush_spiral_stairs.svg` | Spiral stairs (a whole turn round a newel post) |
+| `brush_plane.svg` | Plane |

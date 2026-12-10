@@ -51,8 +51,19 @@ namespace neogfx::DesignStudio
         // own while it is active)
         virtual i_layout& scene_explorer_layout() = 0;
         virtual i_layout& scene_properties_layout() = 0;
-        // the Explorer and Properties showing their Scene tabs (else their Object tabs: the project's elements)
+        // the Toolbox's while it shows a scene editor's tools (its brushes): where a scene editor puts them (showing its own while it 
+        // is active)
+        virtual i_layout& scene_toolbox_layout() = 0;
+        // the Explorer and Properties showing their Scene tabs, and the Toolbox a scene editor's tools (else their Object tabs: the 
+        // project's elements, and the Toolbox the elements' tools)
         virtual void show_scene_tabs(bool aScene) = 0;
+        // (the active scene editor's Toolbox panels (its brushes, its selection's material) shown or hidden: the Toolbox shows 
+        // whichever is shown, else its own tree)
+        virtual void update_scene_toolbox() = 0;
+    public:
+        declare_event(perspective_changed)
+        // the perspective chosen (in the title bar): its App element type (e.g. "3D_FPS_game")
+        virtual i_string const& perspective() const = 0;
     public:
         static uuid const& iid() { static uuid const sIid{ 0x7ca9ec87, 0xda34, 0x4c28, 0xb843, { 0xc1, 0x3e, 0x93, 0x81, 0xe0, 0xcf } }; return sIid; }
     };

@@ -21,6 +21,7 @@
 
 #include <neogfx/tools/DesignStudio/DesignStudio.hpp>
 #include <filesystem>
+#include <set>
 #include <vector>
 #include <string>
 #include <optional>
@@ -38,6 +39,7 @@ namespace neogfx::DesignStudio
         define_declared_event(ElementAdded, element_added, i_element&)
         define_declared_event(ElementRemoved, element_removed, i_element&)
         define_declared_event(ElementMoved, element_moved, i_element&)
+        define_declared_event(ElementModifiedChanged, element_modified_changed, i_element&)
     public:
         typedef i_project abstract_type;
     public:
@@ -77,6 +79,9 @@ namespace neogfx::DesignStudio
         i_element& open_element(const i_string& aType, const i_string& aElementId = string{}) override;
         bool in_project(i_element const& aElement) const override;
         void add_to_project(i_element& aElement) override;
+    public:
+        bool element_modified(i_element const& aElement) const override;
+        void set_element_modified(i_element& aElement, bool aModified = true) override;
     private:
         struct nrc_file
         {
@@ -108,6 +113,8 @@ namespace neogfx::DesignStudio
         string iDesignLanguage;
         ref_ptr<i_element> iRoot;
         std::vector<i_element const*> iOpenedElements; // (opened beside the project rather than part of it: see open_element)
+        std::set<i_element const*> iModifiedElements; // (see element_modified)
+        bool iLoading = false; // (elements being loaded aren't modified)
         string iName;
         string iNamespace;
         string iPath;

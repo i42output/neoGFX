@@ -927,6 +927,8 @@ namespace neogfx::DesignStudio
         void update_title()
         {
             title_bar().set_title(string{ std::filesystem::path{ iPath }.filename().string() + (iModified ? " *" : "") });
+            // (and Object Explorer shows it changed)
+            iElement.project().set_element_modified(iElement, iModified);
         }
         // (the script, if it has changed, written to its file)
         void save_file()

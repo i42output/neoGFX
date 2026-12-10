@@ -110,8 +110,16 @@
 		<target>应用</target>
 	</text>
 	<text>
+		<source>Arch</source>
+		<target>拱门</target>
+	</text>
+	<text>
 		<source>Autoscale docks: %?%</source>
 		<target>自动缩放停靠区：%?%</target>
+	</text>
+	<text>
+		<source>Box</source>
+		<target>长方体</target>
 	</text>
 	<text>
 		<source>Break All</source>
@@ -138,12 +146,20 @@
 		<target>调用堆栈</target>
 	</text>
 	<text>
+		<source>Capsule</source>
+		<target>胶囊体</target>
+	</text>
+	<text>
 		<source>Coding font: %?%</source>
 		<target>代码字体：%?%</target>
 	</text>
 	<text>
 		<source>Condition</source>
 		<target>条件</target>
+	</text>
+	<text>
+		<source>Cone</source>
+		<target>圆锥体</target>
 	</text>
 	<text>
 		<source>Console font: %?%</source>
@@ -156,6 +172,14 @@
 	<text>
 		<source>Continue</source>
 		<target>继续</target>
+	</text>
+	<text>
+		<source>Curved Stairs</source>
+		<target>弯曲楼梯</target>
+	</text>
+	<text>
+		<source>Cylinder</source>
+		<target>圆柱体</target>
 	</text>
 	<text>
 		<source>Debug</source>
@@ -196,6 +220,10 @@
 	<text>
 		<source>Documents</source>
 		<target>文档</target>
+	</text>
+	<text>
+		<source>Doorway</source>
+		<target>门洞</target>
 	</text>
 	<text>
 		<source>Duplicate</source>
@@ -446,6 +474,14 @@
 		<target>已暂停</target>
 	</text>
 	<text>
+		<source>Pipe</source>
+		<target>管道</target>
+	</text>
+	<text>
+		<source>Plane</source>
+		<target>平面</target>
+	</text>
+	<text>
 		<source>Plugins</source>
 		<target>插件</target>
 	</text>
@@ -622,6 +658,18 @@
 		<target>出生点</target>
 	</text>
 	<text>
+		<source>Sphere</source>
+		<target>球体</target>
+	</text>
+	<text>
+		<source>Spiral Stairs</source>
+		<target>螺旋楼梯</target>
+	</text>
+	<text>
+		<source>Stairs</source>
+		<target>楼梯</target>
+	</text>
+	<text>
 		<source>Standard</source>
 		<target>标准</target>
 	</text>
@@ -730,6 +778,10 @@
 		<target>工具箱</target>
 	</text>
 	<text>
+		<source>Torus</source>
+		<target>圆环体</target>
+	</text>
+	<text>
 		<source>Translation</source>
 		<target>译文</target>
 	</text>
@@ -764,6 +816,10 @@
 	<text>
 		<source>Watch</source>
 		<target>监视</target>
+	</text>
+	<text>
+		<source>Wedge</source>
+		<target>楔形</target>
 	</text>
 	<text>
 		<source>Windows and Tabs</source>

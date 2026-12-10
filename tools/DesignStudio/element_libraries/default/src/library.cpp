@@ -73,6 +73,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 namespace neogfx::DesignStudio
 {
+    namespace
+    {
+        // an icon in its own colours (e.g. the perspectives': see resources/perspectives) with a black outline (as colored_icon's, 
+        // so seen on a light theme too)
+        texture outlined_icon(i_image const& aImage)
+        {
+            texture const source{ aImage };
+            scalar const outline = 4.0_dip;
+            auto const outset = std::ceil(blur_filter{ rect{}, outline }.outset());
+            texture result{ source.extents() + size{ outset * 2.0 }, 1.0, texture_sampling::Multisample };
+            graphics_context gc{ result };
+            scoped_render_target srt{ gc };
+            rect const target{ point{ outset, outset }, source.extents() };
+            {
+                scoped_filter sf{ gc, blur_filter{ rect{ point{}, result.extents() }, outline } };
+                sf.front_buffer().draw_texture(target, source, color::Black);
+            }
+            gc.draw_texture(target, source);
+            return result;
+        }
+    }
+
     default_element_library::default_element_library(neolib::i_application& aApplication, std::string const& aPluginPath) :
         iApplication{ aApplication },
         iPluginPath{ aPluginPath },
@@ -560,56 +582,56 @@ namespace neogfx::DesignStudio
                 "app",
                 [](texture& aTexture)
                 {
-                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/app.png" }, color::BlanchedAlmond );
+                    aTexture = outlined_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/perspectives/app.svg" });
                 }
             },
             {
                 "MVC_app",
                 [](texture& aTexture)
                 {
-                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/app.png" }, color::BlanchedAlmond);
+                    aTexture = outlined_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/perspectives/app.svg" });
                 }
             },
             {
                 "dialog_app",
                 [](texture& aTexture)
                 {
-                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/app.png" }, color::BlanchedAlmond);
+                    aTexture = outlined_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/perspectives/app.svg" });
                 }
             },
             {
                 "2D_game",
                 [](texture& aTexture)
                 {
-                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/gamepad.png" }, color::BlanchedAlmond);
+                    aTexture = outlined_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/perspectives/2D_game.svg" });
                 }
             },
             {
                 "2.5D_game",
                 [](texture& aTexture)
                 {
-                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/gamepad.png" }, color::BlanchedAlmond);
+                    aTexture = outlined_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/perspectives/2.5D_game.svg" });
                 }
             },
             {
                 "3D_game",
                 [](texture& aTexture)
                 {
-                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/gamepad.png" }, color::BlanchedAlmond);
+                    aTexture = outlined_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/perspectives/3D_game.svg" });
                 }
             },
             {
                 "3D_FPS_game",
                 [](texture& aTexture)
                 {
-                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/gamepad.png" }, color::BlanchedAlmond);
+                    aTexture = outlined_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/perspectives/3D_FPS_game.svg" });
                 }
             },
             {
                 "3D_top_down_game",
                 [](texture& aTexture)
                 {
-                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/gamepad.png" }, color::BlanchedAlmond);
+                    aTexture = outlined_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/perspectives/3D_top_down_game.svg" });
                 }
             },
             {

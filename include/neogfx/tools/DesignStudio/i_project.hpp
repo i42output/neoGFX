@@ -34,6 +34,7 @@ namespace neogfx::DesignStudio
         declare_event(element_added, i_element&);
         declare_event(element_removed, i_element&);
         declare_event(element_moved, i_element&);
+        declare_event(element_modified_changed, i_element&);
     public:
         struct invalid_project_file : std::runtime_error { invalid_project_file(std::string const& aReason) : std::runtime_error{ "neogfx::DesignStudio::i_project::invalid_project_file: " + aReason } {} };
     public:
@@ -81,5 +82,11 @@ namespace neogfx::DesignStudio
         virtual i_element& open_element(const i_string& aType, const i_string& aElementId = string{}) = 0;
         virtual bool in_project(i_element const& aElement) const = 0;
         virtual void add_to_project(i_element& aElement) = 0;
+    public:
+        // an element changed since it was last saved (Object Explorer shows it in bold): by the project (it is added, moved or its 
+        // attributes are changed; saving the project saves it) or, for an element in a file of its own (a script, a scene), by its 
+        // editor (which saves it)
+        virtual bool element_modified(i_element const& aElement) const = 0;
+        virtual void set_element_modified(i_element& aElement, bool aModified = true) = 0;
     };
 }

@@ -33,6 +33,7 @@
 #include <boost/algorithm/string/predicate.hpp>
 
 #include <neolib/file/json.hpp>
+#include <neolib/core/scoped.hpp>
 #include <neogfx/app/i_resource_manager.hpp>
 #include <neogfx/tools/DesignStudio/project.hpp>
 #include <neogfx/tools/DesignStudio/i_project_manager.hpp>
@@ -244,6 +245,7 @@ namespace neogfx::DesignStudio
         iNamespace = aNamespace;
         iTranslations.clear();
         iOpenedElements.clear();
+        iModifiedElements.clear();
         iRoot = manager().library("project"_s).create_element(*this, "project", aName.to_std_string());
     }
 
@@ -282,6 +284,7 @@ namespace neogfx::DesignStudio
             file.saved = generate_nrc(static_cast<std::size_t>(std::distance(&iFiles[0], &file)));
         for (std::size_t i = 0u; i < iFiles.size(); ++i)
             load_translations(i);
+        iModifiedElements.clear(); // (as loaded: unchanged)
         set_clean();
     }
 
@@ -420,6 +423,7 @@ namespace neogfx::DesignStudio
 
     void project::load_nrc(std::filesystem::path const& aPath)
     {
+        neolib::scoped_flag loading{ iLoading };
         std::filesystem::path const inputFileName{ std::filesystem::absolute(aPath).lexically_normal() };
         neolib::fjson const input{ inputFileName.string() };
         if (!input.has_root())
@@ -814,6 +818,15 @@ namespace neogfx::DesignStudio
         }
         iPath = aPath;
         iName = projectFileName.stem().string();
+        // (its elements saved: but for those in files of their own (scripts, scenes), saved by their editors)
+        std::vector<i_element*> saved;
+        root().visit([&](i_element& aElement)
+        {
+            if (element_modified(aElement) && aElement.group() != element_group::Script && aElement.group() != element_group::Scene)
+                saved.push_back(&aElement);
+        });
+        for (auto* element : saved)
+            set_element_modified(*element, false);
         set_clean();
     }
 
@@ -853,6 +866,8 @@ namespace neogfx::DesignStudio
         ElementAdded(*result);
         result->create_default_children();
         set_dirty();
+        if (!iLoading)
+            set_element_modified(*result);
         return *result;
     }
 
@@ -867,10 +882,15 @@ namespace neogfx::DesignStudio
                 aRemoved.layout_item().as_widget().is_root() && !aRemoved.layout_item().as_widget().root().is_closed())
                 aRemoved.layout_item().as_widget().root().close();
         });
+        // (its parent changed: it is no longer in it)
+        auto* const parent = aElement.has_parent() ? &aElement.parent() : nullptr;
+        aElement.visit([&](i_element& aRemoved) { iModifiedElements.erase(&aRemoved); });
         aElement.parent().remove_child(aElement);
         std::erase(iOpenedElements, &aElement);
         ElementRemoved(*temp);
         set_dirty();
+        if (parent != nullptr)
+            set_element_modified(*parent);
     }
 
     void project::move_element(i_element& aElement, i_element& aNewParent, i_element const* aBefore)
@@ -886,6 +906,7 @@ namespace neogfx::DesignStudio
             siblings.push_back(temp);
         ElementMoved(aElement);
         set_dirty();
+        set_element_modified(aElement);
     }
 
     i_element& project::open_element(const i_string& aType, const i_string& aElementId)
@@ -913,5 +934,18 @@ namespace neogfx::DesignStudio
             return; // (already part of it)
         ElementMoved(aElement); // (e.g. Object Explorer: from beside the project to in it)
         set_dirty();
+        set_element_modified(aElement);
+    }
+
+    bool project::element_modified(i_element const& aElement) const
+    {
+        return iModifiedElements.contains(&aElement);
+    }
+
+    void project::set_element_modified(i_element& aElement, bool aModified)
+    {
+        if (aModified ? !iModifiedElements.insert(&aElement).second : iModifiedElements.erase(&aElement) == 0u)
+            return;
+        ElementModifiedChanged(aElement);
     }
 }
