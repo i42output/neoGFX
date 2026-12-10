@@ -22,6 +22,7 @@
 #include <neogfx/neogfx.hpp>
 
 #include <vector>
+#include <algorithm>
 #include <bit>
 
 #include <neogfx/gfx/i_rendering_engine.hpp>

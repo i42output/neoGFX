@@ -251,6 +251,11 @@ namespace neogfx
                 result = static_cast<key_modifier>(result | key_modifier::CTRL);
             if (aWParam & MK_SHIFT)
                 result = static_cast<key_modifier>(result | key_modifier::SHIFT);
+            // (a mouse message's flags have no Alt: the keyboard's state as of the message)
+            if (GetKeyState(VK_LMENU) < 0)
+                result = static_cast<key_modifier>(result | key_modifier::LALT);
+            if (GetKeyState(VK_RMENU) < 0)
+                result = static_cast<key_modifier>(result | key_modifier::RALT);
             return result;
         }
     }

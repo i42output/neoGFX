@@ -295,18 +295,40 @@ namespace neogfx
             blocks_to_free()[std::countr_zero(std::bit_ceil(aEndIndex - aStartIndex))].emplace_back(aStartIndex, aEndIndex);
     }
 
+    // the blocks reclaimed frames ago (see blocks_to_free) made free: merged with the free blocks next to them (else space freed and
+    // allocated in pieces of different sizes, e.g. a mesh made again every frame, is never reused, and the buffer grows without end), 
+    // and free space at the end of the buffer given back to it (appended to again, not grown over)
     template <typename T>
     inline void native_buffer<T>::reclaim()
     {
-        for (std::size_t bucket = 0u; bucket < iFreeBlocks.size(); ++bucket)
+        auto& reclaimed = blocks_to_free();
+        if (std::all_of(reclaimed.begin(), reclaimed.end(), [](free_blocks const& aBucket) { return aBucket.empty(); }))
+            return;
+        thread_local free_blocks tBlocks;
+        tBlocks.clear();
+        for (auto* buckets : { &iFreeBlocks, &reclaimed })
+            for (auto& bucket : *buckets)
+            {
+                tBlocks.insert(tBlocks.end(), bucket.begin(), bucket.end());
+                bucket.clear();
+            }
+        std::sort(tBlocks.begin(), tBlocks.end());
+        // (n.b. overlapping blocks (a block reclaimed twice) merged too)
+        thread_local free_blocks tMerged;
+        tMerged.clear();
+        for (auto const& block : tBlocks)
+            if (!tMerged.empty() && block.first <= tMerged.back().second)
+                tMerged.back().second = std::max(tMerged.back().second, block.second);
+            else
+                tMerged.push_back(block);
+        if (!tMerged.empty() && tMerged.back().second >= iSize && tMerged.back().first <= iSize)
         {
-            auto& dst = iFreeBlocks[bucket];
-            auto& src = blocks_to_free()[bucket];
-            dst.insert(dst.end(),
-                std::make_move_iterator(src.begin()),
-                std::make_move_iterator(src.end()));
-            src.clear();
+            iSize = tMerged.back().first;
+            tMerged.pop_back();
         }
+        for (auto const& block : tMerged)
+            if (block.second > block.first)
+                iFreeBlocks[std::countr_zero(std::bit_ceil(block.second - block.first))].push_back(block);
     }
 
     template <typename T>

@@ -596,11 +596,12 @@ namespace neogfx::DesignStudio
             if (!elementLibrary)
                 continue;
             // (its App elements, and 3D Game (not offered for new projects, so not one of its ordered elements: see the default 
-            // library) before the 3D games that are)
+            // library) before the 3D games that are: asked for only of a library with them (others would throw, not knowing it))
             std::vector<ng::string> tools;
             for (auto const& element : elementLibrary->elements_ordered())
                 tools.emplace_back(element);
-            if (std::find(tools.begin(), tools.end(), ng::string{ "3D_game" }) == tools.end())
+            if (std::find(tools.begin(), tools.end(), ng::string{ "3D_game" }) == tools.end() &&
+                std::find(tools.begin(), tools.end(), ng::string{ "3D_FPS_game" }) != tools.end())
                 try
                 {
                     if (elementLibrary->element_group(ng::string{ "3D_game" }) == ds::element_group::App)

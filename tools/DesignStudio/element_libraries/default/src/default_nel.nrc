@@ -72,6 +72,8 @@
         file: resources/circle-outline.png
 
         file: resources/scene_editor/save.svg?themable=true
+        file: resources/scene_editor/tree_expanded.svg?themable=true
+        file: resources/scene_editor/tree_collapsed.svg?themable=true
         file: resources/scene_editor/undo.svg?themable=true
         file: resources/scene_editor/redo.svg?themable=true
         file: resources/scene_editor/revert.svg?themable=true

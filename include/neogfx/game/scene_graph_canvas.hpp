@@ -92,6 +92,14 @@ namespace neogfx::game
         // a material changed (e.g. by an editor: n.b. that doesn't change the graph's revision): the entities of the nodes whose 
         // meshes use it made again (in place, as when a node's mesh changes: see update_entities), not the whole scene
         void material_changed(neogfx::scene_graph::index aMaterial);
+        // nodes added to the graph (appended: its nodes before them unchanged; aRevision: its revision before): their entities 
+        // made (and the colliders again), not all of them; if the graph was not built as of aRevision, all made as usual
+        void nodes_added(std::uint64_t aRevision);
+        // nodes removed from the graph (aRemoved: their indices before, ascending; the others renumbered, in order; aRevision: its 
+        // revision before): their entities destroyed and the others' renumbered (and the colliders made again), not all made again; 
+        // if the graph was not built as of aRevision (or an animation is playing), all made as usual; n.b. the scene's bounds (see 
+        // reset_view) are as they were until then
+        void nodes_removed(std::uint64_t aRevision, std::vector<neogfx::scene_graph::index> const& aRemoved);
         // the node of one of the canvas's entities (e.g. from EntityClicked), or invalid_index
         neogfx::scene_graph::index entity_node(entity_id aEntity) const;
         // 2D: the glow of emissive primitives (drawn again, in their emissive colour, blurred and lightening what is drawn): its

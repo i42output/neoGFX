@@ -425,6 +425,85 @@ namespace neogfx::game
         update();
     }
 
+    void scene_graph_canvas::nodes_added(std::uint64_t aRevision)
+    {
+        // (a build due anyway: it will make them)
+        if (!has_graph() || iBuiltRevision != aRevision || graph().node_count() < iBuiltMeshes.size())
+        {
+            update();
+            return;
+        }
+        auto const scene = scene_index();
+        if (scene == sg::invalid_index)
+        {
+            update();
+            return;
+        }
+        auto const& g = graph();
+        auto const world = sg::world_transformations(g, scene);
+        auto const first = static_cast<sg::index>(iBuiltMeshes.size());
+        iBuiltMeshes.resize(g.node_count(), sg::invalid_index);
+        for (sg::index n = first; n < g.node_count(); ++n)
+            build_node(n, world[n]);
+        build_colliders(world);
+        iBuiltRevision = g.revision();
+        update();
+    }
+
+    void scene_graph_canvas::nodes_removed(std::uint64_t aRevision, std::vector<sg::index> const& aRemoved)
+    {
+        // (a build due anyway: it will make them)
+        if (!has_graph() || iBuiltRevision != aRevision || iAnimationPlayer || scene_index() == sg::invalid_index)
+        {
+            update();
+            return;
+        }
+        // (the nodes' new indices: invalid_index if removed)
+        std::vector<sg::index> renumbered(iBuiltMeshes.size(), sg::invalid_index);
+        sg::index next = 0u;
+        for (sg::index n = 0u; n < iBuiltMeshes.size(); ++n)
+            if (!std::binary_search(aRemoved.begin(), aRemoved.end(), n))
+                renumbered[n] = next++;
+        if (next != graph().node_count())
+        {
+            update();
+            return;
+        }
+        auto const remap = [&](sg::index aNode) { return aNode < renumbered.size() ? renumbered[aNode] : sg::invalid_index; };
+        auto const remove_from = [&](std::vector<primitive_entity>& aEntities, game::i_ecs& aEcs)
+        {
+            std::erase_if(aEntities, [&](primitive_entity& aEntity)
+            {
+                auto const node = remap(aEntity.node);
+                if (node == sg::invalid_index)
+                {
+                    aEcs.destroy_entity(aEntity.entity);
+                    return true;
+                }
+                aEntity.node = node;
+                return false;
+            });
+        };
+        remove_from(iEntities, ecs());
+        if (iGlowEcs)
+            remove_from(iGlowEntities, *iGlowEcs);
+        std::vector<sg::index> builtMeshes;
+        for (sg::index n = 0u; n < iBuiltMeshes.size(); ++n)
+            if (renumbered[n] != sg::invalid_index)
+                builtMeshes.push_back(iBuiltMeshes[n]);
+        iBuiltMeshes = std::move(builtMeshes);
+        std::erase_if(iPointLights, [&](point_light& aLight)
+        {
+            aLight.node = remap(aLight.node);
+            return aLight.node == sg::invalid_index;
+        });
+        if (iCameraNode != sg::invalid_index)
+            iCameraNode = remap(iCameraNode);
+        build_colliders(sg::world_transformations(graph(), scene_index()));
+        iBuiltRevision = graph().revision();
+        update();
+    }
+
     sg::index scene_graph_canvas::displayed_scene() const
     {
         return iScene;

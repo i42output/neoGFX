@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <filesystem>
 #include <cctype>
@@ -50,6 +51,9 @@
 #include <neogfx/gui/widget/check_box.hpp>
 #include <neogfx/gui/widget/color_widget.hpp>
 #include <neogfx/gui/widget/group_box.hpp>
+#include <neogfx/gui/widget/radio_button.hpp>
+#include <neogfx/gui/widget/drop_list.hpp>
+#include <neogfx/gfx/graphics_context.hpp>
 #include <neogfx/gui/widget/splitter.hpp>
 #include "editor_panels.hpp"
 #include <neogfx/gui/widget/tree_view.hpp>
@@ -1425,6 +1429,22 @@ namespace neogfx::DesignStudio
                 }
                 auto meshes = scene_editing::ground_grid(eye, view.distance, rays, iGridStep,
                     2.0 * std::tan(iYfov / 2.0) / extents.cy, near_plane(), Bands);
+                // (each band's vertices and faces padded (degenerate triangles) to a power of two (at least 1024), so that as the view
+                // changes its mesh's size seldom does: a mesh whose size changes is given new space in the vertex buffer, the old freed 
+                // only frames later and not merged with free space next to it, so a grid made again every frame grew the buffer without
+                // end (until allocating it failed))
+                for (auto& mesh : meshes)
+                {
+                    if (mesh.vertices.empty())
+                        continue;
+                    auto const vertexCapacity = std::max<std::size_t>(std::bit_ceil(mesh.vertices.size()), 1024u);
+                    auto const faceCapacity = std::max<std::size_t>(std::bit_ceil(mesh.faces.size()), 1024u);
+                    auto const padding = mesh.vertices[0];
+                    while (mesh.vertices.size() < vertexCapacity)
+                        mesh.vertices.push_back(padding);
+                    while (mesh.faces.size() < faceCapacity)
+                        mesh.faces.push_back(game::face{ 0u, 0u, 0u });
+                }
                 for (std::size_t band = 1u; band <= Bands; ++band)
                 {
                     auto const entity = iGridEntities[band - 1u];
@@ -1560,9 +1580,9 @@ namespace neogfx::DesignStudio
     // scaled unit shapes (a box, a wedge, a cylinder, stairs and so on: see scene_template_detail::brush_shape) with a collider 
     // component: the Brush button toggles brush mode, in which a click in the view (not on the gizmo) puts a brush of the shape 
     // chosen in the Toolbox (it shows the shapes while a scene editor is active) where it is clicked (on what is there, else on the
-    // ground). Alt with a gizmo handle duplicates the selection (as Unreal Engine's editor): 
-    // Alt+drag drags the copies (the originals left where they were), Alt+click puts them beside the originals along the handle's
-    // axis (as far as the selection is long along it: again for a row). Keys: 1-4 tools, F frame the selection, Delete, Ctrl+D 
+    // ground). Alt+drag on a gizmo handle (or any drag of one in clone mode: the Duplicate button toggles it) clones the selection
+    // as Unreal Engine's editor does: the copies are made as the drag begins (not on a click) and are dragged, the originals left
+    // where they were. Keys: 1-4 tools, F frame the selection, Delete, Ctrl+D 
     // duplicate, Ctrl+Z/Y undo and redo, Ctrl+S save. A changed scene (its title is marked "*") is saved when the project is (File|Save), or by its own Save.
     // An inspector spin box, with a lock for the mouse wheel to the left of its step buttons: unlocked, the wheel isn't the box's
     // (it scrolls what the box is in); locked, the wheel steps it, and its steps (by the wheel, its step buttons or its arrow
@@ -1588,6 +1608,56 @@ namespace neogfx::DesignStudio
                 item.as_widget().set_focus_policy(focus_policy::NoFocus);
         }
     }
+
+    // a node of the inspector's tree: its header (an expander arrow and its title: clicked, it is expanded or collapsed) and, while 
+    // expanded, its content (indented under it); aExpanding: its content takes the space left over (e.g. a text box)
+    class inspector_node : public widget<>
+    {
+    public:
+        inspector_node(i_layout& aLayout, i_string const& aTitle, bool aExpanding = false) :
+            widget<>{ aLayout },
+            iLayout{ *this },
+            iHeader{ iLayout, aTitle, push_button_style::Toolbar },
+            iContent{ iLayout },
+            iContentLayout{ iContent }
+        {
+            set_size_policy(size_constraint::Expanding, aExpanding ? size_constraint::Expanding : size_constraint::Minimum);
+            iContent.set_size_policy(size_constraint::Expanding, aExpanding ? size_constraint::Expanding : size_constraint::Minimum);
+            iLayout.set_padding(neogfx::padding{});
+            iLayout.set_spacing(size{ 2.0_dip });
+            iContentLayout.set_padding(neogfx::padding{ 16.0_dip, 0.0, 0.0, 2.0_dip });
+            iContentLayout.set_spacing(size{ 4.0_dip });
+            iHeader.set_size_policy(size_constraint::Expanding, size_constraint::Minimum);
+            iHeader.set_focus_policy(focus_policy::NoFocus);
+            iHeader.set_image_extents(size{ 12.0_dip, 12.0_dip });
+            iHeader.label().layout().set_alignment(alignment::Left | alignment::VCenter);
+            iHeader.label().text_widget().set_alignment(alignment::Left | alignment::VCenter);
+            iSink += iHeader.Clicked([this]() { set_expanded(!expanded()); });
+            set_expanded(true);
+        }
+    public:
+        i_layout& content()
+        {
+            return iContentLayout;
+        }
+        bool expanded() const
+        {
+            return iContent.visible();
+        }
+        void set_expanded(bool aExpanded)
+        {
+            iContent.show(aExpanded);
+            iHeader.set_image(image{ string{ aExpanded ? 
+                ":/neogfx/DesignStudio/default_nel/resources/scene_editor/tree_expanded.svg" :
+                ":/neogfx/DesignStudio/default_nel/resources/scene_editor/tree_collapsed.svg" } });
+        }
+    private:
+        vertical_layout iLayout;
+        push_button iHeader;
+        widget<> iContent;
+        vertical_layout iContentLayout;
+        sink iSink;
+    };
 
     class inspector_spin_box : public double_spin_box
     {
@@ -1671,7 +1741,6 @@ namespace neogfx::DesignStudio
             iHierarchy.show(aShow);
             iInspector.show(aShow);
             iBrushes.show(aShow && brush_mode());
-            iMaterial.show(aShow && !brush_mode() && selected_material().has_value());
         }
     public:
         // (clicked, even if already active and focused: the Explorer and Properties show its Scene tabs)
@@ -1702,7 +1771,7 @@ namespace neogfx::DesignStudio
             point startMouse;
             bool changed = false;
             bool clone = false;                 ///< (Alt: the selection's copies dragged (see left_pressed))
-            bool moved = false;                 ///< (a clone's: dragged (more than a click's jitter), else put beside on release)
+            bool moved = false;                 ///< (a clone's: dragged (more than a click's jitter): the copies made (else none))
             std::vector<scene_graph::i_node::trs_transform> starts; ///< (the selection's (iSelected's), local)
             std::vector<vec3> startPositions;   ///< (the selection's, world)
         };
@@ -1719,10 +1788,30 @@ namespace neogfx::DesignStudio
             iInspectorLayout{ iInspector },
             iBrushes{ panel_layout(iSplitter, &i_ide::scene_toolbox_layout) },
             iBrushesLayout{ iBrushes, 5u, 3u, alignment::Left | alignment::Top },
-            iMaterial{ panel_layout(iSplitter, &i_ide::scene_toolbox_layout) },
-            iMaterialLayout{ iMaterial },
-            iMaterialName{ iMaterialLayout },
-            iMaterialGrid{ iMaterialLayout, 5u, 2u, alignment::Left | alignment::VCenter },
+            iNameRow{ iInspectorLayout },
+            iNameLabel{ iNameRow, "Name"_t },
+            iName{ iNameRow },
+            iGeometry{ iInspectorLayout, "Geometry"_t },
+            iMakeMeshUniqueRow{ iGeometry.content() },
+            iMakeMeshUnique{ iMakeMeshUniqueRow, "Make unique"_t },
+            iMakeVerticesUnique{ iMakeMeshUniqueRow, "Vertices"_t },
+            iTransformation{ iGeometry.content(), "Transformation"_t },
+            iTranslationLabel{ iTransformation.content(), "Position (m)"_t },
+            iTranslationRow{ iTransformation.content() },
+            iTranslation{ { inspector_spin_box{ iTranslationRow }, inspector_spin_box{ iTranslationRow }, inspector_spin_box{ iTranslationRow } } },
+            iRotationLabel{ iTransformation.content(), "Rotation (degrees: pitch x, yaw y, roll z)"_t },
+            iRotationRow{ iTransformation.content() },
+            iRotation{ { inspector_spin_box{ iRotationRow }, inspector_spin_box{ iRotationRow }, inspector_spin_box{ iRotationRow } } },
+            iScaleLabel{ iTransformation.content(), "Scale (m)"_t },
+            iScaleRow{ iTransformation.content() },
+            iScale{ { inspector_spin_box{ iScaleRow }, inspector_spin_box{ iScaleRow }, inspector_spin_box{ iScaleRow } } },
+            iMaterial{ iInspectorLayout, "Material"_t },
+            iMaterialSlots{ iMaterial.content(), 1u, 2u, alignment::Left | alignment::VCenter },
+            iMakeUniqueRow{ iMaterial.content() },
+            iMakeUnique{ iMakeUniqueRow, "Make unique"_t },
+            iMakeUniqueMesh{ iMakeUniqueRow, "Mesh"_t },
+            iMaterialName{ iMaterial.content() },
+            iMaterialGrid{ iMaterial.content(), 5u, 2u, alignment::Left | alignment::VCenter },
             iBaseColorLabel{ iMaterialGrid, "Base colour"_t },
             iBaseColor{ iMaterialGrid },
             iMetallicLabel{ iMaterialGrid, "Metallic"_t },
@@ -1732,28 +1821,18 @@ namespace neogfx::DesignStudio
             iEmissiveLabel{ iMaterialGrid, "Emissive colour"_t },
             iEmissive{ iMaterialGrid },
             iDoubleSidedLabel{ iMaterialGrid, "Double sided"_t },
-            iDoubleSided{ iMaterialGrid },
-            iNameRow{ iInspectorLayout },
-            iNameLabel{ iNameRow, "Name"_t },
-            iName{ iNameRow },
-            iTranslationLabel{ iInspectorLayout, "Position (m)"_t },
-            iTranslationRow{ iInspectorLayout },
-            iTranslation{ { inspector_spin_box{ iTranslationRow }, inspector_spin_box{ iTranslationRow }, inspector_spin_box{ iTranslationRow } } },
-            iRotationLabel{ iInspectorLayout, "Rotation (degrees: pitch x, yaw y, roll z)"_t },
-            iRotationRow{ iInspectorLayout },
-            iRotation{ { inspector_spin_box{ iRotationRow }, inspector_spin_box{ iRotationRow }, inspector_spin_box{ iRotationRow } } },
-            iScaleLabel{ iInspectorLayout, "Scale (m)"_t },
-            iScaleRow{ iInspectorLayout },
-            iScale{ { inspector_spin_box{ iScaleRow }, inspector_spin_box{ iScaleRow }, inspector_spin_box{ iScaleRow } } },
-            iLightRow{ iInspectorLayout },
+            iDoubleSided{ iMaterialGrid, "On"_t },
+            iLighting{ iInspectorLayout, "Lighting"_t },
+            iLightRow{ iLighting.content() },
             iLightLabel{ iLightRow, "Light intensity"_t },
             iLightIntensity{ iLightRow },
-            iColliderGroup{ iInspectorLayout, "Collider"_t },
-            iColliderMesh{ iColliderGroup.item_layout(), "Mesh"_t },
-            iColliderModel{ iColliderGroup.item_layout(), "Model"_t },
-            iComponentsLabel{ iInspectorLayout, "Components"_t },
-            iComponents{ iInspectorLayout },
-            iApplyComponents{ iInspectorLayout, "Apply"_t },
+            iPhysics{ iInspectorLayout, "Physics"_t },
+            iColliderGroup{ iPhysics.content(), "Collider"_t },
+            iColliderMesh{ iColliderGroup.item_layout(), "Mesh On"_t },
+            iColliderModel{ iColliderGroup.item_layout(), "Model On"_t },
+            iComponentsNode{ iInspectorLayout, "Components"_t, true },
+            iComponents{ iComponentsNode.content() },
+            iApplyComponents{ iComponentsNode.content(), "Apply"_t },
             iSave{ "Save"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/save.svg" },
             iUndo{ "Undo"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/undo.svg" },
             iRedo{ "Redo"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/redo.svg" },
@@ -1843,7 +1922,6 @@ namespace neogfx::DesignStudio
                 iHierarchy.set_size_policy(size_constraint::Expanding);
                 iInspector.set_size_policy(size_constraint::Expanding);
                 iBrushes.set_size_policy(size_constraint::Expanding);
-                iMaterial.set_size_policy(size_constraint::Expanding);
                 iSink += activated([this, ide]()
                 {
                     for (auto* editor : editors())
@@ -1944,6 +2022,7 @@ namespace neogfx::DesignStudio
         // a new node at aBase (its base's centre), else the focus of the view (on the ground in front of the camera), made the selection
         node_index add_brush(scene_template_detail::brush_shape aShape = scene_template_detail::brush_shape::Box, std::optional<vec3> const& aBase = {})
         {
+            auto const revision = iModel->revision();
             begin_change();
             auto const& shape = scene_template_detail::brush_shape_of(aShape);
             auto const at = aBase ? *aBase : new_node_position();
@@ -1953,7 +2032,7 @@ namespace neogfx::DesignStudio
                 new_node_parent(), scene_template_detail::brush_mesh(*iModel, aShape, color{ 160, 160, 160 }));
             iModel->node(n).set_extensions(scene_template_detail::components(scene_template_detail::brush_collider(aShape)));
             attach_root(n);
-            end_change(true);
+            end_nodes_added(revision, { n });
             select(n);
             return n;
         }
@@ -1962,11 +2041,48 @@ namespace neogfx::DesignStudio
         {
             return iAddBrush.is_checked();
         }
+        // (the chosen brush's button checked, its icon and name glowing)
         void choose_brush(scene_template_detail::brush_shape aShape)
         {
             iBrushShape = aShape;
             for (std::size_t i = 0u; i < iBrushButtons.size(); ++i)
-                iBrushButtons[i]->set_checked(scene_template_detail::brush_shapes()[i].shape == aShape);
+            {
+                auto& button = *iBrushButtons[i];
+                bool const chosen = scene_template_detail::brush_shapes()[i].shape == aShape;
+                button.set_checked(chosen);
+                if (i < iBrushIcons.size())
+                    button.set_image(chosen ? iBrushIcons[i].second : iBrushIcons[i].first);
+                auto& text = button.label().text_widget();
+                if (chosen)
+                    text.set_text_format(text_format{ text.text_color(), text_effect{ text_effect_type::Glow, BrushGlowColor, 4.0_dip } });
+                else
+                    text.set_text_format(optional_text_format{});
+            }
+        }
+        // (a brush's icon, plain and glowing: the same size, the glow's margin around both)
+        std::pair<texture, texture> brush_icons(neogfx::image const& aIcon) const
+        {
+            texture const source{ aIcon };
+            auto const dpiScale = dpi_scale_factor();
+            size const iconExtents = aIcon.extents() / aIcon.dpi_scale_factor() * dpiScale;
+            scalar const glow = 3.0 * dpiScale;
+            auto const margin = std::ceil(blur_filter{ rect{}, glow }.outset());
+            auto const make = [&](bool aGlow)
+            {
+                texture result{ iconExtents + size{ margin * 2.0 }, dpiScale, texture_sampling::Multisample };
+                graphics_context gc{ result };
+                scoped_render_target srt{ gc };
+                rect const all{ point{}, result.extents() };
+                rect const target{ point{ margin, margin }, iconExtents };
+                if (aGlow)
+                {
+                    scoped_filter sf{ gc, blur_filter{ all, glow, gain{ 2.0 } } };
+                    sf.front_buffer().draw_texture(target, source, BrushGlowColor, shader_effect::ColorizeAlpha);
+                }
+                gc.draw_texture(target, source);
+                return result;
+            };
+            return std::make_pair(make(false), make(true));
         }
         // (brush mode: a brush where the view is clicked, its base on top of what is there (a mesh's bounds), else on the ground, 
         // on the grid)
@@ -2068,6 +2184,7 @@ namespace neogfx::DesignStudio
         {
             if (!iSelection)
                 return;
+            auto const revision = iModel->revision();
             begin_change();
             // (each of the selection's, the primary's copy the primary)
             std::optional<node_index> primary;
@@ -2089,16 +2206,22 @@ namespace neogfx::DesignStudio
                 if (is_self_or_descendant(*iSelection, n))
                     primary = copy;
             }
-            end_change(true);
+            end_nodes_added(revision, copies);
             select(primary, copies, true);
         }
         void remove_selection()
         {
             if (!iSelection)
                 return;
+            auto const revision = iModel->revision();
+            // (all the nodes removed, as they are numbered now: see end_nodes_removed)
+            auto remaining = selection_roots();
+            std::vector<node_index> removedAll;
+            for (node_index n = 0u; n < iModel->node_count(); ++n)
+                if (std::any_of(remaining.begin(), remaining.end(), [&](node_index aRoot) { return is_self_or_descendant(n, aRoot); }))
+                    removedAll.push_back(n);
             begin_change();
             // (one at a time: removing a node (and its descendants) renumbers the nodes after them)
-            auto remaining = selection_roots();
             while (!remaining.empty())
             {
                 auto const node = remaining.back();
@@ -2113,7 +2236,7 @@ namespace neogfx::DesignStudio
             }
             iSelection = std::nullopt;
             iSelected.clear();
-            end_change(true);
+            end_nodes_removed(revision, removedAll);
             select(std::nullopt);
         }
         void undo()
@@ -2420,7 +2543,8 @@ namespace neogfx::DesignStudio
             iAddLight.set_tool_tip_text("Add a point light"_t);
             iAddEmpty.set_tool_tip_text("Add an empty node"_t);
             iAddModel.set_tool_tip_text("Add a model (a node referring to a .gltf or .glb file)"_t);
-            iDuplicate.set_tool_tip_text("Duplicate (Ctrl+D); or Alt+drag a gizmo handle (Alt+click: beside along its axis)"_t);
+            iDuplicate.set_checkable(true);
+            iDuplicate.set_tool_tip_text("Clone mode: dragging a gizmo handle clones the selection (the copies dragged), as Alt+drag does; Ctrl+D duplicates at once"_t);
             iDelete.set_tool_tip_text("Delete (Delete)"_t);
             iCollapseAll.set_tool_tip_text("Collapse the hierarchy"_t);
             iExpandAll.set_tool_tip_text("Expand the hierarchy"_t);
@@ -2488,10 +2612,17 @@ namespace neogfx::DesignStudio
             iBrushesLayout.set_spacing(size{ 2.0_dip });
             for (auto const& shape : scene_template_detail::brush_shapes())
             {
+                neogfx::image const icon{ string{ std::string{ ":/neogfx/DesignStudio/default_nel/resources/scene_editor/brush_" } + shape.name + ".svg" } };
                 auto& button = *iBrushButtons.emplace_back(std::make_unique<push_button>(iBrushesLayout, translate(string{ shape.title }),
-                    neogfx::image{ string{ std::string{ ":/neogfx/DesignStudio/default_nel/resources/scene_editor/brush_" } + shape.name + ".svg" } },
-                    push_button_style::Toolbar));
+                    icon, push_button_style::Toolbar));
                 button.set_checkable();
+                // (its icon plain, or glowing if chosen (see choose_brush): sized in pixels, as made)
+                auto const& icons = iBrushIcons.emplace_back(brush_icons(icon));
+                button.set_image(icons.first);
+                {
+                    scoped_units su{ button.image_widget(), units::Pixels };
+                    button.image_widget().set_fixed_size(icons.first.extents());
+                }
                 // (its name centred below its icon)
                 button.label().layout().set_alignment(alignment::Center | alignment::VCenter);
                 button.label().text_widget().set_alignment(alignment::Center | alignment::VCenter);
@@ -2508,7 +2639,6 @@ namespace neogfx::DesignStudio
             iSink += iAddLight.triggered([this]() { add_light(); });
             iSink += iAddEmpty.triggered([this]() { add_marker("node", {}); });
             iSink += iAddModel.triggered([this]() { add_models(); });
-            iSink += iDuplicate.triggered([this]() { duplicate(); });
             iSink += iDelete.triggered([this]() { remove_selection(); });
             iSink += iCollapseAll.triggered([this]() { collapse_hierarchy(); });
             iSink += iExpandAll.triggered([this]() { expand_hierarchy(); });
@@ -2557,12 +2687,13 @@ namespace neogfx::DesignStudio
             iLightIntensity.set_minimum(0.0);
             iLightIntensity.set_maximum(1e6);
             iLightIntensity.set_step(1.0);
-            // (the material inspector (in the Toolbox): the selection's material's (glTF's PBR) factors; changing one changes the 
+            // (the material inspector (its node in the inspector tree): the selection's material's (glTF's PBR) factors; changing one changes the 
             // material (so every mesh that uses it), undoably)
-            iMaterialLayout.set_padding(neogfx::padding{ 4.0_dip });
-            iMaterialLayout.set_spacing(size{ 4.0_dip });
             iMaterialGrid.set_spacing(size{ 8.0_dip, 4.0_dip });
-            iMaterialLayout.add_spacer();
+            // (the controls (the second column) take the column's full width)
+            iMaterialGrid.set_size_policy(size_constraint::Expanding, size_constraint::Minimum);
+            for (i_widget* control : std::initializer_list<i_widget*>{ &iBaseColor, &iMetallic, &iRoughness, &iEmissive, &iDoubleSided })
+                control->set_size_policy(size_constraint::Expanding, size_constraint::Minimum);
             // (clicking them leaves the focus with the editor (as its inspector's buttons): see set_buttons_no_focus)
             iBaseColor.set_focus_policy(focus_policy::NoFocus);
             iEmissive.set_focus_policy(focus_policy::NoFocus);
@@ -2579,20 +2710,25 @@ namespace neogfx::DesignStudio
             {
                 if (iUpdatingInspector)
                     return;
-                auto const material = selected_material();
-                if (!material)
+                // (all elements': every one of their materials)
+                auto const materials = selected_materials();
+                if (materials.empty())
                     return;
-                bool const continuing = iLastMaterialEdit == std::make_pair(*material, aField) && iChanges == iLastMaterialEditChange && 
+                auto const material = materials[0];
+                int const field = iAllSlots ? aField + 100 : aField;
+                bool const continuing = iLastMaterialEdit == std::make_pair(material, field) && iChanges == iLastMaterialEditChange && 
                     iUndo_.size() == iLastMaterialEditUndo && !iUndo_.empty() && iRedo_.empty();
                 if (!continuing)
                     begin_change();
-                aEdit(iModel->material(*material));
+                for (auto m : materials)
+                    aEdit(iModel->material(m));
                 if (!iDrag)
                     iInChange = false;
-                iLastMaterialEdit = std::make_pair(*material, aField);
+                iLastMaterialEdit = std::make_pair(material, field);
                 iLastMaterialEditUndo = iUndo_.size();
                 iLastMaterialEditChange = iChanges;
-                material_changed(*material);
+                for (auto m : materials)
+                    material_changed(m);
             };
             iSink += iBaseColor.ColorChanged([this, edit_material]()
             {
@@ -2627,6 +2763,18 @@ namespace neogfx::DesignStudio
             {
                 edit_material(4, [this](scene_graph::material& aMaterial) { aMaterial.set_double_sided(iDoubleSided.is_checked()); });
             });
+            iMakeUnique.set_focus_policy(focus_policy::NoFocus);
+            iMakeUniqueMesh.set_focus_policy(focus_policy::NoFocus);
+            iMakeUniqueMesh.set_checked(true);
+            iMakeUniqueRow.add_spacer();
+            iSink += iMakeUnique.Clicked([this]() { make_materials_unique(); });
+            iMakeMeshUnique.set_focus_policy(focus_policy::NoFocus);
+            iMakeVerticesUnique.set_focus_policy(focus_policy::NoFocus);
+            iMakeVerticesUnique.set_checked(true);
+            iSink += iMakeVerticesUnique.Toggled([this]() { update_make_unique(); });
+            iMakeMeshUniqueRow.add_spacer();
+            iSink += iMakeMeshUnique.Clicked([this]() { make_mesh_unique(); });
+            iSink += iMakeUniqueMesh.Toggled([this]() { update_make_unique(); });
             iComponents.set_size_policy(size_constraint::Expanding);
             iComponents.set_minimum_size(size{ 0.0, 120.0_dip });
             iSink += iName.TextChanged([this]()
@@ -2792,6 +2940,38 @@ namespace neogfx::DesignStudio
             update_actions();
             iViewport.update();
         }
+        // (a change that only added nodes (aRoots and their descendants, appended; aRevision: the model's before): as end_change, but
+        // only they made in the view (unless it shows a copy of the model, with its models resolved: then all, see update_display) and 
+        // added to the hierarchy, not all made again)
+        void end_nodes_added(std::uint64_t aRevision, std::vector<node_index> const& aRoots)
+        {
+            if (!iDrag)
+                iInChange = false;
+            modified();
+            update_display(true);
+            if (iDisplay == iModel)
+                iViewport.nodes_added(aRevision);
+            for (auto root : aRoots)
+                add_to_hierarchy(root);
+            update_actions();
+            iViewport.update();
+        }
+        // (a change that only removed nodes (aRemoved: as they were numbered, ascending; the others renumbered, in order; aRevision: 
+        // the model's before): as end_change, but only their entities destroyed in the view (unless it shows a copy of the model, with
+        // its models resolved: then all made again, see update_display) and their rows removed from the hierarchy (the others' 
+        // renumbered), not all made again)
+        void end_nodes_removed(std::uint64_t aRevision, std::vector<node_index> const& aRemoved)
+        {
+            if (!iDrag)
+                iInChange = false;
+            modified();
+            update_display(true);
+            if (iDisplay == iModel)
+                iViewport.nodes_removed(aRevision, aRemoved);
+            remove_from_hierarchy(aRemoved);
+            update_actions();
+            iViewport.update();
+        }
         void restored()
         {
             if (iSelection && *iSelection >= iModel->node_count())
@@ -2881,7 +3061,6 @@ namespace neogfx::DesignStudio
         {
             iUndo.enable(!iUndo_.empty());
             iRedo.enable(!iRedo_.empty());
-            iDuplicate.enable(iSelection.has_value());
             iDelete.enable(iSelection.has_value());
         }
         scalar grid() const
@@ -3045,6 +3224,69 @@ namespace neogfx::DesignStudio
                 iHierarchyPresentationModel.expand_to(item_model_index{ row });
             update_hierarchy_selection();
         }
+        // (a node (and its descendants) added to the hierarchy: under its parent's row (its last child), else last; shown expanded)
+        void add_to_hierarchy(node_index aNode)
+        {
+            if (aNode >= iModel->node_count())
+                return;
+            iUpdatingHierarchy = true;
+            std::function<void(i_item_model::const_iterator, node_index)> add = [&](i_item_model::const_iterator aParent, node_index aChild)
+            {
+                if (aChild >= iModel->node_count())
+                    return;
+                auto const& node = iModel->node(aChild);
+                auto const name = string{ node.name().has_value() ? node.name().value().to_std_string() : "node " + std::to_string(aChild) };
+                auto const item = iHierarchyModel.append_item(aParent, aChild, name);
+                for (auto child : node.children())
+                    add(item, child);
+            };
+            auto const& node = iModel->node(aNode);
+            auto const name = string{ node.name().has_value() ? node.name().value().to_std_string() : "node " + std::to_string(aNode) };
+            std::optional<i_item_model::const_iterator> item;
+            if (auto const parent = parent_of(aNode))
+            {
+                for (std::uint32_t row = 0u; row < iHierarchyModel.rows(); ++row)
+                    if (iHierarchyModel.item(item_model_index{ row }) == *parent)
+                    {
+                        item = iHierarchyModel.append_item(iHierarchyModel.index_to_iterator(item_model_index{ row }), aNode, name);
+                        break;
+                    }
+            }
+            else
+                item = iHierarchyModel.insert_item(iHierarchyModel.send(), aNode, name);
+            if (item)
+            {
+                for (auto child : node.children())
+                    add(*item, child);
+                for (std::uint32_t row = 0u; row < iHierarchyModel.rows(); ++row)
+                    if (is_self_or_descendant(iHierarchyModel.item(item_model_index{ row }), aNode))
+                        iHierarchyPresentationModel.expand_to(item_model_index{ row });
+            }
+            iUpdatingHierarchy = false;
+            if (!item)
+                rebuild_hierarchy();
+        }
+        // (removed nodes' rows removed from the hierarchy (aRemoved: as they were numbered, ascending), the others' renumbered)
+        void remove_from_hierarchy(std::vector<node_index> const& aRemoved)
+        {
+            iUpdatingHierarchy = true;
+            // (last first: a row's children (after it) removed before it)
+            for (std::uint32_t row = iHierarchyModel.rows(); row-- > 0u;)
+                if (std::binary_search(aRemoved.begin(), aRemoved.end(), iHierarchyModel.item(item_model_index{ row })))
+                    iHierarchyModel.erase(item_model_index{ row });
+            for (std::uint32_t row = 0u; row < iHierarchyModel.rows(); ++row)
+            {
+                auto& node = iHierarchyModel.item(item_model_index{ row });
+                auto const shift = static_cast<node_index>(std::lower_bound(aRemoved.begin(), aRemoved.end(), node) - aRemoved.begin());
+                if (shift == 0u)
+                    continue;
+                node -= shift;
+                // (an unnamed node's row: named by its index (see rebuild_hierarchy))
+                if (node < iModel->node_count() && !iModel->node(node).name().has_value())
+                    iHierarchyModel.update_cell_data(item_model_index{ row }, string{ "node " + std::to_string(node) });
+            }
+            iUpdatingHierarchy = false;
+        }
         void update_hierarchy_selection()
         {
             iUpdatingHierarchy = true;
@@ -3127,19 +3369,379 @@ namespace neogfx::DesignStudio
             iUpdatingInspector = false;
             update_toolbox();
         }
-        // the selection's material (its mesh's first primitive's that has one), if any
-        std::optional<scene_graph::index> selected_material() const
+        // the selection's mesh, if it has one
+        std::optional<scene_graph::index> selected_mesh() const
         {
             if (!iSelection || *iSelection >= iModel->node_count())
                 return {};
             auto const& node = iModel->node(*iSelection);
             if (!node.has_mesh() || node.mesh() >= iModel->mesh_count())
                 return {};
-            auto const& mesh = iModel->mesh(node.mesh());
+            return node.mesh();
+        }
+        // the selection's materials: its mesh's current element's (see iSlot), if it has one, or (all elements: see iAllSlots) all its 
+        // elements' (each once)
+        std::vector<scene_graph::index> selected_materials() const
+        {
+            std::vector<scene_graph::index> result;
+            auto const mesh = selected_mesh();
+            if (!mesh)
+                return result;
+            auto const& m = iModel->mesh(*mesh);
+            for (std::uint32_t e = 0u; e < m.primitive_count(); ++e)
+                if ((iAllSlots || e == iSlot) && m.primitive(e).has_material() && m.primitive(e).material() < iModel->material_count() &&
+                    std::find(result.begin(), result.end(), m.primitive(e).material()) == result.end())
+                    result.push_back(m.primitive(e).material());
+            return result;
+        }
+        // the selection's material (the first of its materials (see selected_materials): its factors shown), if any
+        std::optional<scene_graph::index> selected_material() const
+        {
+            auto const materials = selected_materials();
+            if (materials.empty())
+                return {};
+            return materials[0];
+        }
+        // (an element of the selection's mesh (or, std::nullopt, all of them) given another material (or none): undoably; n.b. the 
+        // mesh's, so every node's that uses it)
+        void assign_material(std::optional<std::uint32_t> aElement, scene_graph::index aMaterial)
+        {
+            auto const mesh = selected_mesh();
+            if (!mesh || (aElement && *aElement >= iModel->mesh(*mesh).primitive_count()))
+                return;
+            auto& primitives = iModel->mesh(*mesh).primitives();
+            if (std::all_of(primitives.begin(), primitives.end(), [&](auto const& p) { return (aElement && &p != &primitives[*aElement]) || p.material() == aMaterial; }))
+                return;
+            begin_change();
+            for (std::uint32_t e = 0u; e < primitives.size(); ++e)
+                if (!aElement || e == *aElement)
+                    primitives[e].set_material(aMaterial);
+            iAllSlots = !aElement;
+            if (aElement)
+                iSlot = *aElement;
+            end_change(true);
+            update_inspector();
+        }
+        // the selection's mesh's materials that other meshes use too
+        std::vector<scene_graph::index> shared_materials() const
+        {
+            std::vector<scene_graph::index> result;
+            auto const mesh = selected_mesh();
+            if (!mesh)
+                return result;
+            for (std::uint32_t e = 0u; e < iModel->mesh(*mesh).primitive_count(); ++e)
+            {
+                auto const& primitive = iModel->mesh(*mesh).primitive(e);
+                if (!primitive.has_material() || primitive.material() >= iModel->material_count() ||
+                    std::find(result.begin(), result.end(), primitive.material()) != result.end())
+                    continue;
+                bool shared = false;
+                for (scene_graph::index other = 0u; other < iModel->mesh_count() && !shared; ++other)
+                    if (other != *mesh)
+                        for (std::uint32_t p = 0u; p < iModel->mesh(other).primitive_count() && !shared; ++p)
+                            shared = iModel->mesh(other).primitive(p).has_material() && iModel->mesh(other).primitive(p).material() == primitive.material();
+                if (shared)
+                    result.push_back(primitive.material());
+            }
+            return result;
+        }
+        // whether other nodes use the selection's mesh too
+        bool mesh_shared() const
+        {
+            auto const mesh = selected_mesh();
+            if (!mesh)
+                return false;
+            for (node_index n = 0u; n < iModel->node_count(); ++n)
+                if (n != *iSelection && iModel->node(n).has_mesh() && iModel->node(n).mesh() == *mesh)
+                    return true;
+            return false;
+        }
+        // (the selection given a copy of its mesh (its geometry (accessors) shared), named as it with " (unique)": within a change)
+        void copy_mesh()
+        {
+            scene_graph::mesh copy = iModel->mesh(*selected_mesh());
+            copy.set_name((copy.name().has_value() ? copy.name().value().to_std_string() : "Mesh " + std::to_string(*selected_mesh())) + " (unique)");
+            iModel->node(*iSelection).set_mesh(iModel->add(copy));
+        }
+        // the accessors of a mesh's primitives (their attributes', indices' and morph targets')
+        std::vector<scene_graph::index> mesh_accessors(scene_graph::index aMesh) const
+        {
+            std::vector<scene_graph::index> result;
+            auto const add = [&](scene_graph::index aAccessor)
+            {
+                if (aAccessor != scene_graph::invalid_index && aAccessor < iModel->accessor_count() && std::find(result.begin(), result.end(), aAccessor) == result.end())
+                    result.push_back(aAccessor);
+            };
+            auto const add_attributes = [&](scene_graph::attributes const& aAttributes)
+            {
+                for (std::uint32_t a = 0u; a < static_cast<std::uint32_t>(scene_graph::vertex_attribute::COUNT); ++a)
+                    add(aAttributes.attribute(static_cast<scene_graph::vertex_attribute>(a)));
+            };
+            auto const& mesh = iModel->mesh(aMesh);
             for (std::uint32_t p = 0u; p < mesh.primitive_count(); ++p)
-                if (mesh.primitive(p).has_material() && mesh.primitive(p).material() < iModel->material_count())
-                    return mesh.primitive(p).material();
-            return {};
+            {
+                auto const& primitive = mesh.primitive(p);
+                if (primitive.has_indices())
+                    add(primitive.indices());
+                add_attributes(primitive.attributes());
+                for (std::uint32_t t = 0u; t < primitive.morph_target_count(); ++t)
+                    add_attributes(primitive.morph_target(t));
+            }
+            return result;
+        }
+        // whether other meshes use the selection's mesh's geometry (its accessors or their buffer views) too
+        bool geometry_shared() const
+        {
+            auto const mesh = selected_mesh();
+            if (!mesh)
+                return false;
+            auto const mine = mesh_accessors(*mesh);
+            auto const view_of = [&](scene_graph::index aAccessor)
+            {
+                auto const& accessor = iModel->accessor(aAccessor);
+                return accessor.has_buffer_view() ? accessor.buffer_view() : scene_graph::invalid_index;
+            };
+            std::set<scene_graph::index> myViews;
+            for (auto a : mine)
+                if (view_of(a) != scene_graph::invalid_index)
+                    myViews.insert(view_of(a));
+            for (scene_graph::index other = 0u; other < iModel->mesh_count(); ++other)
+                if (other != *mesh)
+                    for (auto a : mesh_accessors(other))
+                        if (std::find(mine.begin(), mine.end(), a) != mine.end() || myViews.contains(view_of(a)))
+                            return true;
+            return false;
+        }
+        // (the selection's mesh given its own geometry: a copy of each of its accessors, each referring to a copy of its buffer view 
+        // (its data copied; views shared by its accessors (e.g. interleaved) copied once); an accessor whose data isn't here (e.g. 
+        // its buffer not loaded) shared still: within a change; n.b. sparse accessors' indices and values shared still)
+        void copy_geometry()
+        {
+            auto const mesh = *selected_mesh();
+            std::map<scene_graph::index, scene_graph::index> accessors;
+            std::map<scene_graph::index, scene_graph::index> views;
+            for (auto a : mesh_accessors(mesh))
+            {
+                scene_graph::accessor copy = iModel->accessor(a);
+                if (copy.has_buffer_view())
+                {
+                    auto existing = views.find(copy.buffer_view());
+                    if (existing == views.end() && copy.buffer_view() < iModel->buffer_view_count())
+                    {
+                        auto const& view = std::as_const(*iModel).buffer_view(copy.buffer_view());
+                        auto const& buffers = std::as_const(*iModel);
+                        if (view.buffer() < iModel->buffer_count() && view.byte_offset() + view.byte_length() <= buffers.buffer(view.buffer()).byte_length())
+                        {
+                            // (n.b. a copy of the data first: adding a view may move the buffer's; read (const) so as not to make a 
+                            // shared buffer's data its own (see scene_graph::buffer))
+                            auto const* data = static_cast<std::byte const*>(buffers.buffer(view.buffer()).data()) + view.byte_offset();
+                            std::vector<std::byte> const bytes{ data, data + view.byte_length() };
+                            existing = views.emplace(copy.buffer_view(), iModel->add_buffer_view(bytes.data(), bytes.size(), view.target(), view.byte_stride())).first;
+                        }
+                    }
+                    if (existing == views.end())
+                        continue;
+                    copy.set_buffer_view(existing->second);
+                }
+                accessors[a] = iModel->add(copy);
+            }
+            auto const remap = [&](scene_graph::index aAccessor)
+            {
+                auto const copy = accessors.find(aAccessor);
+                return copy != accessors.end() ? copy->second : aAccessor;
+            };
+            auto const remap_attributes = [&](scene_graph::attributes& aAttributes)
+            {
+                for (std::uint32_t a = 0u; a < static_cast<std::uint32_t>(scene_graph::vertex_attribute::COUNT); ++a)
+                {
+                    auto const attribute = static_cast<scene_graph::vertex_attribute>(a);
+                    if (aAttributes.has_attribute(attribute))
+                        aAttributes.set_attribute(attribute, remap(aAttributes.attribute(attribute)));
+                }
+            };
+            for (auto& primitive : iModel->mesh(mesh).primitives())
+            {
+                if (primitive.has_indices())
+                    primitive.set_indices(remap(primitive.indices()));
+                remap_attributes(primitive.attributes());
+                for (auto& target : primitive.morph_targets())
+                    remap_attributes(target);
+            }
+        }
+        // (Geometry's Make unique: the selection's mesh made its own (a copy, if other nodes use it; its materials still shared) and,
+        // with Vertices checked, its geometry too (see copy_geometry): undoably)
+        void make_mesh_unique()
+        {
+            bool const copyMesh = mesh_shared();
+            bool const copyVertices = iMakeVerticesUnique.is_checked() && geometry_shared();
+            if (!copyMesh && !copyVertices)
+                return;
+            begin_change();
+            if (copyMesh)
+                copy_mesh();
+            if (iMakeVerticesUnique.is_checked() && geometry_shared())
+                copy_geometry();
+            end_change(true);
+            update_inspector();
+        }
+        // (Make unique: enabled if it would copy anything; its Mesh check box if the mesh is shared)
+        void update_make_unique()
+        {
+            bool const meshShared = mesh_shared();
+            bool const geometryShared = geometry_shared();
+            iMakeVerticesUnique.enable(geometryShared);
+            iMakeMeshUnique.enable(meshShared || (geometryShared && iMakeVerticesUnique.is_checked()));
+            iMakeUniqueMesh.enable(meshShared);
+            iMakeUnique.enable(!shared_materials().empty() || (meshShared && iMakeUniqueMesh.is_checked()));
+        }
+        // (the selection's mesh's materials made its own: a copy of each that other meshes use too, its elements given the copies 
+        // (elements sharing one sharing its copy); with Mesh checked, first the mesh made the selection's own (a copy, if other 
+        // nodes use it; its geometry (accessors) shared): undoably)
+        void make_materials_unique()
+        {
+            if (!selected_mesh())
+                return;
+            bool const copyMesh = iMakeUniqueMesh.is_checked() && mesh_shared();
+            if (!copyMesh && shared_materials().empty())
+                return;
+            begin_change();
+            if (copyMesh)
+                copy_mesh();
+            auto const mesh = selected_mesh();
+            auto const shared = shared_materials();
+            std::map<scene_graph::index, scene_graph::index> copies;
+            for (auto original : shared)
+            {
+                scene_graph::material copy = iModel->material(original);
+                copy.set_name((copy.name().has_value() ? copy.name().value().to_std_string() : "Material " + std::to_string(original)) + " (unique)");
+                auto const index = iModel->add_material(color::White);
+                iModel->material(index) = copy;
+                copies[original] = index;
+            }
+            for (auto& primitive : iModel->mesh(*mesh).primitives())
+                if (auto const copy = copies.find(primitive.material()); copy != copies.end())
+                    primitive.set_material(copy->second);
+            end_change(true);
+            update_inspector();
+        }
+        // the material slots' rows: made again if the selection's mesh (or its number of elements) changed; then their materials 
+        // (n.b. while iUpdatingInspector: their buttons and lists set, not changed)
+        void update_material_slots()
+        {
+            auto const mesh = selected_mesh();
+            std::optional<std::pair<node_index, scene_graph::index>> slotsMesh;
+            std::uint32_t elements = 0u;
+            if (mesh)
+            {
+                slotsMesh.emplace(*iSelection, *mesh);
+                elements = iModel->mesh(*mesh).primitive_count();
+            }
+            if (slotsMesh != iSlotsMesh || elements != iSlotButtons.size())
+            {
+                iSlotSink.clear();
+                iHoveredSlot = std::nullopt;
+                iSlotButtons.clear();
+                iSlotMaterials.clear();
+                iMaterialSlots.remove_all();
+                iMaterialSlots.set_dimensions(elements + 1u, 2u);
+                iSlotsMesh = slotsMesh;
+                iSlotNames.clear();
+                // (the current element: the first with a material)
+                iSlot = 0u;
+                iAllSlots = false;
+                for (std::uint32_t e = 0u; e < elements; ++e)
+                    if (iModel->mesh(*mesh).primitive(e).has_material())
+                    {
+                        iSlot = e;
+                        break;
+                    }
+                // (the rows: first all elements' (e AllSlots), then each element's)
+                for (std::uint32_t row = 0u; row < (elements > 0u ? elements + 1u : 0u); ++row)
+                {
+                    std::uint32_t const e = row == 0u ? AllSlots : row - 1u;
+                    auto& button = *iSlotButtons.emplace_back(std::make_unique<radio_button>(iMaterialSlots, 
+                        e == AllSlots ? string{ "All elements"_t } : string{ "Element " + std::to_string(e) }));
+                    auto& list = *iSlotMaterials.emplace_back(std::make_unique<drop_list>(iMaterialSlots));
+                    button.set_focus_policy(focus_policy::NoFocus);
+                    list.set_size_policy(size_constraint::Expanding, size_constraint::Minimum);
+                    iSlotSink += button.On([this, e]()
+                    {
+                        if (iUpdatingInspector)
+                            return;
+                        iAllSlots = e == AllSlots;
+                        if (e != AllSlots)
+                            iSlot = e;
+                        iUpdatingInspector = true;
+                        update_material_inspector();
+                        iUpdatingInspector = false;
+                    });
+                    iSlotSink += button.MouseEntered([this, e](point const&)
+                    {
+                        iHoveredSlot = e;
+                        iViewport.update();
+                    });
+                    iSlotSink += button.MouseLeft([this, e]()
+                    {
+                        if (iHoveredSlot == e)
+                            iHoveredSlot = std::nullopt;
+                        iViewport.update();
+                    });
+                    iSlotSink += list.SelectionChanged([this, e](optional_item_model_index const& aSelection)
+                    {
+                        // (n.b. all elements': "(several)", its last item, assigns nothing)
+                        if (iUpdatingInspector || !aSelection || aSelection->row() >= iSlotNames.size())
+                            return;
+                        assign_material(e == AllSlots ? std::optional<std::uint32_t>{} : std::optional<std::uint32_t>{ e }, 
+                            aSelection->row() == 0u ? scene_graph::invalid_index : static_cast<scene_graph::index>(aSelection->row() - 1u));
+                    });
+                }
+            }
+            if (!mesh)
+                return;
+            std::vector<std::string> names{ string{ "(none)"_t }.to_std_string() };
+            for (scene_graph::index m = 0u; m < iModel->material_count(); ++m)
+                names.push_back(iModel->material(m).name().has_value() ? iModel->material(m).name().value().to_std_string() : "Material " + std::to_string(m));
+            if (names != iSlotNames)
+            {
+                iSlotNames = names;
+                for (auto& list : iSlotMaterials)
+                {
+                    list->model().clear();
+                    for (std::uint32_t row = 0u; row < names.size(); ++row)
+                        list->model().insert_item(item_model_index{ row }, string{ names[row] });
+                    if (list == iSlotMaterials[0])
+                        list->model().insert_item(item_model_index{ static_cast<std::uint32_t>(names.size()) }, string{ "(several)"_t });
+                }
+            }
+            // (an element's list's row: its material's (or "(none)"'s))
+            auto const material_row = [&](std::uint32_t aElement) -> std::uint32_t
+            {
+                auto const& primitive = iModel->mesh(*mesh).primitive(aElement);
+                return primitive.has_material() && primitive.material() < iModel->material_count() ? 
+                    static_cast<std::uint32_t>(primitive.material()) + 1u : 0u;
+            };
+            for (std::uint32_t r = 0u; r < iSlotButtons.size(); ++r)
+            {
+                bool const on = r == 0u ? iAllSlots : !iAllSlots && r - 1u == iSlot;
+                if (on && !iSlotButtons[r]->is_on())
+                    iSlotButtons[r]->set_on();
+                std::uint32_t row = 0u;
+                if (r == 0u)
+                {
+                    row = material_row(0u);
+                    for (std::uint32_t e = 1u; e < elements; ++e)
+                        if (material_row(e) != row)
+                            row = static_cast<std::uint32_t>(names.size()); // ("(several)")
+                }
+                else
+                    row = material_row(r - 1u);
+                auto& list = *iSlotMaterials[r];
+                if (!list.has_selection() || list.selection().row() != row)
+                {
+                    list.selection_model().set_current_index(list.presentation_model().from_item_model_index(item_model_index{ row }));
+                    list.accept_selection();
+                }
+            }
         }
         // (a material changed: not structural (no rebuild, a copy of the scene or the hierarchy made again), so quick enough to show 
         // as a colour dialog's selection changes: the displayed scene (a copy, if it has models) given it, and the viewport's entities 
@@ -3155,11 +3757,23 @@ namespace neogfx::DesignStudio
         // (n.b. while iUpdatingInspector: its boxes set, not changed)
         void update_material_inspector()
         {
+            update_material_slots();
+            iMaterial.show(selected_mesh().has_value());
+            update_make_unique();
+            // (the current element's material's factors: none (disabled) if it has none)
             auto const material = selected_material();
+            for (i_widget* factor : std::initializer_list<i_widget*>{ &iMaterialName, &iBaseColorLabel, &iBaseColor, &iMetallicLabel, &iMetallic, 
+                &iRoughnessLabel, &iRoughness, &iEmissiveLabel, &iEmissive, &iDoubleSidedLabel, &iDoubleSided })
+                factor->enable(material.has_value());
+            std::string const element = iAllSlots ? string{ "All elements"_t }.to_std_string() : "Element " + std::to_string(iSlot);
             if (!material)
+            {
+                iMaterialName.set_text(string{ element + ": " + string{ "(none)"_t }.to_std_string() });
                 return;
+            }
             auto const& m = iModel->material(*material);
-            iMaterialName.set_text(string{ "Material: " + (m.name().has_value() ? m.name().value().to_std_string() : std::to_string(*material)) });
+            iMaterialName.set_text(string{ element + ": " + (selected_materials().size() > 1u ? string{ "(several)"_t }.to_std_string() :
+                m.name().has_value() ? m.name().value().to_std_string() : "Material " + std::to_string(*material)) });
             auto const& base = m.pbr_metallic_roughness().base_color_factor();
             iBaseColor.set_color(color::from_linear(linear_color{ vec4{ base[0], base[1], base[2], 1.0 } }).with_alpha(std::clamp(base[3], 0.0, 1.0)));
             iMetallic.set_value(m.pbr_metallic_roughness().metallic_factor(), false);
@@ -3169,14 +3783,13 @@ namespace neogfx::DesignStudio
             iDoubleSided.set_checked(m.double_sided());
         }
         // the Toolbox (with an IDE, while this is the active editor (its panels are shown)): the brushes in brush mode, else the 
-        // selection's material (if it has one), else (neither shown) the IDE's own (see main_window_ex::update_scene_toolbox)
+        // IDE's own (see main_window_ex::update_scene_toolbox)
         void update_toolbox()
         {
             auto const ide = scene_editor_ide();
             if (!ide || !iHierarchy.visible())
                 return;
             iBrushes.show(brush_mode());
-            iMaterial.show(!brush_mode() && selected_material().has_value());
             ide->update_scene_toolbox();
         }
         // (the transformation boxes, as a gizmo is dragged)
@@ -3393,27 +4006,14 @@ namespace neogfx::DesignStudio
             auto const handle = gizmo_handle_at(aPosition);
             if (handle >= 0)
             {
-                // (Alt: the selection duplicated where it is, and the copies (now the selection) dragged: one change, undone at once)
-                bool const clone = (aModifiers & key_modifier::ALT) != key_modifier::None;
-                if (clone)
-                {
-                    begin_change();
-                    duplicate(false);
-                    if (!iSelection)
-                        return;
-                }
+                // (Alt, or clone mode (the Duplicate button): the selection cloned (see clone_selection) once the handle is dragged (a
+                // click clones nothing), and the copies (then the selection) dragged: one change, undone at once)
+                bool const clone = (aModifiers & key_modifier::ALT) != key_modifier::None || iDuplicate.is_checked();
                 auto const g = *gizmo();
                 drag d;
                 d.clone = clone;
-                d.changed = clone;
                 d.axis = handle;
-                d.start = scene_editing::node_trs(iModel->node(*iSelection));
-                for (auto n : iSelected)
-                {
-                    d.starts.push_back(scene_editing::node_trs(iModel->node(n)));
-                    auto const world = world_of(n);
-                    d.startPositions.push_back(world ? scene_editing::translation_of(*world) : vec3{});
-                }
+                capture_starts(d);
                 d.origin = g.first;
                 d.direction = g.second[handle];
                 d.startMouse = aPosition;
@@ -3453,12 +4053,15 @@ namespace neogfx::DesignStudio
             if (!iDrag || !iSelection)
                 return;
             auto& d = *iDrag;
-            // (a clone's click (Alt+click) not a drag, unless the mouse moves more than a little)
+            // (a clone's click (Alt+click) not a drag (and no copies made), unless the mouse moves more than a little)
             if (d.clone && !d.moved)
             {
                 if ((aPosition - d.startMouse).magnitude() < 4.0_dip)
                     return;
                 d.moved = true;
+                clone_selection(d);
+                if (!iSelection)
+                    return;
             }
             auto trs = d.start;
             // (the rest of the selection's: from their starts)
@@ -3557,48 +4160,32 @@ namespace neogfx::DesignStudio
             if (!iDrag)
                 return;
             bool const changed = iDrag->changed;
-            if (iDrag->clone && !iDrag->moved)
-                put_beside(*iDrag);
             iDrag = std::nullopt;
             if (changed)
                 end_change(false);
         }
-        // (Alt+click: the copies beside the originals along the handle's axis, as far as the selection is long along it (or a grid
-        // square, or a metre))
-        void put_beside(drag const& aDrag)
+        // (a drag's starts: the primary's transformation, and the selection's (local and world positions))
+        void capture_starts(drag& aDrag) const
         {
-            scalar extent = 0.0;
-            if (auto const bounds = selection_bounds())
+            aDrag.start = scene_editing::node_trs(iModel->node(*iSelection));
+            aDrag.starts.clear();
+            aDrag.startPositions.clear();
+            for (auto n : iSelected)
             {
-                std::optional<std::pair<scalar, scalar>> range;
-                for (int corner = 0; corner < 8; ++corner)
-                {
-                    vec3 const cornerPoint{ (corner & 1) ? bounds->second.x : bounds->first.x, (corner & 2) ? bounds->second.y : bounds->first.y,
-                        (corner & 4) ? bounds->second.z : bounds->first.z };
-                    auto const along = cornerPoint.dot(aDrag.direction);
-                    range = range ? std::make_pair(std::min(range->first, along), std::max(range->second, along)) : std::make_pair(along, along);
-                }
-                extent = range->second - range->first;
+                aDrag.starts.push_back(scene_editing::node_trs(iModel->node(n)));
+                auto const world = world_of(n);
+                aDrag.startPositions.push_back(world ? scene_editing::translation_of(*world) : vec3{});
             }
-            if (extent < 1e-6)
-                extent = std::max(grid(), 1.0);
-            auto const offset = aDrag.direction * extent;
-            // (n.b. the nodes whose ancestors are selected move with them)
-            auto const roots = selection_roots();
-            for (std::size_t i = 0u; i < iSelected.size() && i < aDrag.starts.size(); ++i)
-            {
-                auto const node = iSelected[i];
-                if (std::find(roots.begin(), roots.end(), node) == roots.end())
-                    continue;
-                auto const parent = parent_of(node);
-                auto const parentWorld = parent ? world_of(*parent) : std::nullopt;
-                auto const inverseParent = parentWorld ? scene_editing::inverse(*parentWorld) : std::nullopt;
-                auto const worldPosition = aDrag.startPositions[i] + offset;
-                auto trs = aDrag.starts[i];
-                trs.translation = inverseParent ? scene_editing::transform_point(*inverseParent, worldPosition) : worldPosition;
-                iModel->node(node).set_trs(trs);
-            }
-            update_inspector_transform();
+        }
+        // (a clone's drag begun: the selection duplicated where it is (the copies the selection) as the 
+        // drag's change begins, and the drag's starts the copies')
+        void clone_selection(drag& aDrag)
+        {
+            begin_change();
+            aDrag.changed = true;
+            duplicate(false);
+            if (iSelection)
+                capture_starts(aDrag);
         }
         bool key(key_code_e aKey, key_modifier aModifiers)
         {
@@ -3770,6 +4357,24 @@ namespace neogfx::DesignStudio
                         world_line(corners[edge[0]], corners[edge[1]], pen{ selectionColor, 2.0 });
                 }
             }
+            // the hovered material slot's element's faces (their edges), as Unreal Engine's highlight of a mesh's section
+            if (iHoveredSlot && iSelection && *iSelection < world.size() && world[*iSelection])
+                if (auto const mesh = selected_mesh(); mesh && (*iHoveredSlot == AllSlots || *iHoveredSlot < iModel->mesh(*mesh).primitive_count()))
+                for (std::uint32_t e = 0u; e < iModel->mesh(*mesh).primitive_count(); ++e)
+                {
+                    if (*iHoveredSlot != AllSlots && e != *iHoveredSlot)
+                        continue;
+                    game::mesh faces;
+                    if (scene_graph::to_ecs_mesh(*iModel, iModel->mesh(*mesh).primitive(e), faces) && faces.faces.size() <= 5000u)
+                    {
+                        pen const highlight{ color::Yellow, 1.5 };
+                        auto const vertex = [&](std::uint32_t aIndex) { return scene_editing::transform_point(*world[*iSelection], faces.vertices[aIndex].as<scalar>()); };
+                        for (auto const& face : faces.faces)
+                            if (face[0] < faces.vertices.size() && face[1] < faces.vertices.size() && face[2] < faces.vertices.size())
+                                for (int edge = 0; edge < 3; ++edge)
+                                    world_line(vertex(face[edge]), vertex(face[(edge + 1) % 3]), highlight);
+                    }
+                }
             // the gizmo
             if (auto const g = gizmo())
             {
@@ -3831,9 +4436,54 @@ namespace neogfx::DesignStudio
         widget<> iBrushes;                  ///< (the brush shapes: in the IDE's Toolbox (see i_ide::scene_toolbox_layout))
         grid_layout iBrushesLayout;
         std::vector<std::unique_ptr<push_button>> iBrushButtons;
+        std::vector<std::pair<texture, texture>> iBrushIcons;   ///< (the brushes' icons: plain and glowing (see brush_icons))
+        static inline color const BrushGlowColor{ 0xFF, 0xCC, 0x80 };   ///< (the brush icons' colour)
         scene_template_detail::brush_shape iBrushShape = scene_template_detail::brush_shape::Box;
-        widget<> iMaterial;                 ///< (the selection's material: in the IDE's Toolbox (see update_toolbox))
-        vertical_layout iMaterialLayout;
+        // (the last material edit (its material and factor) and the undo it began: see edit_material)
+        std::optional<std::pair<scene_graph::index, int>> iLastMaterialEdit;
+        std::size_t iLastMaterialEditUndo = 0u;
+        std::uint64_t iLastMaterialEditChange = 0u;
+        std::uint64_t iChanges = 0u; ///< (changes begun: see begin_change)
+        std::string iCameraPerspective; ///< (the perspective the camera is in: see apply_perspective)
+        horizontal_layout iNameRow;
+        label iNameLabel;
+        line_edit iName;
+        // (the inspector's tree, under the name: geometry (its transformation), lighting, physics and components)
+        inspector_node iGeometry;
+        horizontal_layout iMakeMeshUniqueRow;
+        push_button iMakeMeshUnique;        ///< (the selection's mesh, if other nodes use it, copied for it: see make_mesh_unique)
+        check_box iMakeVerticesUnique;      ///< (checked: its geometry (vertex data) too, if other meshes use it, copied for it)
+        inspector_node iTransformation;
+        label iTranslationLabel;
+        horizontal_layout iTranslationRow;
+        std::array<inspector_spin_box, 3> iTranslation;
+        label iRotationLabel;
+        horizontal_layout iRotationRow;
+        std::array<inspector_spin_box, 3> iRotation;
+        label iScaleLabel;
+        horizontal_layout iScaleRow;
+        std::array<inspector_spin_box, 3> iScale;
+        // (the transformation boxes' values as last shown or changed: a locked box's step is the change since)
+        std::array<std::array<double, 3>, 3> iShownTransform = {};
+        inspector_node iMaterial;           ///< (the selection's mesh's materials (shown if it has a mesh): see update_material_inspector)
+        // (as Unreal Engine's material slots: a row for each element (primitive) of the selection's mesh: its radio button ("Element n": 
+        // on, the current element, whose material's factors are shown and edited (see selected_materials); hovered, its faces are 
+        // highlighted in the view) and its material (a drop list: choosing another assigns it); see update_material_slots; first, a row
+        // for all of them ("All elements": on, their materials' factors edited together; its list: their material if they share one, 
+        // else "(several)"; choosing one assigns it to all of them))
+        grid_layout iMaterialSlots;
+        std::vector<std::unique_ptr<radio_button>> iSlotButtons;
+        std::vector<std::unique_ptr<drop_list>> iSlotMaterials;
+        sink iSlotSink;
+        std::optional<std::pair<node_index, scene_graph::index>> iSlotsMesh;    ///< (the node and mesh the rows are for)
+        std::vector<std::string> iSlotNames;                                    ///< (the drop lists' items: "(none)" then the materials)
+        std::uint32_t iSlot = 0u;
+        bool iAllSlots = false;
+        static constexpr std::uint32_t AllSlots = std::numeric_limits<std::uint32_t>::max();  ///< (iHoveredSlot: the "All elements" row)
+        std::optional<std::uint32_t> iHoveredSlot;
+        horizontal_layout iMakeUniqueRow;
+        push_button iMakeUnique;            ///< (the mesh's materials that other meshes use too copied for it: see make_materials_unique)
+        check_box iMakeUniqueMesh;          ///< (checked: the mesh too, if other nodes use it, copied for the selection first)
         label iMaterialName;
         grid_layout iMaterialGrid;          ///< (two columns: the factors' names and their controls)
         label iBaseColorLabel;
@@ -3846,33 +4496,15 @@ namespace neogfx::DesignStudio
         color_widget iEmissive;
         label iDoubleSidedLabel;
         check_box iDoubleSided;
-        // (the last material edit (its material and factor) and the undo it began: see edit_material)
-        std::optional<std::pair<scene_graph::index, int>> iLastMaterialEdit;
-        std::size_t iLastMaterialEditUndo = 0u;
-        std::uint64_t iLastMaterialEditChange = 0u;
-        std::uint64_t iChanges = 0u; ///< (changes begun: see begin_change)
-        std::string iCameraPerspective; ///< (the perspective the camera is in: see apply_perspective)
-        horizontal_layout iNameRow;
-        label iNameLabel;
-        line_edit iName;
-        label iTranslationLabel;
-        horizontal_layout iTranslationRow;
-        std::array<inspector_spin_box, 3> iTranslation;
-        label iRotationLabel;
-        horizontal_layout iRotationRow;
-        std::array<inspector_spin_box, 3> iRotation;
-        label iScaleLabel;
-        horizontal_layout iScaleRow;
-        std::array<inspector_spin_box, 3> iScale;
-        // (the transformation boxes' values as last shown or changed: a locked box's step is the change since)
-        std::array<std::array<double, 3>, 3> iShownTransform = {};
+        inspector_node iLighting;
         horizontal_layout iLightRow;
         label iLightLabel;
         double_spin_box iLightIntensity;
+        inspector_node iPhysics;
         group_box iColliderGroup;
         check_box iColliderMesh;    ///< (the node's "collider" component: its mesh, else its descendants' (e.g. a model's))
         check_box iColliderModel;   ///< (a model's own colliders: its "model" component's "colliders")
-        label iComponentsLabel;
+        inspector_node iComponentsNode;
         text_edit iComponents;
         push_button iApplyComponents;
         neogfx::action iSave;

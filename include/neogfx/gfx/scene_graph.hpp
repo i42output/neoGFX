@@ -22,6 +22,7 @@
 #include <neogfx/neogfx.hpp>
 
 #include <vector>
+#include <memory>
 #include <array>
 #include <optional>
 #include <numbers>
@@ -77,22 +78,29 @@ namespace neogfx
             optional_string iName;
         };
 
+        // (n.b. copies of a buffer share its data until one of them is changed (copy on write), so that copies of a scene graph (e.g. 
+        // those an editor keeps to undo changes) are cheap: its non-const data() and bytes() make its data its own first)
         class buffer : public named<i_buffer>
         {
         public:
             using i_buffer::data;
         public:
             optional_string const& uri() const final { return iUri; }
-            std::size_t byte_length() const final { return iData.size(); }
-            void const* data() const final { return iData.data(); }
-            void* data() final { return iData.data(); }
+            std::size_t byte_length() const final { return iData->size(); }
+            void const* data() const final { return iData->data(); }
+            void* data() final { return bytes().data(); }
         public:
             void set_uri(std::optional<std::string> const& aUri) { iUri = to_optional_string(aUri); }
-            std::vector<std::byte> const& bytes() const { return iData; }
-            std::vector<std::byte>& bytes() { return iData; }
+            std::vector<std::byte> const& bytes() const { return *iData; }
+            std::vector<std::byte>& bytes()
+            {
+                if (iData.use_count() > 1)
+                    iData = std::make_shared<std::vector<std::byte>>(*iData);
+                return *iData;
+            }
         private:
             optional_string iUri;
-            std::vector<std::byte> iData;
+            std::shared_ptr<std::vector<std::byte>> iData = std::make_shared<std::vector<std::byte>>();
         };
 
         class buffer_view : public named<i_buffer_view>
