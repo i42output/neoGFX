@@ -425,6 +425,14 @@ namespace neogfx::game
         update();
     }
 
+    void scene_graph_canvas::set_hidden_nodes(std::vector<bool> aHidden)
+    {
+        if (iHiddenNodes == aHidden)
+            return;
+        iHiddenNodes = std::move(aHidden);
+        update();
+    }
+
     void scene_graph_canvas::nodes_added(std::uint64_t aRevision)
     {
         // (a build due anyway: it will make them)
@@ -1187,7 +1195,7 @@ namespace neogfx::game
             for (auto& e : iEntities)
             {
                 auto& renderer = renderers.entity_record_no_lock(e.entity);
-                bool const visible = world[e.node].has_value();
+                bool const visible = world[e.node].has_value() && !(e.node < iHiddenNodes.size() && iHiddenNodes[e.node]);
                 if (renderer.render != visible)
                 {
                     renderer.render = visible;
@@ -1223,7 +1231,7 @@ namespace neogfx::game
             for (auto const& e : iGlowEntities)
             {
                 auto& renderer = renderers.entity_record_no_lock(e.entity);
-                bool const visible = world[e.node].has_value();
+                bool const visible = world[e.node].has_value() && !(e.node < iHiddenNodes.size() && iHiddenNodes[e.node]);
                 if (renderer.render != visible)
                 {
                     renderer.render = visible;

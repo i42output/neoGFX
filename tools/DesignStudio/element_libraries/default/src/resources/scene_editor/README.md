@@ -30,23 +30,31 @@ same way at 12 dip:
 | `wheel_locked.svg` | locked: the wheel and step buttons change every locked box of the row | amber (#FFCA28) |
 | `wheel_unlocked.svg` | unlocked: the wheel scrolls the inspector | blue grey (#90A4AE) |
 
-The brush shapes (the Toolbox shows them while a scene editor is in brush mode), drawn as solid shapes: each brush's own
-triangles (`scene_template_detail::brush_triangles`, at a new brush's proportions) seen from above and to one side, lit from
-above left, in the brush's orange (#FFCC80):
+The brush shapes (the Toolbox shows them while a scene editor is in brush mode), rendered as solid shapes in the brush's orange 
+(#FFCC80): each brush's own triangles (`scene_template_detail::brush_triangles`, at its new size's proportions) seen from above 
+and to one side, lit from above left, smooth shaded, depth buffered and supersampled, as 128 pixel PNGs loaded at a DPI scale of 
+4 (32 dip). The walls (wall, doorway, window and corner) are drawn to the same scale, so that they show as the same height.
 
 | Icon | Shape |
 |---|---|
-| `brush_box.svg` | Box |
-| `brush_wedge.svg` | Wedge (a triangular prism: a ramp) |
-| `brush_cylinder.svg` | Cylinder |
-| `brush_cone.svg` | Cone |
-| `brush_sphere.svg` | Sphere |
-| `brush_capsule.svg` | Capsule |
-| `brush_torus.svg` | Torus |
-| `brush_pipe.svg` | Pipe (a hollow cylinder) |
-| `brush_arch.svg` | Arch |
-| `brush_doorway.svg` | Doorway (a wall with a doorway) |
-| `brush_stairs.svg` | Stairs |
-| `brush_curved_stairs.svg` | Curved stairs (a quarter turn) |
-| `brush_spiral_stairs.svg` | Spiral stairs (a whole turn round a newel post) |
-| `brush_plane.svg` | Plane |
+| `brush_box.png` | Box |
+| `brush_wedge.png` | Wedge (a triangular prism: a ramp) |
+| `brush_pyramid.png` | Pyramid (a square base) |
+| `brush_prism.png` | Prism (hexagonal) |
+| `brush_cylinder.png` | Cylinder |
+| `brush_cone.png` | Cone |
+| `brush_frustum.png` | Frustum (a cone cut off half way up) |
+| `brush_sphere.png` | Sphere |
+| `brush_dome.png` | Dome (a hemisphere) |
+| `brush_capsule.png` | Capsule |
+| `brush_torus.png` | Torus |
+| `brush_pipe.png` | Pipe (a hollow cylinder) |
+| `brush_arch.png` | Arch |
+| `brush_wall.png` | Wall |
+| `brush_doorway.png` | Doorway (a wall with a doorway) |
+| `brush_window.png` | Window (a wall with a window) |
+| `brush_corner.png` | Corner (two walls meeting at a corner) |
+| `brush_stairs.png` | Stairs |
+| `brush_curved_stairs.png` | Curved stairs (a quarter turn) |
+| `brush_spiral_stairs.png` | Spiral stairs (a whole turn round a newel post) |
+| `brush_plane.png` | Plane |

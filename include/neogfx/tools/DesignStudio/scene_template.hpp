@@ -70,20 +70,28 @@ namespace neogfx::DesignStudio
         // A brush's shape: the shapes of other editors' brushes, primitives and shapes (Valve Hammer's primitives: block, wedge,
         // cylinder, spike, sphere, arch, torus; Unreal Engine's geometry brushes: box, cone, cylinder, linear, curved and spiral 
         // stairs, sphere, sheet; Unity ProBuilder's shapes: cube, stair, curved stair, prism, cylinder, plane, door, pipe, cone, arch,
-        // sphere, torus; and a capsule, as Unity's primitives). Each fits a unit box centred on its node's origin (its base at 
-        // y -0.5): the node's scale is its size.
+        // sphere, torus; and a capsule, as Unity's primitives; and a pyramid, a (hexagonal) prism, a frustum, a dome, and walls: a 
+        // wall, a doorway, a window and a corner, of the same height and thickness). Each fits a unit box centred on its node's origin (its base at y -0.5): the node's scale is its size. (n.b. 
+        // in the order of brush_shapes)
         enum class brush_shape
         {
             Box,
             Wedge,
+            Pyramid,
+            Prism,
             Cylinder,
             Cone,
+            Frustum,
             Sphere,
+            Dome,
             Capsule,
             Torus,
             Pipe,
             Arch,
+            Wall,
             Doorway,
+            Window,
+            Corner,
             Stairs,
             CurvedStairs,
             SpiralStairs,
@@ -99,20 +107,27 @@ namespace neogfx::DesignStudio
             bool convex;        ///< (its collider its convex hull, else its triangles (for a brush, as it doesn't move))
         };
 
-        inline std::array<brush_shape_info, 14> const& brush_shapes()
+        inline std::array<brush_shape_info, 21> const& brush_shapes()
         {
-            static std::array<brush_shape_info, 14> const sShapes
+            static std::array<brush_shape_info, 21> const sShapes
             { {
                 { brush_shape::Box, "box", "Box", vec3{ 2.0, 2.0, 2.0 }, true },
                 { brush_shape::Wedge, "wedge", "Wedge", vec3{ 2.0, 2.0, 2.0 }, true },
+                { brush_shape::Pyramid, "pyramid", "Pyramid", vec3{ 2.0, 2.0, 2.0 }, true },
+                { brush_shape::Prism, "prism", "Prism", vec3{ 2.0, 2.0, 2.0 }, true },
                 { brush_shape::Cylinder, "cylinder", "Cylinder", vec3{ 2.0, 2.0, 2.0 }, true },
                 { brush_shape::Cone, "cone", "Cone", vec3{ 2.0, 2.0, 2.0 }, true },
+                { brush_shape::Frustum, "frustum", "Frustum", vec3{ 2.0, 2.0, 2.0 }, true },
                 { brush_shape::Sphere, "sphere", "Sphere", vec3{ 2.0, 2.0, 2.0 }, true },
+                { brush_shape::Dome, "dome", "Dome", vec3{ 2.0, 1.0, 2.0 }, true },
                 { brush_shape::Capsule, "capsule", "Capsule", vec3{ 1.0, 2.0, 1.0 }, true },
                 { brush_shape::Torus, "torus", "Torus", vec3{ 2.0, 0.5, 2.0 }, false },
                 { brush_shape::Pipe, "pipe", "Pipe", vec3{ 2.0, 2.0, 2.0 }, false },
                 { brush_shape::Arch, "arch", "Arch", vec3{ 4.0, 2.0, 1.0 }, false },
+                { brush_shape::Wall, "wall", "Wall", vec3{ 4.0, 3.0, 0.5 }, true },
                 { brush_shape::Doorway, "doorway", "Doorway", vec3{ 4.0, 3.0, 0.5 }, false },
+                { brush_shape::Window, "window", "Window", vec3{ 4.0, 3.0, 0.5 }, false },
+                { brush_shape::Corner, "corner", "Corner", vec3{ 4.0, 3.0, 4.0 }, false },
                 { brush_shape::Stairs, "stairs", "Stairs", vec3{ 2.0, 2.0, 4.0 }, false },
                 { brush_shape::CurvedStairs, "curved_stairs", "Curved Stairs", vec3{ 4.0, 2.0, 4.0 }, false },
                 { brush_shape::SpiralStairs, "spiral_stairs", "Spiral Stairs", vec3{ 4.0, 4.0, 4.0 }, false },
@@ -256,9 +271,47 @@ namespace neogfx::DesignStudio
                     g.end_part();
                 }
                 break;
+            case brush_shape::Pyramid:
+                // (a square base, its apex above its centre)
+                {
+                    vec3 const apex{ 0.0, 0.5, 0.0 };
+                    std::array<vec3, 4> const base{ vec3{ -0.5, -0.5, -0.5 }, vec3{ 0.5, -0.5, -0.5 }, vec3{ 0.5, -0.5, 0.5 }, vec3{ -0.5, -0.5, 0.5 } };
+                    g.quad(base[0], base[1], base[2], base[3]);
+                    for (std::size_t i = 0u; i < 4u; ++i)
+                        g.triangle(base[(i + 1u) % 4u], base[i], apex);
+                    g.end_part();
+                }
+                break;
+            case brush_shape::Prism:
+                // (hexagonal: flat sides)
+                g.lathe({ { 0.0, 0.5 }, { 0.5, 0.5 }, { 0.5, -0.5 }, { 0.0, -0.5 } }, { 0u, 0u, 0u }, 6u);
+                g.end_part();
+                break;
             case brush_shape::Cylinder:
                 g.lathe({ { 0.0, 0.5 }, { 0.5, 0.5 }, { 0.5, -0.5 }, { 0.0, -0.5 } }, { 0u, 1u, 0u }, segments);
                 g.end_part();
+                break;
+            case brush_shape::Frustum:
+                // (a cone cut off half way up)
+                g.lathe({ { 0.0, 0.5 }, { 0.25, 0.5 }, { 0.5, -0.5 }, { 0.0, -0.5 } }, { 0u, 1u, 0u }, segments);
+                g.end_part();
+                break;
+            case brush_shape::Dome:
+                // (a hemisphere: at its size, a metre high on a two metre base)
+                {
+                    std::vector<std::pair<scalar, scalar>> profile;
+                    std::uint32_t const rings = 8u;
+                    for (std::uint32_t r = 0u; r <= rings; ++r)
+                    {
+                        auto const v = (pi / 2.0) * r / rings;
+                        profile.emplace_back(0.5 * std::sin(v), -0.5 + std::cos(v));
+                    }
+                    profile.emplace_back(0.0, -0.5);
+                    std::vector<std::uint32_t> groups(profile.size() - 1u, 1u);
+                    groups.back() = 0u;
+                    g.lathe(profile, groups, segments);
+                    g.end_part();
+                }
                 break;
             case brush_shape::Cone:
                 g.lathe({ { 0.0, 0.5 }, { 0.5, -0.5 }, { 0.0, -0.5 } }, { 1u, 0u }, segments);
@@ -325,10 +378,28 @@ namespace neogfx::DesignStudio
                     g.end_part();
                 }
                 break;
+            case brush_shape::Wall:
+                // (a box: at its size, a wall as high and thick as the doorway, window and corner)
+                g.extrude_cells({ -0.5, 0.5 }, { -0.5, 0.5 }, [](std::size_t, std::size_t) { return true; }, 
+                    [](scalar u, scalar v, scalar t) { return vec3{ u, v, t }; });
+                g.end_part();
+                break;
             case brush_shape::Doorway:
                 // (a wall with a doorway half its width wide and three quarters of its height high)
                 g.extrude_cells({ -0.5, -0.25, 0.25, 0.5 }, { -0.5, 0.25, 0.5 }, [](std::size_t i, std::size_t j) { return !(i == 1u && j == 0u); },
                     [](scalar u, scalar v, scalar t) { return vec3{ u, v, t }; });
+                g.end_part();
+                break;
+            case brush_shape::Window:
+                // (a wall with a window half its width wide and half its height high, its sill two fifths of its height up)
+                g.extrude_cells({ -0.5, -0.25, 0.25, 0.5 }, { -0.5, -0.1, 0.4, 0.5 }, [](std::size_t i, std::size_t j) { return !(i == 1u && j == 1u); },
+                    [](scalar u, scalar v, scalar t) { return vec3{ u, v, t }; });
+                g.end_part();
+                break;
+            case brush_shape::Corner:
+                // (two walls meeting at a corner (-x, +z), each an eighth of its width thick)
+                g.extrude_cells({ -0.5, -0.375, 0.5 }, { -0.5, 0.375, 0.5 }, [](std::size_t i, std::size_t j) { return i == 0u || j == 1u; },
+                    [](scalar u, scalar v, scalar t) { return vec3{ u, t, v }; });
                 g.end_part();
                 break;
             case brush_shape::Stairs:

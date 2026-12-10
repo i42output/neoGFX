@@ -1756,7 +1756,71 @@ namespace neogfx::DesignStudio
         bool iUpdatingClickFocus = false;   ///< (update_click_focus calls itself for the clicked widget's ancestors)
         typedef scene_graph::index node_index;
         typedef basic_item_tree_model<node_index> hierarchy_model;
-        typedef basic_item_presentation_model<hierarchy_model> hierarchy_presentation_model;
+        // the hierarchy: column 0 the nodes' names, column 1 their visibility toggles (an eye, open or not: see Hidden) and column 2 their
+        // lock toggles (a padlock, shut or not: see Locked)
+        class hierarchy_presentation_model : public basic_item_presentation_model<hierarchy_model>
+        {
+        public:
+            std::function<bool(node_index)> Hidden;
+            std::function<bool(node_index)> Locked;
+        public:
+            optional_size cell_image_size(item_presentation_model_index const& aIndex) const override
+            {
+                if (aIndex.column() == 1u || aIndex.column() == 2u)
+                    return size{ 16.0_dip, 16.0_dip };
+                return basic_item_presentation_model<hierarchy_model>::cell_image_size(aIndex);
+            }
+            optional_texture cell_image(item_presentation_model_index const& aIndex) const override
+            {
+                if ((aIndex.column() != 1u || !Hidden) && (aIndex.column() != 2u || !Locked))
+                    return {};
+                auto const node = item_model().item(to_item_model_index(aIndex));
+                bool const on = aIndex.column() == 1u ? Hidden(node) : Locked(node);
+                auto& icon = iIcons[(aIndex.column() - 1u) * 2u + (on ? 1u : 0u)];
+                if (!icon)
+                {
+                    static char const* const sIcons[] = { "visible", "hidden", "unlocked", "locked" };
+                    icon.emplace(neogfx::image{ string{ std::string{ ":/neogfx/DesignStudio/default_nel/resources/scene_editor/" } + 
+                        sIcons[(aIndex.column() - 1u) * 2u + (on ? 1u : 0u)] + ".svg" } });
+                }
+                return *icon;
+            }
+        private:
+            mutable std::array<std::optional<texture>, 4> iIcons;  ///< (visible, hidden, unlocked, locked)
+        };
+        // the hierarchy's view: a click on a row's visibility or lock toggle (column 1 or 2) is the toggle's (see OnToggleClicked), not a 
+        // selection
+        class hierarchy_view : public tree_view
+        {
+        public:
+            using tree_view::tree_view;
+        public:
+            std::function<void(item_presentation_model_index const&)> OnToggleClicked;
+        protected:
+            void mouse_button_clicked(mouse_button aButton, const point& aPosition, key_modifier aKeyModifier) override
+            {
+                if (toggle_clicked(aButton, aPosition))
+                    return;
+                tree_view::mouse_button_clicked(aButton, aPosition, aKeyModifier);
+            }
+            void mouse_button_double_clicked(mouse_button aButton, const point& aPosition, key_modifier aKeyModifier) override
+            {
+                if (toggle_clicked(aButton, aPosition))
+                    return;
+                tree_view::mouse_button_double_clicked(aButton, aPosition, aKeyModifier);
+            }
+        private:
+            bool toggle_clicked(mouse_button aButton, const point& aPosition)
+            {
+                if (aButton != mouse_button::Left || !OnToggleClicked)
+                    return false;
+                auto const item = item_at(aPosition, false);
+                if (!item || (item->column() != 1u && item->column() != 2u))
+                    return false;
+                OnToggleClicked(*item);
+                return true;
+            }
+        };
         static constexpr std::size_t MaxUndo = 100u;
     public:
         enum class tool { Select, Move, Rotate, Scale };
@@ -1787,7 +1851,7 @@ namespace neogfx::DesignStudio
             iInspector{ panel_layout(iSplitter, &i_ide::scene_properties_layout) },
             iInspectorLayout{ iInspector },
             iBrushes{ panel_layout(iSplitter, &i_ide::scene_toolbox_layout) },
-            iBrushesLayout{ iBrushes, 5u, 3u, alignment::Left | alignment::Top },
+            iBrushesLayout{ iBrushes, 7u, 3u, alignment::Left | alignment::Top },
             iNameRow{ iInspectorLayout },
             iNameLabel{ iNameRow, "Name"_t },
             iName{ iNameRow },
@@ -2041,7 +2105,7 @@ namespace neogfx::DesignStudio
         {
             return iAddBrush.is_checked();
         }
-        // (the chosen brush's button checked, its icon and name glowing)
+        // (the chosen brush's button checked, its icon glowing and its name bold and glowing)
         void choose_brush(scene_template_detail::brush_shape aShape)
         {
             iBrushShape = aShape;
@@ -2052,11 +2116,51 @@ namespace neogfx::DesignStudio
                 button.set_checked(chosen);
                 if (i < iBrushIcons.size())
                     button.set_image(chosen ? iBrushIcons[i].second : iBrushIcons[i].first);
-                auto& text = button.label().text_widget();
-                if (chosen)
-                    text.set_text_format(text_format{ text.text_color(), text_effect{ text_effect_type::Glow, BrushGlowColor, 4.0_dip } });
-                else
-                    text.set_text_format(optional_text_format{});
+                brush_label_look(button, chosen);
+            }
+        }
+        // (a brush's name: bold and glowing if chosen, else not (but with a glow that isn't seen, so that it is the same size: see 
+        // size_brush_buttons))
+        void brush_label_look(push_button& aButton, bool aChosen)
+        {
+            auto& text = aButton.label().text_widget();
+            text.set_font(optional_font{});
+            if (aChosen)
+                text.set_font(text.font().with_style(text.font().style() | font_style::Bold));
+            text.set_text_format(text_format{ text.text_color(), 
+                text_effect{ text_effect_type::Glow, aChosen ? BrushGlowColor : BrushGlowColor.with_alpha(0.0), 4.0_dip } });
+        }
+        // (the brushes' buttons all one fixed size, so that choosing one doesn't move the others: their names wrapped to the widest 
+        // word of any of them (bold, as a chosen one's), with room for two lines (so that every row is as high, a name wrapped or not),
+        // the size the largest is when chosen; their icons at the top)
+        void size_brush_buttons()
+        {
+            if (iBrushButtons.empty())
+                return;
+            auto const& regular = iBrushButtons[0]->label().text_widget().font();
+            auto const bold = regular.with_style(regular.style() | font_style::Bold);
+            graphics_context gc{ *iBrushButtons[0], graphics_context::type::Unattached };
+            dimension longestWord = 0.0;
+            for (auto const& shape : scene_template_detail::brush_shapes())
+            {
+                std::istringstream words{ translate(string{ shape.title }).to_std_string() };
+                for (std::string word; words >> word;)
+                    longestWord = std::max(longestWord, gc.text_extent(string{ word }, bold).cx);
+            }
+            text_effect const glow{ text_effect_type::Glow, BrushGlowColor, 4.0_dip };
+            dimension const textWidth = std::ceil(longestWord + glow.outset() * 2.0 + 4.0_dip);
+            size largest;
+            for (auto& button : iBrushButtons)
+            {
+                button->label().text_widget().set_maximum_size(size{ textWidth, size::max_dimension() });
+                button->label().text_widget().set_size_hint(size_hint{ string{ "Wg\nWg" } });
+                brush_label_look(*button, true);
+                largest = largest.max(button->minimum_size());
+            }
+            for (auto& button : iBrushButtons)
+            {
+                button->set_fixed_size(largest.ceil());
+                button->layout().set_alignment(alignment::Center | alignment::Top);
             }
         }
         // (a brush's icon, plain and glowing: the same size, the glow's margin around both)
@@ -2092,7 +2196,7 @@ namespace neogfx::DesignStudio
             if (!ray)
                 return;
             std::optional<vec3> at;
-            if (auto const hit = pick_nearest(aPosition))
+            if (auto const hit = pick_nearest(aPosition, true))
             {
                 at = ray->first + ray->second.normalized() * hit->first;
                 auto const world = world_of(hit->second);
@@ -2612,7 +2716,8 @@ namespace neogfx::DesignStudio
             iBrushesLayout.set_spacing(size{ 2.0_dip });
             for (auto const& shape : scene_template_detail::brush_shapes())
             {
-                neogfx::image const icon{ string{ std::string{ ":/neogfx/DesignStudio/default_nel/resources/scene_editor/brush_" } + shape.name + ".svg" } };
+                // (its icon: rendered (128 pixels, see resources/scene_editor/README.md) at a DPI scale of 4: 32 dip)
+                neogfx::image const icon{ string{ std::string{ ":/neogfx/DesignStudio/default_nel/resources/scene_editor/brush_" } + shape.name + ".png" }, 4.0 };
                 auto& button = *iBrushButtons.emplace_back(std::make_unique<push_button>(iBrushesLayout, translate(string{ shape.title }),
                     icon, push_button_style::Toolbar));
                 button.set_checkable();
@@ -2634,6 +2739,7 @@ namespace neogfx::DesignStudio
                     iAddBrush.set_checked(true);
                 });
             }
+            size_brush_buttons();
             choose_brush(iBrushShape);
             iSink += iAddSpawn.triggered([this]() { add_marker("spawn point", "\"spawn_point\":{}"); });
             iSink += iAddLight.triggered([this]() { add_light(); });
@@ -2881,6 +2987,15 @@ namespace neogfx::DesignStudio
         {
             iHierarchy.set_minimum_size(size{ 128.0_dip, 0.0 });
             iHierarchyModel.set_column_name(0u, "Node"_t);
+            iHierarchyModel.set_column_name(1u, string{});
+            iHierarchyModel.set_column_name(2u, string{});
+            iHierarchyPresentationModel.Hidden = [this](node_index aNode) { return hidden(aNode); };
+            iHierarchyPresentationModel.Locked = [this](node_index aNode) { return locked(aNode); };
+            iHierarchy.OnToggleClicked = [this](item_presentation_model_index const& aIndex)
+            {
+                toggle_flag(iHierarchyModel.item(iHierarchyPresentationModel.to_item_model_index(aIndex)), 
+                    aIndex.column() == 1u ? HiddenInEditor : LockedInEditor);
+            };
             iHierarchyPresentationModel.set_item_model(iHierarchyModel);
             iHierarchyPresentationModel.set_column_read_only(0u);
             iHierarchy.set_presentation_model(iHierarchyPresentationModel);
@@ -3009,6 +3124,7 @@ namespace neogfx::DesignStudio
                     iDisplay = display;
                     iViewport.set_graph(std::static_pointer_cast<scene_graph::i_scene_graph>(iDisplay));
                 }
+                update_hidden();
                 return;
             }
             if (iDisplay == iModel)
@@ -3179,6 +3295,8 @@ namespace neogfx::DesignStudio
                     auto const& node = iModel->node(aNode);
                     auto const name = string{ node.name().has_value() ? node.name().value().to_std_string() : "node " + std::to_string(aNode) };
                     auto const item = iHierarchyModel.append_item(aParent, aNode, name);
+                    iHierarchyModel.insert_cell_data(item, 1u, string{});
+                    iHierarchyModel.insert_cell_data(item, 2u, string{});
                     for (auto child : node.children())
                         add(item, child);
                 };
@@ -3189,6 +3307,8 @@ namespace neogfx::DesignStudio
                     auto const& node = iModel->node(root);
                     auto const name = string{ node.name().has_value() ? node.name().value().to_std_string() : "node " + std::to_string(root) };
                     auto const item = iHierarchyModel.insert_item(iHierarchyModel.send(), root, name);
+                    iHierarchyModel.insert_cell_data(item, 1u, string{});
+                    iHierarchyModel.insert_cell_data(item, 2u, string{});
                     for (auto child : node.children())
                         add(item, child);
                 }
@@ -3237,12 +3357,14 @@ namespace neogfx::DesignStudio
                 auto const& node = iModel->node(aChild);
                 auto const name = string{ node.name().has_value() ? node.name().value().to_std_string() : "node " + std::to_string(aChild) };
                 auto const item = iHierarchyModel.append_item(aParent, aChild, name);
+                iHierarchyModel.insert_cell_data(item, 1u, string{});
+                    iHierarchyModel.insert_cell_data(item, 2u, string{});
                 for (auto child : node.children())
                     add(item, child);
             };
             auto const& node = iModel->node(aNode);
             auto const name = string{ node.name().has_value() ? node.name().value().to_std_string() : "node " + std::to_string(aNode) };
-            std::optional<i_item_model::const_iterator> item;
+            std::optional<i_item_model::iterator> item;
             if (auto const parent = parent_of(aNode))
             {
                 for (std::uint32_t row = 0u; row < iHierarchyModel.rows(); ++row)
@@ -3256,6 +3378,8 @@ namespace neogfx::DesignStudio
                 item = iHierarchyModel.insert_item(iHierarchyModel.send(), aNode, name);
             if (item)
             {
+                iHierarchyModel.insert_cell_data(*item, 1u, string{});
+                iHierarchyModel.insert_cell_data(*item, 2u, string{});
                 for (auto child : node.children())
                     add(*item, child);
                 for (std::uint32_t row = 0u; row < iHierarchyModel.rows(); ++row)
@@ -3894,7 +4018,8 @@ namespace neogfx::DesignStudio
             return {};
         }
         // (the node picked, and how far along the ray it is)
-        std::optional<std::pair<scalar, node_index>> pick_nearest(point const& aPosition) const
+        // (aLocked: locked nodes picked too (e.g. to place on), else not (as selecting))
+        std::optional<std::pair<scalar, node_index>> pick_nearest(point const& aPosition, bool aLocked = false) const
         {
             auto const ray = iViewport.ray(aPosition);
             if (!ray)
@@ -3903,7 +4028,8 @@ namespace neogfx::DesignStudio
             std::optional<std::pair<scalar, node_index>> nearest;
             for (node_index n = 0u; n < iModel->node_count() && n < world.size(); ++n)
             {
-                if (!world[n])
+                // (n.b. not a hidden one, nor a locked one unless aLocked: see toggle_flag)
+                if (!world[n] || hidden(n) || (!aLocked && locked(n)))
                     continue;
                 auto const& node = iModel->node(n);
                 std::optional<scalar> distance;
@@ -3928,6 +4054,8 @@ namespace neogfx::DesignStudio
             // (the models referred to: picking their referring nodes)
             for_each_model_mesh([&](node_index aOwner, mat44 const& aWorld, std::pair<vec3, vec3> const& aBounds)
             {
+                if (hidden(aOwner) || (!aLocked && locked(aOwner)))
+                    return;
                 auto const inverse = scene_editing::inverse(aWorld);
                 if (!inverse)
                     return;
@@ -3943,6 +4071,82 @@ namespace neogfx::DesignStudio
             return nearest;
         }
         // a node drawn (and picked) as a marker: no mesh and no children (e.g. a spawn point or a light)
+        // (the hierarchy's toggles: visibility (its eyes) and locks (its padlocks): a node hidden or locked in the editor has its 
+        // "hidden_in_editor" or "locked_in_editor" flag (a game component in its glTF extras, not its extensions: not the game's), so
+        // that it is saved with the scene, undone, and kept as nodes are renumbered; and so are its descendants (a model's too): hidden,
+        // not drawn in the view (nor picked there); locked, not picked there (but placed on: see place_brush) and with no gizmo (so not
+        // moved there), though selected and changed in the hierarchy and inspector; see update_hidden)
+        static constexpr char const* HiddenInEditor = "hidden_in_editor";
+        static constexpr char const* LockedInEditor = "locked_in_editor";
+        bool flag(node_index aNode, char const* aFlag) const
+        {
+            if (aNode >= iModel->node_count())
+                return false;
+            auto const extras = iModel->node(aNode).extras().to_std_string();
+            return game::with_scene_component(extras, aFlag, false) != extras;
+        }
+        // whether a node is hidden or locked (its own flag, or an ancestor's): of the displayed scene (a model's nodes after the scene's)
+        bool hidden(node_index aNode) const
+        {
+            return aNode < iHiddenNodes.size() && iHiddenNodes[aNode];
+        }
+        bool locked(node_index aNode) const
+        {
+            return aNode < iLockedNodes.size() && iLockedNodes[aNode];
+        }
+        // (the nodes flagged, or with a flagged ancestor)
+        std::vector<bool> flagged(char const* aFlag) const
+        {
+            auto const& display = iDisplay ? *iDisplay : *iModel;
+            std::vector<node_index> parents(display.node_count(), scene_graph::invalid_index);
+            for (node_index n = 0u; n < display.node_count(); ++n)
+                for (auto child : display.node(n).children())
+                    if (child < parents.size())
+                        parents[child] = n;
+            std::vector<std::optional<bool>> known(display.node_count());
+            std::function<bool(node_index)> is_flagged = [&](node_index aNode) -> bool
+            {
+                if (known[aNode])
+                    return *known[aNode];
+                // (n.b. a model's nodes (after the scene's) have no flags of their own)
+                known[aNode] = (aNode < iModel->node_count() && aNode < iDisplayFirst && flag(aNode, aFlag)) || 
+                    (parents[aNode] != scene_graph::invalid_index && is_flagged(parents[aNode]));
+                return *known[aNode];
+            };
+            std::vector<bool> result(display.node_count(), false);
+            for (node_index n = 0u; n < display.node_count(); ++n)
+                result[n] = is_flagged(n);
+            return result;
+        }
+        void update_hidden()
+        {
+            auto hiddenNodes = flagged(HiddenInEditor);
+            auto lockedNodes = flagged(LockedInEditor);
+            if (hiddenNodes != iHiddenNodes || lockedNodes != iLockedNodes)
+            {
+                iHiddenNodes = std::move(hiddenNodes);
+                iLockedNodes = std::move(lockedNodes);
+                iViewport.set_hidden_nodes(iHiddenNodes);
+                iHierarchy.update();
+                iViewport.update();
+            }
+        }
+        // (a toggle clicked: the node (the selection, if it is in it) and its descendants flagged, or not if it is: undoably)
+        void toggle_flag(node_index aNode, char const* aFlag)
+        {
+            if (aNode >= iModel->node_count())
+                return;
+            bool const set = !(aFlag == HiddenInEditor ? hidden(aNode) : locked(aNode));
+            std::vector<node_index> targets = selected(aNode) ? iSelected : std::vector<node_index>{ aNode };
+            begin_change();
+            for (node_index n = 0u; n < iModel->node_count(); ++n)
+                if (std::any_of(targets.begin(), targets.end(), [&](node_index aTarget) { return is_self_or_descendant(n, aTarget); }))
+                    iModel->node(n).set_extras(string{ game::with_scene_component(iModel->node(n).extras().to_std_string(), aFlag, set) });
+            end_change(false);
+            update_hidden();
+            update_actions();
+            iViewport.update();
+        }
         bool is_marker(node_index aNode) const
         {
             auto const& node = iModel->node(aNode);
@@ -3956,7 +4160,8 @@ namespace neogfx::DesignStudio
         // the gizmo: its origin and its handles' axes (world: Move along the world's; Rotate and Scale the node's own)
         std::optional<std::pair<vec3, std::array<vec3, 3>>> gizmo() const
         {
-            if (!iSelection || iTool == tool::Select)
+            // (none if any of the selection is locked: it isn't moved in the view, see toggle_flag)
+            if (!iSelection || iTool == tool::Select || std::any_of(iSelected.begin(), iSelected.end(), [&](node_index n) { return locked(n); }))
                 return {};
             auto const world = world_of(*iSelection);
             if (!world)
@@ -4278,7 +4483,7 @@ namespace neogfx::DesignStudio
             // markers: nodes without meshes (spawn points by team, lights, monster spawns, others)
             for (node_index n = 0u; n < iModel->node_count() && n < world.size(); ++n)
             {
-                if (!world[n] || !is_marker(n))
+                if (!world[n] || !is_marker(n) || hidden(n))
                     continue;
                 auto const position = scene_editing::translation_of(*world[n]);
                 auto const at = iViewport.project(position);
@@ -4429,7 +4634,9 @@ namespace neogfx::DesignStudio
         hierarchy_presentation_model iHierarchyPresentationModel;
         neogfx::toolbar iToolbar;
         splitter iSplitter;
-        tree_view iHierarchy;
+        hierarchy_view iHierarchy;
+        std::vector<bool> iHiddenNodes;     ///< (by the displayed scene's node: see update_hidden)
+        std::vector<bool> iLockedNodes;     ///< (likewise)
         scene_viewport iViewport;
         widget<> iInspector;
         vertical_layout iInspectorLayout;

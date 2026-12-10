@@ -74,6 +74,10 @@
         file: resources/scene_editor/save.svg?themable=true
         file: resources/scene_editor/tree_expanded.svg?themable=true
         file: resources/scene_editor/tree_collapsed.svg?themable=true
+        file: resources/scene_editor/visible.svg?themable=true
+        file: resources/scene_editor/hidden.svg?themable=true
+        file: resources/scene_editor/locked.svg?themable=true
+        file: resources/scene_editor/unlocked.svg?themable=true
         file: resources/scene_editor/undo.svg?themable=true
         file: resources/scene_editor/redo.svg?themable=true
         file: resources/scene_editor/revert.svg?themable=true
@@ -87,20 +91,27 @@
         file: resources/scene_editor/orbit.svg?themable=true
         file: resources/scene_editor/frame.svg?themable=true
         file: resources/scene_editor/brush.svg?themable=true
-        file: resources/scene_editor/brush_box.svg?themable=true
-        file: resources/scene_editor/brush_wedge.svg?themable=true
-        file: resources/scene_editor/brush_cylinder.svg?themable=true
-        file: resources/scene_editor/brush_cone.svg?themable=true
-        file: resources/scene_editor/brush_sphere.svg?themable=true
-        file: resources/scene_editor/brush_capsule.svg?themable=true
-        file: resources/scene_editor/brush_torus.svg?themable=true
-        file: resources/scene_editor/brush_pipe.svg?themable=true
-        file: resources/scene_editor/brush_arch.svg?themable=true
-        file: resources/scene_editor/brush_doorway.svg?themable=true
-        file: resources/scene_editor/brush_stairs.svg?themable=true
-        file: resources/scene_editor/brush_curved_stairs.svg?themable=true
-        file: resources/scene_editor/brush_spiral_stairs.svg?themable=true
-        file: resources/scene_editor/brush_plane.svg?themable=true
+        file: resources/scene_editor/brush_box.png
+        file: resources/scene_editor/brush_wedge.png
+        file: resources/scene_editor/brush_pyramid.png
+        file: resources/scene_editor/brush_prism.png
+        file: resources/scene_editor/brush_cylinder.png
+        file: resources/scene_editor/brush_cone.png
+        file: resources/scene_editor/brush_frustum.png
+        file: resources/scene_editor/brush_sphere.png
+        file: resources/scene_editor/brush_dome.png
+        file: resources/scene_editor/brush_capsule.png
+        file: resources/scene_editor/brush_torus.png
+        file: resources/scene_editor/brush_pipe.png
+        file: resources/scene_editor/brush_arch.png
+        file: resources/scene_editor/brush_wall.png
+        file: resources/scene_editor/brush_doorway.png
+        file: resources/scene_editor/brush_window.png
+        file: resources/scene_editor/brush_corner.png
+        file: resources/scene_editor/brush_stairs.png
+        file: resources/scene_editor/brush_curved_stairs.png
+        file: resources/scene_editor/brush_spiral_stairs.png
+        file: resources/scene_editor/brush_plane.png
         file: resources/scene_editor/spawn_point.svg?themable=true
         file: resources/scene_editor/light.svg?themable=true
         file: resources/scene_editor/empty.svg?themable=true
