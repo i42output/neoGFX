@@ -35,6 +35,7 @@
 #include <neogfx/gui/widget/spin_box.hpp>
 #include <neogfx/gui/widget/drop_list.hpp>
 #include <neogfx/gui/widget/label.hpp>
+#include <neogfx/gui/widget/group_box.hpp>
 #include <neogfx/gui/widget/scrollable_widget.hpp>
 #include <neogfx/gfx/i_graphics_context.hpp>
 #include <neogfx/tools/DesignStudio/poly_mesh_ops.hpp>
@@ -648,7 +649,7 @@ namespace neogfx::DesignStudio
             iLayout.set_spacing(size{ 3.0_dip });
             // (the selection)
             {
-                auto& r = row(iLayout);
+                auto& r = group(row(iLayout));
                 vertexMode = &make<radio_button>(r, "Vertex"_t);
                 edgeMode = &make<radio_button>(r, "Edge"_t);
                 faceMode = &make<radio_button>(r, "Face"_t);
@@ -657,8 +658,9 @@ namespace neogfx::DesignStudio
                 iSink += edgeMode->On([this]() { if (OnMode) OnMode(mesh_element_mode::Edge); });
                 iSink += faceMode->On([this]() { if (OnMode) OnMode(mesh_element_mode::Face); });
                 auto& r2 = row(iLayout);
-                tool(r2, "All", "select_all");
-                tool(r2, "None", "select_none");
+                auto& select = group(r2);
+                tool(select, "All", "select_all");
+                tool(select, "None", "select_none");
                 tool(r2, "Done", "done");
             }
             // ---- polygon editing ----
@@ -709,15 +711,15 @@ namespace neogfx::DesignStudio
                 subdivideSmooth = &make<check_box>(subdivide, "Smooth"_t);
             }
             {
-                auto& r = row(edit);
+                auto& r = group(row(edit));
                 tool(r, "Hard edges", "hard");
                 tool(r, "Soft edges", "soft");
             }
             // ---- deforming ----
             auto& deform = section("Deform");
             {
-                auto& r = row(deform);
-                auto& smooth = group(r);
+                auto& r = box(row(deform));
+                auto& smooth = keep(r);
                 tool(smooth, "Smooth", "smooth");
                 smoothStrength = &number(smooth, 0.0, 1.0, 0.05, 0.5);
                 smoothIterations = &number(smooth, 1.0, 100.0, 1.0, 5.0);
@@ -725,11 +727,11 @@ namespace neogfx::DesignStudio
                 smoothVolume->set_checked(true);
             }
             {
-                auto& r = row(deform);
-                auto& lattice = group(r);
+                auto& r = box(row(deform));
+                auto& lattice = keep(r);
                 tool(lattice, "Lattice", "lattice");
                 latticeResolution = &number(lattice, 2.0, 8.0, 1.0, 3.0);
-                auto& finish = group(r);
+                auto& finish = keep(r);
                 tool(finish, "Apply", "lattice_apply");
                 tool(finish, "Cancel", "lattice_cancel");
             }
@@ -751,8 +753,9 @@ namespace neogfx::DesignStudio
                 displaceSeed = &number(r, 0.0, 9999.0, 1.0, 1.0);
             }
             {
-                auto& r = row(deform);
-                auto& brush = group(r);
+                // (sculpting and its brush's settings)
+                auto& r = box(row(deform));
+                auto& brush = keep(r);
                 sculpt = &make<check_box>(brush, "Sculpt"_t);
                 sculptBrush = &make<drop_list>(brush);
                 for (auto const& name : { "Draw", "Inflate", "Smooth", "Flatten", "Pinch", "Grab" })
@@ -760,13 +763,10 @@ namespace neogfx::DesignStudio
                 select_row(*sculptBrush, 0u);
                 iSink += sculpt->Checked([this]() { if (OnTool) OnTool("sculpt_on"); });
                 iSink += sculpt->Unchecked([this]() { if (OnTool) OnTool("sculpt_off"); });
-            }
-            {
-                auto& r = row(deform);
-                auto& radius = group(r);
+                auto& radius = keep(r);
                 make<label>(radius, "Radius"_t);
                 sculptRadius = &number(radius, 0.01, 100.0, 0.05, 0.5);
-                auto& strength = group(r);
+                auto& strength = keep(r);
                 make<label>(strength, "Strength"_t);
                 sculptStrength = &number(strength, -10.0, 10.0, 0.01, 0.05);
                 sculptSymmetry = &make<check_box>(r, "Mirror x"_t);
@@ -774,25 +774,26 @@ namespace neogfx::DesignStudio
             // ---- whole meshes ----
             auto& mesh = section("Mesh");
             {
-                auto& r = row(mesh);
-                auto& operation = group(r);
+                // (combining with another node: Boolean and Merge, and whether the other is removed after)
+                auto& r = box(row(mesh));
+                auto& operation = keep(r);
                 tool(operation, "Boolean", "boolean");
                 booleanOperation = &make<drop_list>(operation);
                 for (auto const& name : { "Union", "Subtract", "Intersect" })
                     booleanOperation->model().insert_item(item_model_index{ booleanOperation->model().rows() }, string{ name });
                 select_row(*booleanOperation, 1u);
-                auto& with = group(r);
+                auto& with = keep(r);
                 make<label>(with, "with"_t);
                 otherNode = &make<drop_list>(with);
                 otherNode->set_size_policy(size_constraint::Expanding, size_constraint::Minimum);
-            }
-            {
-                auto& r = row(mesh);
                 tool(r, "Merge with", "merge");
-                tool(r, "Separate", "separate");
-                tool(r, "Separate parts", "separate_parts");
                 removeOther = &make<check_box>(r, "Remove other"_t);
                 removeOther->set_checked(true);
+            }
+            {
+                auto& r = group(row(mesh));
+                tool(r, "Separate", "separate");
+                tool(r, "Separate parts", "separate_parts");
             }
             {
                 auto& r = group(row(mesh));
@@ -801,8 +802,7 @@ namespace neogfx::DesignStudio
                 remeshSmoothing = &number(r, 0.0, 20.0, 1.0, 2.0);
             }
             {
-                auto& r = row(mesh);
-                auto& percent = group(r);
+                auto& percent = group(row(mesh));
                 tool(percent, "Simplify", "simplify");
                 simplifyPercent = &number(percent, 1.0, 100.0, 5.0, 50.0);
                 make<label>(percent, "%"_t);
@@ -815,42 +815,42 @@ namespace neogfx::DesignStudio
                 mirrorWeld->set_checked(true);
             }
             {
-                auto& r = row(mesh);
-                auto& cut = group(r);
+                auto& r = box(row(mesh));
+                auto& cut = keep(r);
                 tool(cut, "Plane cut", "plane_cut");
                 planeCutAxis = &axis(cut);
-                auto& keep = group(r);
-                planeCutKeep = &make<drop_list>(keep);
+                auto& kept = keep(r);
+                planeCutKeep = &make<drop_list>(kept);
                 for (auto const& name : { "Keep below", "Keep above", "Keep both" })
                     planeCutKeep->model().insert_item(item_model_index{ planeCutKeep->model().rows() }, string{ name });
                 select_row(*planeCutKeep, 0u);
-                planeCutFill = &make<check_box>(keep, "Fill"_t);
+                planeCutFill = &make<check_box>(kept, "Fill"_t);
                 planeCutFill->set_checked(true);
             }
             // ---- UVs and normals ----
             auto& uvs = section("UVs and normals");
             {
-                auto& r = row(uvs);
-                auto& project = group(r);
+                auto& r = box(row(uvs));
+                auto& project = keep(r);
                 tool(project, "Project", "project_uv");
                 uvProjection = &make<drop_list>(project);
                 for (auto const& name : { "Planar", "Box", "Cylinder", "Sphere" })
                     uvProjection->model().insert_item(item_model_index{ uvProjection->model().rows() }, string{ name });
                 select_row(*uvProjection, 1u);
-                auto& where = group(r);
+                auto& where = keep(r);
                 uvAxis = &axis(where);
                 uvScale = &number(where, 0.001, 1000.0, 0.1, 1.0);
             }
             {
-                auto& r = row(uvs);
-                auto& angle = group(r);
+                auto& angle = group(row(uvs));
                 tool(angle, "Unwrap", "unwrap");
                 unwrapAngle = &number(angle, 1.0, 180.0, 5.0, 66.0);
                 make<label>(angle, "deg"_t);
             }
             {
-                auto& r = row(uvs);
-                auto& angle = group(r);
+                // (Normals and Hard by angle: both by the angle)
+                auto& r = box(row(uvs));
+                auto& angle = keep(r);
                 tool(angle, "Normals", "normals");
                 normalsAngle = &number(angle, 0.0, 180.0, 5.0, 30.0);
                 make<label>(angle, "deg"_t);
@@ -960,13 +960,35 @@ namespace neogfx::DesignStudio
             return r;
         }
         // (items in a row kept on one line together (e.g. a label and its value))
-        i_layout& group(i_layout& aRow)
+        i_layout& keep(i_layout& aParent)
         {
-            auto& g = make<horizontal_layout>(aRow);
+            auto& g = make<horizontal_layout>(aParent);
             g.set_spacing(size{ 3.0_dip });
             g.set_padding(neogfx::padding{});
             g.set_alignment(alignment::Left | alignment::VCenter);
             return g;
+        }
+        // (a group box without a title, in a row, for related controls (e.g. a tool and its settings))
+        group_box& titleless_group_box(i_layout& aRow)
+        {
+            auto& g = make<group_box>(aRow);
+            g.label().hide();
+            return g;
+        }
+        // (related controls kept on one line together, in a group box (without a title))
+        i_layout& group(i_layout& aRow)
+        {
+            return keep(titleless_group_box(aRow).item_layout());
+        }
+        // (related controls in a group box (without a title), flowing onto more lines when the Toolbox is narrow (those to be kept 
+        // together in a keep))
+        i_layout& box(i_layout& aRow)
+        {
+            auto& f = make<flow_layout>(titleless_group_box(aRow).item_layout());
+            f.set_spacing(size{ 3.0_dip });
+            f.set_padding(neogfx::padding{});
+            f.set_alignment(alignment::Left | alignment::VCenter);
+            return f;
         }
         // (a section: its header (clicked: its content shown or hidden; its expander arrow the scene inspector's (see inspector_node)) 
         // and its content)
