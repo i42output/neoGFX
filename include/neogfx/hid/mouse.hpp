@@ -21,6 +21,8 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <optional>
+
 #include <neogfx/hid/hid_device.hpp>
 #include <neogfx/hid/i_keyboard.hpp>
 #include <neogfx/hid/i_mouse.hpp>
@@ -67,6 +69,22 @@ namespace neogfx
         void grab_mouse(i_mouse_handler& aMouseHandler) override;
         void ungrab_mouse(i_mouse_handler& aMouseHandler) override;
         i_mouse_handler& grabber() const override;
+    public:
+        // simulated input (e.g. injected by automation): while set, the pointer's position (in the coordinates of position()) and the 
+        // buttons held, reported by position() and button_state() in place of the device's own
+        void set_simulated_state(std::optional<point> const& aPosition, std::optional<mouse_button> const& aButtons)
+        {
+            iSimulatedPosition = aPosition;
+            iSimulatedButtons = aButtons;
+        }
+        std::optional<point> const& simulated_position() const
+        {
+            return iSimulatedPosition;
+        }
+        std::optional<mouse_button> const& simulated_buttons() const
+        {
+            return iSimulatedButtons;
+        }
     protected:
         // shows or hides the cursor (see hide_cursor)
         virtual void show_native_cursor(bool aShow) = 0;
@@ -80,5 +98,7 @@ namespace neogfx
     private:
         mutable mouse_grabber iGrabber;
         std::deque<i_mouse_handler*> iGrabs;
+        std::optional<point> iSimulatedPosition;
+        std::optional<mouse_button> iSimulatedButtons;
     };
 }

@@ -409,6 +409,8 @@ namespace neogfx
 
         bool keyboard::is_key_pressed(scan_code_e aScanCode) const
         {
+            if (is_simulated_key_pressed(aScanCode))
+                return true;
             auto const vk = iKeymap[aScanCode].vk;
             return ::GetAsyncKeyState(vk) >> 1;
         }
@@ -454,7 +456,7 @@ namespace neogfx
                 modifiers = static_cast<key_modifier>(modifiers | key_modifier::NUM);
             if ((locks() & keyboard_locks::ScrollLock) == keyboard_locks::ScrollLock)
                 modifiers = static_cast<key_modifier>(modifiers | key_modifier::SCROLL);
-            return modifiers;
+            return static_cast<key_modifier>(modifiers | simulated_modifiers());
         }
 
         key_code_e keyboard::scan_code_to_key_code(scan_code_e aScanCode) const

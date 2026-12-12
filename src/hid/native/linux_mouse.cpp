@@ -48,11 +48,15 @@ namespace neogfx
 
         point mouse::position() const
         {
+            if (simulated_position())
+                return *simulated_position();
             return the_display_server().pointer_position();
         }
 
         mouse_button mouse::button_state() const
         {
+            if (simulated_buttons())
+                return *simulated_buttons();
             return the_display_server().pointer_buttons();
         }
 

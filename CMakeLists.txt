@@ -18,6 +18,7 @@ option(NEOGFX_BUILD_NEOS_ELEMENT_LIBRARY "Build Design Studio's neos element lib
 option(NEOGFX_BUILD_WEB_VIEW_PLUGIN "Build the web_view plugin and neogfx_cef (requires CEF)" OFF)
 option(NEOGFX_BUILD_TESTS "Build the neoGFX GUI test app" ON)
 option(NEOGFX_BUILD_EXAMPLES "Build the example apps (video_poker, chess, mod_tracker)" OFF)
+option(NEOGFX_AUTOMATION "Build the automation server (include/neogfx/app/automation.hpp), on this machine only, for driving and inspecting apps from outside, e.g. by an AI agent through tools/DesignStudio/mcp (Design Studio: --automation)" OFF)
 option(NEOGFX_DEBUG "Define NEOGFX_DEBUG (the Visual Studio projects define it in every configuration)" ON)
 option(NEOGFX_PHYSICS_JOLT "Build jolt_physics_3d (requires Jolt Physics: CMake package Jolt)" OFF)
 option(NEOGFX_PHYSICS_BULLET "Build bullet_physics_3d (requires Bullet: CMake package Bullet)" OFF)
@@ -297,6 +298,9 @@ elseif(UNIX AND NOT APPLE)
     # (the backend's namespace is neogfx::native::linux, and "linux" is a predefined macro in GNU C++)
     set_source_files_properties(${NEOGFX_LINUX_SOURCE_FILES} PROPERTIES COMPILE_OPTIONS -Ulinux)
 endif()
+if(NEOGFX_AUTOMATION)
+    list(APPEND NEOGFX_SOURCE_FILES src/app/automation.cpp)
+endif()
 
 set(NEOGFX_WIDGET_SOURCE_FILES
     src/app/resource_manager.cpp
@@ -423,7 +427,7 @@ endforeach()
 target_include_directories(neogfx PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
-target_compile_definitions(neogfx PUBLIC NEOLIB_HOSTED_ENVIRONMENT $<$<BOOL:${NEOGFX_DEBUG}>:NEOGFX_DEBUG>)
+target_compile_definitions(neogfx PUBLIC NEOLIB_HOSTED_ENVIRONMENT $<$<BOOL:${NEOGFX_DEBUG}>:NEOGFX_DEBUG> $<$<BOOL:${NEOGFX_AUTOMATION}>:NEOGFX_AUTOMATION>)
 
 target_link_libraries(neogfx PUBLIC neolib::neolib Boost::program_options)
 # every neoGFX app (executable) reserves a 100MB stack and delay loads the Vulkan backend's DLLs, so that it runs

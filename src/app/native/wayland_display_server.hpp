@@ -135,6 +135,7 @@ namespace neogfx
             i_native_clipboard& clipboard() final;
             void beep() final;
             color read_pixel(point const& aPosition) const final;
+            bool read_pixels(rect const& aArea, std::vector<std::uint8_t>& aRgb) const final;
         public:
             wl_display* display() const;
             wl_compositor* compositor() const;

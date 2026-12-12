@@ -109,7 +109,7 @@ namespace neogfx
 
         bool keyboard::is_key_pressed(scan_code_e aScanCode) const
         {
-            return the_display_server().is_key_pressed(scan_code_to_evdev(aScanCode));
+            return is_simulated_key_pressed(aScanCode) || the_display_server().is_key_pressed(scan_code_to_evdev(aScanCode));
         }
 
         keyboard_locks keyboard::locks() const
@@ -119,7 +119,7 @@ namespace neogfx
 
         key_modifier keyboard::modifiers() const
         {
-            return the_display_server().modifiers();
+            return static_cast<key_modifier>(the_display_server().modifiers() | simulated_modifiers());
         }
 
         key_code_e keyboard::scan_code_to_key_code(scan_code_e aScanCode) const

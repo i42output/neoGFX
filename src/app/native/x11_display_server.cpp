@@ -19,6 +19,7 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <algorithm>
 #include <clocale>
 #include <climits>
 #include <cstring>
@@ -547,6 +548,41 @@ namespace neogfx
             color const result{ component(visual->red_mask), component(visual->green_mask), component(visual->blue_mask) };
             XDestroyImage(image);
             return result;
+        }
+
+        bool display_server::read_pixels(rect const& aArea, std::vector<std::uint8_t>& aRgb) const
+        {
+            auto const width = static_cast<unsigned int>(std::max(aArea.cx, 0.0));
+            auto const height = static_cast<unsigned int>(std::max(aArea.cy, 0.0));
+            aRgb.clear();
+            if (width == 0u || height == 0u)
+                return false;
+            auto const image = ::XGetImage(iDisplay, iRoot, static_cast<int>(aArea.x), static_cast<int>(aArea.y), width, height, AllPlanes, ZPixmap);
+            if (image == nullptr)
+                return false;
+            auto const visual = DefaultVisual(iDisplay, iScreen);
+            auto const component = [](unsigned long aPixel, unsigned long aMask)
+            {
+                if (aMask == 0ul)
+                    return std::uint8_t{};
+                int shift = 0;
+                while (((aMask >> shift) & 1ul) == 0ul)
+                    ++shift;
+                auto const maximum = aMask >> shift;
+                return static_cast<std::uint8_t>(((aPixel & aMask) >> shift) * 255ul / maximum);
+            };
+            aRgb.resize(static_cast<std::size_t>(width) * height * 3u);
+            for (unsigned int y = 0u; y < height; ++y)
+                for (unsigned int x = 0u; x < width; ++x)
+                {
+                    auto const pixel = XGetPixel(image, static_cast<int>(x), static_cast<int>(y));
+                    auto* const target = &aRgb[(static_cast<std::size_t>(y) * width + x) * 3u];
+                    target[0] = component(pixel, visual->red_mask);
+                    target[1] = component(pixel, visual->green_mask);
+                    target[2] = component(pixel, visual->blue_mask);
+                }
+            XDestroyImage(image);
+            return true;
         }
 
         Display* display_server::display() const

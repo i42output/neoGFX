@@ -18,6 +18,13 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #include <chrono>
+#include <cstdlib>
+#include <memory>
+#include <string>
+#include <string_view>
+#ifdef NEOGFX_AUTOMATION
+#include <neogfx/app/automation.hpp>
+#endif
 #include <neogfx/hid/i_surface_manager.hpp>
 #include <neogfx/audio/audio_waveform.hpp>
 #include <neogfx/audio/audio_instrument.hpp>
@@ -45,6 +52,30 @@ int main(int argc, char* argv[])
     ds::app app{ appInfo };
 
     ng::service<ng::debug::logger>().set_filter_severity(neolib::logger::severity::Error);
+
+#ifdef NEOGFX_AUTOMATION
+    // (--automation[=<port>]: driven and inspected from outside (e.g. by an AI agent, through an MCP bridge), on this machine only; 
+    // built with the CMake option NEOGFX_AUTOMATION)
+    std::unique_ptr<ng::automation> automation;
+    for (int i = 1; i < argc; ++i)
+    {
+        std::string_view const argument{ argv[i] };
+        if (argument == "--automation" || argument.starts_with("--automation="))
+        {
+            auto const port = argument.size() > 13u ? 
+                static_cast<std::uint16_t>(std::strtoul(std::string{ argument.substr(13u) }.c_str(), nullptr, 10)) : ng::automation::DefaultPort;
+            try
+            {
+                automation = std::make_unique<ng::automation>(port);
+                std::cout << "Automation: listening on 127.0.0.1:" << automation->port() << std::endl;
+            }
+            catch (std::exception const& e)
+            {
+                std::cerr << "Automation: couldn't listen on port " << port << ": " << e.what() << std::endl;
+            }
+        }
+    }
+#endif
 
 #if 0
     auto& playbackDevice = ng::service<ng::i_audio>().create_playback_device(

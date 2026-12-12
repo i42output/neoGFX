@@ -702,6 +702,12 @@ namespace neogfx
             return color{};
         }
 
+        bool display_server::read_pixels(rect const&, std::vector<std::uint8_t>&) const
+        {
+            // n.b. as read_pixel
+            return false;
+        }
+
         wl_display* display_server::display() const
         {
             return iDisplay;

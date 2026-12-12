@@ -21,6 +21,9 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <cstdint>
+#include <vector>
+
 #include <neogfx/app/i_basic_services.hpp>
 #include <neogfx/core/geometrical.hpp>
 #include <neogfx/gfx/color.hpp>
@@ -96,6 +99,9 @@ namespace neogfx
             virtual void beep() = 0;
             // the colour of a pixel on the screen (if the display server allows clients to see it)
             virtual color read_pixel(point const& aPosition) const = 0;
+            // an area of the screen as RGB (three bytes a pixel, rows top down), if the display server allows clients to see it; 
+            // false if not
+            virtual bool read_pixels(rect const& aArea, std::vector<std::uint8_t>& aRgb) const = 0;
         };
 
         // Maps an evdev key code (as both Wayland and X11 (less 8) report keys) to a neoGFX (USB HID) scan code.

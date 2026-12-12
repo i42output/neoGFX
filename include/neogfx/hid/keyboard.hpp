@@ -21,7 +21,9 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <algorithm>
 #include <deque>
+#include <vector>
 
 #include <neogfx/hid/hid_device.hpp>
 #include <neogfx/hid/i_keyboard.hpp>
@@ -75,10 +77,28 @@ namespace neogfx
         void ungrab_keyboard(i_keyboard_handler& aKeyboardHandler) override;
         i_keyboard_handler& grabber() const override;
         bool is_grabber_processing_event() const override;
+    public:
+        // simulated input (e.g. injected by automation): while set, keys held (as well as the device's own), reported by 
+        // is_key_pressed() and modifiers()
+        void set_simulated_state(key_modifier aModifiers, std::vector<scan_code_e> const& aKeys = {})
+        {
+            iSimulatedModifiers = aModifiers;
+            iSimulatedKeys = aKeys;
+        }
+        key_modifier simulated_modifiers() const
+        {
+            return iSimulatedModifiers;
+        }
+        bool is_simulated_key_pressed(scan_code_e aScanCode) const
+        {
+            return std::find(iSimulatedKeys.begin(), iSimulatedKeys.end(), aScanCode) != iSimulatedKeys.end();
+        }
     private:
         std::deque<i_keyboard_handler*> iFilters;
         std::deque<i_keyboard_handler*> iGrabs;
         mutable keyboard_grabber iGrabber;
         std::optional<key_modifier> iEventModifiers;
+        key_modifier iSimulatedModifiers = key_modifier::None;
+        std::vector<scan_code_e> iSimulatedKeys;
     };
 }

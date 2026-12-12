@@ -52,6 +52,8 @@ namespace neogfx
 
         point mouse::position() const
         {
+            if (simulated_position())
+                return *simulated_position();
             POINT pt = {};
             ::GetCursorPos(&pt);
             return basic_point<LONG>{ pt.x, pt.y };
@@ -59,6 +61,8 @@ namespace neogfx
 
         mouse_button mouse::button_state() const
         {
+            if (simulated_buttons())
+                return *simulated_buttons();
             mouse_button result = mouse_button::None;
             if (GetKeyState(convert_button(mouse_button::Left)) >> 1)
                 result = result | mouse_button::Left;
