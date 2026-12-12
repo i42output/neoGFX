@@ -162,6 +162,9 @@ namespace neogfx::DesignStudio
     // a design drag/drop (from the toolbox or of elements on the canvas) is in progress: layouts show editor padding, guidelines and icons
     bool design_drag_active();
     void set_design_drag_active(bool aActive);
+    // (a Toolbox tool selected, to place what it makes with a rubber band on the design surface: caddies ignore the mouse meanwhile)
+    bool tool_placement_active();
+    void set_tool_placement_active(bool aActive);
     neolib::i_event<> const& design_drag_active_changed();
     void set_text_attribute(i_element& aElement, std::string const& aText);
 

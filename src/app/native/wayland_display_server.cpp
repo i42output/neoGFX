@@ -387,6 +387,9 @@ namespace neogfx
                 return;
             iRepeatTimer.reset();
             iClipboard.reset();
+            for (auto& cursor : iCustomCursors)
+                if (cursor.second != nullptr)
+                    ::wl_buffer_destroy(cursor.second);
             if (iCursorSurface != nullptr)
                 ::wl_surface_destroy(iCursorSurface);
             if (iCursorTheme != nullptr)
@@ -595,7 +598,7 @@ namespace neogfx
             return iPointerFocus;
         }
 
-        void display_server::set_cursor(mouse_system_cursor aCursor)
+        void display_server::set_cursor(mouse_cursor const& aCursor)
         {
             if (iCursor == aCursor)
                 return;
@@ -1304,13 +1307,67 @@ namespace neogfx
                 ::wl_pointer_set_cursor(iPointer, iPointerEnterSerial, nullptr, 0, 0);
                 return;
             }
+            if (iCursor.is_custom_cursor())
+            {
+                // (a custom cursor: its image in a shared memory buffer (premultiplied ARGB), made once; its buffer's scale its DPI 
+                // scale's)
+                auto const& custom = iCursor.custom_cursor();
+                auto existing = iCustomCursors.find(custom.id);
+                if (existing == iCustomCursors.end())
+                {
+                    wl_buffer* buffer = nullptr;
+                    std::size_t const pixelCount = static_cast<std::size_t>(custom.extents.cx) * custom.extents.cy;
+                    if (custom.pixels && pixelCount != 0u && custom.pixels->size() >= pixelCount * 4u)
+                    {
+                        auto const size = pixelCount * 4u;
+                        int const fd = ::memfd_create("neogfx-cursor", MFD_CLOEXEC);
+                        if (fd >= 0 && ::ftruncate(fd, static_cast<off_t>(size)) == 0)
+                        {
+                            auto const map = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+                            if (map != MAP_FAILED)
+                            {
+                                auto const* source = custom.pixels->data();
+                                auto* destination = static_cast<std::uint32_t*>(map);
+                                for (std::size_t i = 0u; i < pixelCount; ++i)
+                                {
+                                    std::uint32_t const a = source[i * 4u + 3u];
+                                    std::uint32_t const r = source[i * 4u + 0u] * a / 255u;
+                                    std::uint32_t const g = source[i * 4u + 1u] * a / 255u;
+                                    std::uint32_t const b = source[i * 4u + 2u] * a / 255u;
+                                    destination[i] = (a << 24u) | (r << 16u) | (g << 8u) | b;
+                                }
+                                ::munmap(map, size);
+                                auto const pool = ::wl_shm_create_pool(iShm, fd, static_cast<std::int32_t>(size));
+                                buffer = ::wl_shm_pool_create_buffer(pool, 0, static_cast<std::int32_t>(custom.extents.cx), static_cast<std::int32_t>(custom.extents.cy),
+                                    static_cast<std::int32_t>(custom.extents.cx * 4u), WL_SHM_FORMAT_ARGB8888);
+                                ::wl_shm_pool_destroy(pool);
+                            }
+                        }
+                        if (fd >= 0)
+                            ::close(fd);
+                    }
+                    existing = iCustomCursors.emplace(custom.id, buffer).first;
+                }
+                if (existing->second == nullptr)
+                    return;
+                auto const bufferScale = std::max<std::int32_t>(1, static_cast<std::int32_t>(std::lround(custom.dpiScale)));
+                if (iCursorSurface == nullptr)
+                    iCursorSurface = ::wl_compositor_create_surface(iCompositor);
+                ::wl_pointer_set_cursor(iPointer, iPointerEnterSerial, iCursorSurface,
+                    static_cast<std::int32_t>(custom.hotspot.x) / bufferScale, static_cast<std::int32_t>(custom.hotspot.y) / bufferScale);
+                ::wl_surface_set_buffer_scale(iCursorSurface, bufferScale);
+                ::wl_surface_attach(iCursorSurface, existing->second, 0, 0);
+                ::wl_surface_damage(iCursorSurface, 0, 0, static_cast<std::int32_t>(custom.extents.cx), static_cast<std::int32_t>(custom.extents.cy));
+                ::wl_surface_commit(iCursorSurface);
+                return;
+            }
             auto const scale = iPointerFocus->scale();
             if (iCursorTheme == nullptr || iCursorThemeScale != scale)
                 update_cursor_theme(scale);
             if (iCursorTheme == nullptr)
                 return;
             wl_cursor* cursor = nullptr;
-            for (auto name : linux::cursor_names(iCursor))
+            for (auto name : linux::cursor_names(iCursor.system_cursor()))
                 if ((cursor = ::wl_cursor_theme_get_cursor(iCursorTheme, name)) != nullptr)
                     break;
             if (cursor == nullptr || cursor->image_count == 0u)

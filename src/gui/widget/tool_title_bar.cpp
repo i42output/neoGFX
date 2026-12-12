@@ -55,6 +55,13 @@ namespace neogfx
 
         iPinButton.hide();
 
+        // (closing a tool (e.g. a docked pane) hides it: whatever shows it (e.g. a menu) shows it again)
+        iSink += iCloseButton.Clicked([this]()
+        {
+            if (iContainer.is_widget())
+                iContainer.as_widget().hide();
+        });
+
         iSink += service<i_surface_manager>().dpi_changed([this](i_surface&)
         {
             update_textures();
@@ -68,6 +75,48 @@ namespace neogfx
         });
 
         update_textures();
+    }
+
+    push_button& tool_title_bar::pin_button()
+    {
+        return iPinButton;
+    }
+
+    push_button& tool_title_bar::unpin_button()
+    {
+        return iUnpinButton;
+    }
+
+    push_button& tool_title_bar::close_button()
+    {
+        return iCloseButton;
+    }
+
+    void tool_title_bar::mouse_button_clicked(mouse_button aButton, const point& aPosition, key_modifier aKeyModifier)
+    {
+        widget::mouse_button_clicked(aButton, aPosition, aKeyModifier);
+        if (aButton == mouse_button::Left && &iContainer.as_widget() != &root().as_widget())
+            iDragFrom = to_window_coordinates(aPosition);
+    }
+
+    void tool_title_bar::mouse_button_released(mouse_button aButton, const point& aPosition)
+    {
+        widget::mouse_button_released(aButton, aPosition);
+        if (aButton == mouse_button::Left)
+            iDragFrom = std::nullopt;
+    }
+
+    void tool_title_bar::mouse_moved(const point& aPosition, key_modifier aKeyModifier)
+    {
+        widget::mouse_moved(aPosition, aKeyModifier);
+        if (iDragFrom)
+            Dragged(to_window_coordinates(aPosition) - *iDragFrom);
+    }
+
+    void tool_title_bar::capture_released()
+    {
+        widget::capture_released();
+        iDragFrom = std::nullopt;
     }
 
     void tool_title_bar::set_icon(i_texture const& aIcon)
@@ -271,6 +320,56 @@ namespace neogfx
             "0000000000000000000000"
             "0000000000000000000000"
         };
+        // (the pin button's (floating: to dock): the unpin button's pin turned on its side)
+        static std::string const sPinTexturePattern
+        {
+            "[11,11]"
+            "{0,paper}"
+            "{1,ink}"
+            "{2,ink_with_alpha}"
+
+            "00000000000"
+            "00000000000"
+            "00001000000"
+            "00001111110"
+            "00001000010"
+            "01111000010"
+            "00001111110"
+            "00001111110"
+            "00001000000"
+            "00000000000"
+            "00000000000"
+        };
+        static std::string const sPinHighDpiTexturePattern
+        {
+            "[22,22]"
+            "{0,paper}"
+            "{1,ink}"
+            "{2,ink_with_alpha}"
+
+            "0000000000000000000000"
+            "0000000000000000000000"
+            "0000000000000000000000"
+            "0000000000000000000000"
+            "0000000011000000000000"
+            "0000000011000000000000"
+            "0000000011111111111100"
+            "0000000011111111111100"
+            "0000000011000000001100"
+            "0000000011000000001100"
+            "0011111111000000001100"
+            "0011111111000000001100"
+            "0000000011111111111100"
+            "0000000011111111111100"
+            "0000000011111111111100"
+            "0000000011111111111100"
+            "0000000011000000000000"
+            "0000000011000000000000"
+            "0000000000000000000000"
+            "0000000000000000000000"
+            "0000000000000000000000"
+            "0000000000000000000000"
+        };
         if (iCloseTexture == std::nullopt || iCloseTexture->first != ink)
         {
             iCloseTexture.emplace(
@@ -289,6 +388,15 @@ namespace neogfx
                     dpi_select(sUnpinTexturePattern, sUnpinHighDpiTexturePattern), { { "paper", color{} }, { "ink", ink }, { "ink_with_alpha", ink.with_alpha(0.5) } }, dpi_select(1.0, 2.0) });
         }
         iUnpinButton.set_image(iUnpinTexture->second);
+        if (iPinTexture == std::nullopt || iPinTexture->first != ink)
+        {
+            iPinTexture.emplace(
+                ink,
+                neogfx::image{
+                    dpi_select("neogfx:tool_title_bar::iPinTexture::"s, "neogfx::tool_title_bar::iPinHighDpiTexture::"s) + ink.to_string(),
+                    dpi_select(sPinTexturePattern, sPinHighDpiTexturePattern), { { "paper", color{} }, { "ink", ink }, { "ink_with_alpha", ink.with_alpha(0.5) } }, dpi_select(1.0, 2.0) });
+        }
+        iPinButton.set_image(iPinTexture->second);
         if (dpi_scale_factor() >= 1.5)
         {
             scoped_units su{ *this, units::Pixels };

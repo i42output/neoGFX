@@ -114,6 +114,18 @@
 		<target>拱门</target>
 	</text>
 	<text>
+		<source>Assets</source>
+		<target>资源</target>
+	</text>
+	<text>
+		<source>Default grid size (m): %?%</source>
+		<target>默认网格大小（米）：%?%</target>
+	</text>
+	<text>
+		<source>Pulse active mode icons: %?%</source>
+		<target>活动模式图标脉动：%?%</target>
+	</text>
+	<text>
 		<source>Autoscale docks: %?%</source>
 		<target>自动缩放停靠区：%?%</target>
 	</text>
@@ -464,6 +476,10 @@
 	<text>
 		<source>Orbit</source>
 		<target>环绕</target>
+	</text>
+	<text>
+		<source>Panes</source>
+		<target>窗格</target>
 	</text>
 	<text>
 		<source>Paragraph...</source>

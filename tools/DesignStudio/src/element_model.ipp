@@ -256,6 +256,69 @@ namespace neogfx::DesignStudio
     }
 
     template <typename Model>
+    void element_presentation_model<Model>::create_from_tool(i_project& aProject, element_tool_t const& aTool, ng::i_widget& aWorkspace, ng::rect const& aDesignRect)
+    {
+        ref_ptr<i_element> element = aProject.create_element(aProject.root(), aTool.second, generate_id(aTool.second));
+        element->attributes().push_back(neolib::pair<string, string>{ string{ "id" }, string{ element->id() } });
+        auto const centre = aDesignRect.center();
+        bool const isRootWidget = element->has_layout_item() && element->layout_item().is_widget() && element->layout_item().as_widget().is_root();
+        i_element* container = nullptr;
+        if ((element->group() == element_group::Widget || element->group() == element_group::Layout) && !isRootWidget)
+            container = find_drop_container(aProject.root(), *element, centre);
+        i_element* made = nullptr;
+        if (container != nullptr)
+        {
+            // (in the container: made again there, as a drop there is)
+            string const type{ element->type() };
+            string const id{ element->id() };
+            aProject.remove_element(*element);
+            element = {};
+            auto& newElement = aProject.create_element(*container, type, id);
+            newElement.attributes().push_back(neolib::pair<string, string>{ string{ "id" }, id });
+            add_to_container(aProject, newElement, centre);
+            made = &newElement;
+        }
+        else if (element->group() == element_group::Layout)
+        {
+            aProject.remove_element(*element);
+            return;
+        }
+        else
+        {
+            // (on the canvas: as a drop there is)
+            auto widgetCaddy = make_ref<widget_caddy>(aProject, *element, aWorkspace.root().as_widget(), point{});
+            widgetCaddy->resize(widgetCaddy->transformed_ideal_size());
+            auto widget = element->needs_caddy() ? ref_ptr<i_widget>{ widgetCaddy } : ref_ptr<i_widget>{ element->layout_item().as_widget() };
+            aWorkspace.add(widget);
+            if (!element->needs_caddy() && isRootWidget && element->layout_item().as_widget().root().is_nested())
+                service<i_surface_manager>().nest_for(aWorkspace, nest_type::MDI).add(element->layout_item().as_widget().root().native_window());
+            bool const drawn = aDesignRect.width() >= 4.0_dip && aDesignRect.height() >= 4.0_dip;
+            if (drawn)
+            {
+                auto const minimum = widget->minimum_size();
+                widget->resize(size{ std::max(aDesignRect.width(), minimum.cx), std::max(aDesignRect.height(), minimum.cy) });
+            }
+            auto const topLeft = drawn ? aDesignRect.top_left() : centre - point{ widget->extents() / 2.0 };
+            widget->move((topLeft - design_rect(aWorkspace).top_left()).ceil());
+            element->set_mode(element_mode::None);
+            if (element->group() == element_group::Workflow)
+                widget->bring_to_front();
+            made = &*element;
+        }
+        made->select();
+        if (made->has_text())
+        {
+            // initial text is the allocated id: edit it in place
+            set_text_attribute(*made, made->id().to_std_string());
+            made->apply_attributes(show_ids());
+            if (made->has_caddy())
+                made->caddy().begin_text_edit();
+            else if (made->has_parent() && made->parent().has_caddy())
+                made->parent().caddy().begin_text_edit(*made); // e.g. a tab page
+        }
+    }
+
+    template <typename Model>
     string element_presentation_model<Model>::generate_id(const string& aToolName)
     {
         // todo: use configured naming convention

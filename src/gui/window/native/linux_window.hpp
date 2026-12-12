@@ -54,6 +54,7 @@ namespace neogfx
             void initialisation_complete() final;
             point surface_position() const final;
             size surface_extents() const final;
+            void begin_window_move(point const& aPosition) final;
         public:
             bool visible() const final;
             double transparency() const final;
@@ -101,6 +102,8 @@ namespace neogfx
         private:
             // (what DefWindowProc does on Windows; aSerial is that of the button press, where the display server has one)
             virtual void begin_move(point const& aPosition, std::uint32_t aSerial) = 0;
+            // (the serial of the latest pointer button press, where the display server has them (for requests in response to one))
+            virtual std::uint32_t button_serial() const { return 0u; }
             virtual void begin_resize(widget_part_e aBorder, point const& aPosition, std::uint32_t aSerial) = 0;
             virtual void show_window_menu(point const& aPosition, std::uint32_t aSerial) = 0;
             virtual void extents_changed() {}

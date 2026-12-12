@@ -102,6 +102,7 @@ namespace neogfx
             void outputs_changed();
         private:
             void begin_move(point const& aPosition, std::uint32_t aSerial) final;
+            std::uint32_t button_serial() const final;
             void begin_resize(widget_part_e aBorder, point const& aPosition, std::uint32_t aSerial) final;
             void show_window_menu(point const& aPosition, std::uint32_t aSerial) final;
             void extents_changed() final;

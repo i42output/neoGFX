@@ -78,7 +78,8 @@ namespace neogfx
             virtual point pointer_position() const = 0;
             virtual mouse_button pointer_buttons() const = 0;
             virtual i_native_window* window_under_pointer() const = 0;
-            virtual void set_cursor(mouse_system_cursor aCursor) = 0;
+            // a system cursor (by its names: see cursor_names), or a custom one (its image)
+            virtual void set_cursor(mouse_cursor const& aCursor) = 0;
             // the cursor shown (as set_cursor's) or hidden, over the app's windows
             virtual void show_cursor(bool aShow) = 0;
             // moves the pointer, if the display server lets clients do that (Wayland doesn't); false if not

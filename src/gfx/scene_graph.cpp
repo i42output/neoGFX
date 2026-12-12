@@ -856,6 +856,56 @@ namespace neogfx::scene_graph
         return roots;
     }
 
+    namespace
+    {
+        // (a reference to an element of a list from which one was removed: cleared if it was to that one, else renumbered)
+        inline index after_removal(index aReference, index aRemoved)
+        {
+            if (aReference == invalid_index || aReference < aRemoved)
+                return aReference;
+            return aReference == aRemoved ? invalid_index : aReference - 1u;
+        }
+    }
+
+    void scene_graph_model::remove_material(index aMaterial)
+    {
+        checked(iMaterials, aMaterial);
+        iMaterials.erase(iMaterials.begin() + aMaterial);
+        for (auto& mesh : iMeshes)
+            for (auto& primitive : mesh.primitives())
+                primitive.set_material(after_removal(primitive.material(), aMaterial));
+        changed();
+    }
+
+    void scene_graph_model::remove_mesh(index aMesh)
+    {
+        checked(iMeshes, aMesh);
+        iMeshes.erase(iMeshes.begin() + aMesh);
+        for (auto& node : iNodes)
+            node.set_mesh(after_removal(node.mesh(), aMesh));
+        changed();
+    }
+
+    void scene_graph_model::remove_texture(index aTexture)
+    {
+        checked(iTextures, aTexture);
+        iTextures.erase(iTextures.begin() + aTexture);
+        auto const renumber = [&](auto& aReference)
+        {
+            if (aReference.has_texture())
+                aReference.set_texture(after_removal(aReference.texture(), aTexture), aReference.tex_coord());
+        };
+        for (auto& material : iMaterials)
+        {
+            renumber(material.pbr_metallic_roughness().base_color_texture());
+            renumber(material.pbr_metallic_roughness().metallic_roughness_texture());
+            renumber(material.normal_texture());
+            renumber(material.occlusion_texture());
+            renumber(material.emissive_texture());
+        }
+        changed();
+    }
+
     void scene_graph_model::remove_node(index aNode)
     {
         if (aNode >= iNodes.size())

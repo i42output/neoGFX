@@ -69,6 +69,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "script_widget.hpp"
 #include "console_widget.hpp"
 #include "scene_editor.hpp"
+#include "asset_toolbox.hpp"
 #include "library.hpp"
 
 namespace neogfx::DesignStudio
@@ -236,6 +237,17 @@ namespace neogfx::DesignStudio
                 service<i_surface_manager>().nest_for(workspace, nest_type::MDI).add(window->root().native_window());
             if (window->is_root())
                 window->root().activate();
+        };
+        // (the asset toolbox, in the IDE's Assets pane; a project's model file edited in a mesh editor: a scene editor opened on it,
+        // modeling its first mesh)
+        iAssetToolbox = std::make_shared<asset_toolbox>(aIde.asset_toolbox_layout(), aIde, *ref_ptr<i_settings>{ application() });
+        iAssetToolbox->OnEditModelFile = [&projectManager, open](std::string const& aPath)
+        {
+            if (!projectManager.project_active())
+                return;
+            open(projectManager.active_project(), aPath, point{ 64.0_dip, 64.0_dip });
+            if (auto const editor = scene_editor::active(); editor && editor->path() == aPath)
+                editor->model_first_mesh();
         };
         iSink += iNewScene.triggered([&projectManager, &workspace, open]()
         {

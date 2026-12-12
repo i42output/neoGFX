@@ -117,11 +117,11 @@ namespace neogfx
                 iSavedCursors.push_back(cursor_setting{});
         }
 
-        void window_manager::set_mouse_cursor(mouse_system_cursor aSystemCursor, bool aOverride)
+        void window_manager::set_mouse_cursor(mouse_cursor const& aCursor, bool aOverride)
         {
-            iCurrentCursor.emplace(aSystemCursor, aOverride);
+            iCurrentCursor.emplace(aCursor, aOverride);
             if (!cursor_locked())
-                the_display_server().set_cursor(aSystemCursor);
+                the_display_server().set_cursor(aCursor);
         }
 
         void window_manager::restore_mouse_cursor(const i_window& aWindow)
@@ -145,9 +145,9 @@ namespace neogfx
                 auto const mousePosition = mouse_position();
                 auto w = window_from_position(mousePosition);
                 if (w && w->is_descendent_of(aWindow))
-                    set_mouse_cursor(w->surface().as_surface_window().native_window_mouse_cursor().system_cursor());
+                    set_mouse_cursor(w->surface().as_surface_window().native_window_mouse_cursor());
                 else
-                    set_mouse_cursor(aWindow.surface().as_surface_window().native_window_mouse_cursor().system_cursor());
+                    set_mouse_cursor(aWindow.surface().as_surface_window().native_window_mouse_cursor());
             }
         }
 

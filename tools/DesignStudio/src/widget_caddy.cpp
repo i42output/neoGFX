@@ -64,6 +64,12 @@ namespace neogfx::DesignStudio
             return sDisplayIdsChanged;
         }
 
+        bool& tool_placement_active_state()
+        {
+            static bool sToolPlacementActive = false;
+            return sToolPlacementActive;
+        }
+
         bool& design_drag_active_state()
         {
             static bool sDesignDragActive = false;
@@ -102,6 +108,16 @@ namespace neogfx::DesignStudio
     bool design_drag_active()
     {
         return design_drag_active_state();
+    }
+
+    bool tool_placement_active()
+    {
+        return tool_placement_active_state();
+    }
+
+    void set_tool_placement_active(bool aActive)
+    {
+        tool_placement_active_state() = aActive;
     }
 
     void set_design_drag_active(bool aActive)
@@ -1045,7 +1061,7 @@ namespace neogfx::DesignStudio
 
     bool widget_caddy::ignore_mouse_events(bool aConsiderAncestors) const
     {
-        if (preview_mode() || element().mode() == element_mode::Drag)
+        if (preview_mode() || element().mode() == element_mode::Drag || tool_placement_active())
             return true;
         return widget::ignore_mouse_events(aConsiderAncestors);
     }

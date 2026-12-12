@@ -28,6 +28,7 @@
 #include <cctype>
 #include <functional>
 #include <map>
+#include <random>
 #include <string_view>
 #include <limits>
 #include <numbers>
@@ -73,6 +74,8 @@
 #include <neogfx/gfx/scene_graph.hpp>
 #include <neogfx/support/file/gfx/gltf.hpp>
 #include <neogfx/game/scene_graph_canvas.hpp>
+#include <neogfx/app/drag_drop.hpp>
+#include <fstream>
 #include <neogfx/game/scene_components.hpp>
 #include <neogfx/game/box_collider.hpp>
 #include <neogfx/game/entity_info.hpp>
@@ -107,6 +110,8 @@
 #include <neogfx/tools/DesignStudio/i_project.hpp>
 #include <neogfx/tools/DesignStudio/i_ide.hpp>
 #include <neogfx/tools/DesignStudio/scene_template.hpp>
+
+#include "mesh_modeling.hpp"
 
 namespace neogfx::DesignStudio
 {
@@ -511,9 +516,9 @@ namespace neogfx::DesignStudio
     //     (walk and chase: the player is a capsule kept out of the scene's colliders (by neoGFX's own collision, or by a physics 
     //     engine: see set_physics_engine and move_player), up steps and falling onto what is below it, or onto the ground (y = 0); 
     //     the chase camera comes nearer rather than go through them)
-    class scene_viewport : public scene_graph_canvas
+    class scene_viewport : public drag_drop_target<scene_graph_canvas>
     {
-        typedef scene_graph_canvas base_type;
+        typedef drag_drop_target<scene_graph_canvas> base_type;
     public:
         enum class camera_mode { Orbit, Fly, Walk, Chase, Isometric };
         // (isometric: the angle down (atan(1/sqrt(2))), and how far back its (orthographic) camera is: far enough not to clip)
@@ -659,6 +664,30 @@ namespace neogfx::DesignStudio
             iDistance = std::max(aDistance, 0.05);
             iYaw = aYaw;
             iPitch = std::clamp(aPitch, -1.55, 1.55);
+            apply_camera();
+        }
+        // walk and chase: the player put with its feet at aFeet (then settled onto what is below), facing aYaw (0: -z; else the way 
+        // it faces): walk, the camera at eye height looking ahead; chase, the camera behind and above it, looking at it (so its 
+        // capsule is in view)
+        void place_player(vec3 const& aFeet, std::optional<scalar> const& aYaw = {})
+        {
+            if (iMode != camera_mode::Walk && iMode != camera_mode::Chase)
+                return;
+            if (aYaw)
+                iYaw = *aYaw;
+            iFall = 0.0;
+            if (iMode == camera_mode::Walk)
+            {
+                iEye = aFeet + vec3{ 0.0, EyeHeight, 0.0 };
+                iPitch = 0.0;
+            }
+            else
+            {
+                iTarget = aFeet + vec3{ 0.0, EyeHeight, 0.0 };
+                iDistance = ChaseDistance;
+                iPitch = 0.3;
+            }
+            settle();
             apply_camera();
         }
         // fly: at aEye facing aYaw (0: -z) and aPitch (up)
@@ -1529,6 +1558,20 @@ namespace neogfx::DesignStudio
             }
             aGc.draw_entities(*iPlayerEcs, 0, *entity_transformation(), reversed_depth());
         }
+    public:
+        // the cursor over the view (with none, the usual one: see widget::mouse_cursor), e.g. the paint brush in brush and paint modes
+        void set_cursor(std::optional<neogfx::mouse_cursor> const& aCursor)
+        {
+            if (iCursor == aCursor)
+                return;
+            iCursor = aCursor;
+            if (has_root())
+                service<i_window_manager>().update_mouse_cursor(root());
+        }
+        neogfx::mouse_cursor mouse_cursor() const override
+        {
+            return iCursor ? *iCursor : base_type::mouse_cursor();
+        }
     private:
         // what the grid was made for
         struct grid_view
@@ -1567,6 +1610,7 @@ namespace neogfx::DesignStudio
         sink iGridSink;
         std::shared_ptr<game::i_ecs> iPlayerEcs; // (see draw_player)
         entity_id iPlayer = {};
+        std::optional<neogfx::mouse_cursor> iCursor; // (see set_cursor)
     };
 
     // A scene's editor (the element's id is its glTF file's path, .gltf or .glb): the scene's node hierarchy, a 3D view of it and an
@@ -1574,16 +1618,21 @@ namespace neogfx::DesignStudio
     // neogfx/game/scene_components.hpp), edited as JSON.
     //
     // In the view the left button selects a node (a mesh, or the marker drawn for a node without one: spawn points, lights; with Ctrl
-    // or Shift, adds it to the selection or takes it out of it) and drags
-    // the selected node's gizmo: Move (along the world's axes), Rotate (about the node's own axes) and Scale (along them); with Snap,
-    // to the grid (the scene's "editor" component's "grid" metres), 15 degrees and tenths. Brushes, for blocking out levels, are
-    // scaled unit shapes (a box, a wedge, a cylinder, stairs and so on: see scene_template_detail::brush_shape) with a collider 
-    // component: the Brush button toggles brush mode, in which a click in the view (not on the gizmo) puts a brush of the shape 
-    // chosen in the Toolbox (it shows the shapes while a scene editor is active) where it is clicked (on what is there, else on the
-    // ground). Alt+drag on a gizmo handle (or any drag of one in clone mode: the Duplicate button toggles it) clones the selection
-    // as Unreal Engine's editor does: the copies are made as the drag begins (not on a click) and are dragged, the originals left
-    // where they were. Keys: 1-4 tools, F frame the selection, Delete, Ctrl+D 
-    // duplicate, Ctrl+Z/Y undo and redo, Ctrl+S save. A changed scene (its title is marked "*") is saved when the project is (File|Save), or by its own Save.
+    // or Shift, adds it to the selection or takes it out of it) and drags the selected node's gizmo: Move (along the world's axes),
+    // Rotate (about the node's own axes) and Scale (along them); with Snap, to the grid (its size the scene's "editor" component's 
+    // "grid" (metres), else a setting: scene_editor.general.grid_size), 15 degrees and tenths. Brushes, for blocking out levels, are scaled unit shapes (a box, a wedge, a cylinder, stairs and
+    // so on: see scene_template_detail::brush_shape) with a collider component: the Brush button toggles brush mode, in which a click
+    // in the view (not on the gizmo) puts a brush of the shape chosen in the Toolbox (it shows the shapes while a scene editor is 
+    // active) where it is clicked (on what is there, else on the ground). Alt+drag on a gizmo handle (or any drag of one in clone 
+    // mode: the Duplicate button toggles it) clones the selection: the copies are made as the drag begins (not on a click) and are 
+    // dragged, the originals left where they were; while snapping, moved by whole lengths of the selection along the handle's axis 
+    // (beside the originals: no gap, no overlap). Alt+Shift+drag (moving) paints copies, each beside the one before, wherever it is
+    // dragged along the axis. Paint mode makes the selection a paintbrush: a drag over surfaces paints copies of it (spaced, scaled 
+    // and turned as the Toolbox's settings say; Shift+drag erases them). Model mode edits the selected node's mesh: its vertices, 
+    // edges and faces (see mesh_modeling), with the tools in the Toolbox. Assets dragged from the asset toolbox are dropped into the
+    // view (see drop_asset). Keys: 1-4 tools (in Model mode, 1-3 vertex, edge and face), F frame the selection, Delete, Ctrl+D 
+    // duplicate, Ctrl+Z/Y undo and redo, Ctrl+S save. A changed scene (its title is marked "*") is saved when the project is 
+    // (File|Save), or by its own Save.
     // An inspector spin box, with a lock for the mouse wheel to the left of its step buttons: unlocked, the wheel isn't the box's
     // (it scrolls what the box is in); locked, the wheel steps it, and its steps (by the wheel, its step buttons or its arrow
     // keys) step the other locked boxes of its row (see scene_editor::init_inspector) as much, so that, e.g., x, y and z can be
@@ -1720,6 +1769,34 @@ namespace neogfx::DesignStudio
         sink iSink;
     };
 
+    // an asset (see asset_toolbox): a texture, material or mesh of a scene (by its index), or a file in the project's assets folder
+    enum class asset_kind
+    {
+        Texture,
+        Material,
+        Mesh
+    };
+    struct asset_ref
+    {
+        asset_kind kind = asset_kind::Mesh;
+        bool inProject = false;
+        scene_graph::index index = scene_graph::invalid_index;  ///< (a scene's)
+        std::string path;                                       ///< (the project's: its file)
+        bool operator==(asset_ref const&) const = default;
+    };
+    // (the asset being dragged, if what is being dragged is one: see asset_toolbox)
+    inline std::function<std::optional<asset_ref>(i_drag_drop_object const&)>& dragged_asset()
+    {
+        static std::function<std::optional<asset_ref>(i_drag_drop_object const&)> sDraggedAsset;
+        return sDraggedAsset;
+    }
+    // (called when the active scene editor changes, or its scene does: see asset_toolbox)
+    inline std::function<void()>& scene_assets_changed()
+    {
+        static std::function<void()> sChanged;
+        return sChanged;
+    }
+
     class scene_editor : public window
     {
         typedef window base_type;
@@ -1741,6 +1818,9 @@ namespace neogfx::DesignStudio
             iHierarchy.show(aShow);
             iInspector.show(aShow);
             iBrushes.show(aShow && brush_mode());
+            iPaintPanel.show(aShow && paint_mode());
+            if (iModelingPanel)
+                iModelingPanel->show(aShow && modeling());
         }
     public:
         // (clicked, even if already active and focused: the Explorer and Properties show its Scene tabs)
@@ -1825,9 +1905,28 @@ namespace neogfx::DesignStudio
     public:
         enum class tool { Select, Move, Rotate, Scale };
     private:
+        // (the rotation gizmo's handles beyond its axes' rings (0-2): see rotation_handle_at)
+        static constexpr int ViewRing = 3;      ///< (the ring about the view's direction, around the others)
+        static constexpr int FreeRotation = 4;  ///< (within the rings, off them: turned freely, as a trackball)
+        static constexpr scalar ViewRingScale = 1.2; ///< (the view ring's radius: the others' times this)
+        // a drag of the rotation gizmo (see begin_rotate and rotate_dragged)
+        struct rotate_drag
+        {
+            int handle = -1;
+            vec3 axis;                  ///< (a ring's axis (world, unit); the view ring's: towards the camera)
+            point centre;               ///< (the gizmo's origin on the screen)
+            bool around = true;         ///< (a ring's angle: the mouse's around the centre; else (the ring edge on) along its tangent)
+            vec2 tangent;               ///< (a ring edge on: the way it turns on the screen where it was grabbed (unit))
+            scalar radius = 1.0;        ///< (the rings' radius on the screen (pixels))
+            scalar lastAngle = 0.0;     ///< (around: the mouse's angle around the centre, last)
+            scalar angle = 0.0;         ///< (a ring's: the angle turned so far (before snapping))
+            point startMouse;
+            vec3 right;                 ///< (free: the camera's right and up (world))
+            vec3 up;
+        };
         struct drag
         {
-            int axis = -1;                      ///< (gizmo handle: 0 x, 1 y, 2 z; -1 none)
+            int axis = -1;                      ///< (gizmo handle: 0 x, 1 y, 2 z (Rotate: their rings, ViewRing, FreeRotation); -1 none)
             scene_graph::i_node::trs_transform start;
             vec3 origin;                        ///< (the gizmo's origin, world)
             vec3 direction;                     ///< (the handle's axis, world, unit)
@@ -1836,8 +1935,18 @@ namespace neogfx::DesignStudio
             bool changed = false;
             bool clone = false;                 ///< (Alt: the selection's copies dragged (see left_pressed))
             bool moved = false;                 ///< (a clone's: dragged (more than a click's jitter): the copies made (else none))
+            std::optional<scalar> step;         ///< (a clone's (moved): the selection's length along the axis (see left_dragged))
+            std::optional<std::pair<scalar, scalar>> span; ///< (Move: the selection's near and far sides along the axis, from the origin, as it began)
+            bool paint = false;                 ///< (Alt+Shift: copies painted, one beside another, where dragged (see drag_paint))
+            bool painting = false;                          ///< (a paint's: begun (its originals and step known))
+            std::optional<node_index> paintPrimary;         ///< (a paint's: the originals' primary)
+            std::vector<node_index> paintOriginals;         ///< (a paint's: the originals)
+            std::map<int, std::vector<node_index>> painted; ///< (a paint's copies: by how many lengths along the axis they are from the originals)
             std::vector<scene_graph::i_node::trs_transform> starts; ///< (the selection's (iSelected's), local)
             std::vector<vec3> startPositions;   ///< (the selection's, world)
+            std::optional<rotate_drag> rotation;            ///< (Rotate's)
+            std::array<vec3, 3> primaryAxes;                ///< (Rotate: the primary's own axes (world, unit) as it began)
+            std::vector<std::array<vec3, 3>> startAxes;     ///< (Rotate: the selection's (iSelected's) likewise)
         };
     public:
         scene_editor(i_element& aElement, i_widget& aParent, window_style aStyle) :
@@ -1852,6 +1961,21 @@ namespace neogfx::DesignStudio
             iInspectorLayout{ iInspector },
             iBrushes{ panel_layout(iSplitter, &i_ide::scene_toolbox_layout) },
             iBrushesLayout{ iBrushes, 7u, 3u, alignment::Left | alignment::Top },
+            iPaintPanel{ panel_layout(iSplitter, &i_ide::scene_toolbox_layout) },
+            iPaintLayout{ iPaintPanel },
+            iPaintbrushName{ iPaintLayout },
+            iPaintGrid{ iPaintLayout, 4u, 2u, alignment::Left | alignment::VCenter },
+            iPaintSpacingLabel{ iPaintGrid, "Spacing (widths)"_t },
+            iPaintSpacing{ iPaintGrid },
+            iPaintScaleLabel{ iPaintGrid, "Scale (least, most)"_t },
+            iPaintScaleRow{ iPaintGrid },
+            iPaintScaleLeast{ iPaintScaleRow },
+            iPaintScaleMost{ iPaintScaleRow },
+            iPaintTurnLabel{ iPaintGrid, "Turn at random"_t },
+            iPaintTurn{ iPaintGrid, "On"_t },
+            iPaintAlignLabel{ iPaintGrid, "Align to surface"_t },
+            iPaintAlign{ iPaintGrid, "On"_t },
+            iPaintHint{ iPaintLayout, "Drag to paint; Shift+drag to erase"_t },
             iNameRow{ iInspectorLayout },
             iNameLabel{ iNameRow, "Name"_t },
             iName{ iNameRow },
@@ -1909,7 +2033,10 @@ namespace neogfx::DesignStudio
             iShowGrid{ "Grid"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/grid.svg" },
             iCameraMode{ "Orbit"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/orbit.svg" },
             iFrame{ "Frame"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/frame.svg" },
+            iResetPlayer{ "Reset player"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/spawn_point.svg" },
             iAddBrush{ "Brush"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/brush.svg" },
+            iPaint{ "Paint"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/paint.svg" },
+            iModeling{ "Model"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/modeling.svg" },
             iAddSpawn{ "Spawn Point"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/spawn_point.svg" },
             iAddLight{ "Light"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/light.svg" },
             iAddEmpty{ "Empty"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/empty.svg" },
@@ -1986,21 +2113,43 @@ namespace neogfx::DesignStudio
                 iHierarchy.set_size_policy(size_constraint::Expanding);
                 iInspector.set_size_policy(size_constraint::Expanding);
                 iBrushes.set_size_policy(size_constraint::Expanding);
+                iPaintPanel.set_size_policy(size_constraint::Expanding);
                 iSink += activated([this, ide]()
                 {
                     for (auto* editor : editors())
                         editor->show_panels(editor == this);
                     ide->show_scene_tabs(true);
+                    if (active() != this)
+                    {
+                        active() = this;
+                        notify_assets_changed();
+                    }
                 });
                 iSink += ide->perspective_changed([this]() { apply_perspective(); });
                 iSink += closed([this, ide]()
                 {
                     show_panels(false);
                     std::erase(editors(), this);
+                    if (active() == this)
+                    {
+                        active() = editors().empty() ? nullptr : editors().back();
+                        notify_assets_changed();
+                    }
                     if (editors().empty())
                         ide->show_scene_tabs(false);
                 });
             }
+            iModelingPanel = std::make_unique<modeling_panel>(panel_layout(iSplitter, &i_ide::scene_toolbox_layout));
+            iModelingPanel->hide();
+            iModelingPanel->OnTool = [this](std::string const& aTool) { modeling_tool(aTool); };
+            iModelingPanel->OnMode = [this](mesh_element_mode aMode)
+            {
+                if (iModelingState)
+                {
+                    iModelingState->set_mode(aMode);
+                    iViewport.update();
+                }
+            };
             iHierarchy.set_focus_policy(focus_policy::NoFocus);
             iColliderMesh.set_focus_policy(focus_policy::NoFocus);
             iColliderModel.set_focus_policy(focus_policy::NoFocus);
@@ -2021,6 +2170,369 @@ namespace neogfx::DesignStudio
         {
             return *iModel;
         }
+    public:
+        // the active editor (the last activated: its assets are the asset toolbox's Scene assets, see asset_toolbox)
+        static scene_editor*& active()
+        {
+            static scene_editor* sActive = nullptr;
+            return sActive;
+        }
+        std::filesystem::path folder() const
+        {
+            return std::filesystem::path{ iPath }.parent_path();
+        }
+        std::string const& path() const
+        {
+            return iPath;
+        }
+        // ---- assets (see asset_toolbox): each a change ----
+        scene_graph::index new_material()
+        {
+            begin_change();
+            auto const material = iModel->add_material(color::White, false, unique_asset_name(asset_kind::Material, "material"));
+            end_change(false);
+            update_material_slots();
+            return material;
+        }
+        void rename_asset(asset_ref const& aAsset, std::string const& aName)
+        {
+            if (aAsset.inProject || aName.empty())
+                return;
+            begin_change();
+            switch (aAsset.kind)
+            {
+            case asset_kind::Material:
+                iModel->material(aAsset.index).set_name(aName);
+                break;
+            case asset_kind::Mesh:
+                iModel->mesh(aAsset.index).set_name(aName);
+                break;
+            case asset_kind::Texture:
+                iModel->texture(aAsset.index).set_name(aName);
+                break;
+            }
+            end_change(false);
+            update_material_slots();
+        }
+        void duplicate_asset(asset_ref const& aAsset)
+        {
+            if (aAsset.inProject)
+                return;
+            begin_change();
+            auto const copy_name = [&](auto const& aName)
+            {
+                return unique_asset_name(aAsset.kind, (aName ? aName->to_std_string() : std::string{ "asset" }) + " copy");
+            };
+            switch (aAsset.kind)
+            {
+            case asset_kind::Material:
+                {
+                    auto copy = iModel->material(aAsset.index);
+                    copy.set_name(copy_name(copy.name()));
+                    iModel->add(copy);
+                }
+                break;
+            case asset_kind::Mesh:
+                {
+                    auto copy = iModel->mesh(aAsset.index);
+                    copy.set_name(copy_name(copy.name()));
+                    iModel->add(copy);
+                }
+                break;
+            case asset_kind::Texture:
+                {
+                    auto copy = iModel->texture(aAsset.index);
+                    copy.set_name(copy_name(copy.name()));
+                    iModel->add(copy);
+                }
+                break;
+            }
+            end_change(false);
+            update_material_slots();
+        }
+        // (only if nothing uses it (else why not))
+        bool delete_asset(asset_ref const& aAsset, std::string& aWhy)
+        {
+            if (aAsset.inProject)
+                return false;
+            auto const name_of = [](auto const& aThing, std::string const& aKind, std::size_t aIndex)
+            {
+                return aThing.name() ? aThing.name()->to_std_string() : aKind + " " + std::to_string(aIndex);
+            };
+            switch (aAsset.kind)
+            {
+            case asset_kind::Material:
+                for (scene_graph::index m = 0u; m < iModel->mesh_count(); ++m)
+                    for (std::uint32_t p = 0u; p < iModel->mesh(m).primitive_count(); ++p)
+                        if (iModel->mesh(m).primitive(p).material() == aAsset.index)
+                            return aWhy = "it is used by the mesh " + name_of(iModel->mesh(m), "mesh", m), false;
+                break;
+            case asset_kind::Mesh:
+                for (node_index n = 0u; n < iModel->node_count(); ++n)
+                    if (iModel->node(n).has_mesh() && iModel->node(n).mesh() == aAsset.index)
+                        return aWhy = "it is used by the node " + name_of(iModel->node(n), "node", n), false;
+                break;
+            case asset_kind::Texture:
+                for (scene_graph::index m = 0u; m < iModel->material_count(); ++m)
+                {
+                    auto const& material = iModel->material(m);
+                    for (auto const* reference : { static_cast<scene_graph::i_texture_reference const*>(&material.pbr_metallic_roughness().base_color_texture()),
+                        static_cast<scene_graph::i_texture_reference const*>(&material.pbr_metallic_roughness().metallic_roughness_texture()) })
+                        if (reference->has_texture() && reference->texture() == aAsset.index)
+                            return aWhy = "it is used by the material " + name_of(material, "material", m), false;
+                    if ((material.normal_texture().has_texture() && material.normal_texture().texture() == aAsset.index) ||
+                        (material.occlusion_texture().has_texture() && material.occlusion_texture().texture() == aAsset.index) ||
+                        (material.emissive_texture().has_texture() && material.emissive_texture().texture() == aAsset.index))
+                        return aWhy = "it is used by the material " + name_of(material, "material", m), false;
+                }
+                break;
+            }
+            iModeling.set_checked(false);
+            begin_change();
+            if (aAsset.kind == asset_kind::Material)
+                iModel->remove_material(aAsset.index);
+            else if (aAsset.kind == asset_kind::Mesh)
+                iModel->remove_mesh(aAsset.index);
+            else
+                iModel->remove_texture(aAsset.index);
+            end_change(true);
+            iViewport.rebuild();
+            update_material_slots();
+            return true;
+        }
+        // a mesh edited (modeling mode) on the first node that has it (selected)
+        void edit_mesh(scene_graph::index aMesh)
+        {
+            for (node_index n = 0u; n < iModel->node_count(); ++n)
+                if (iModel->node(n).has_mesh() && iModel->node(n).mesh() == aMesh)
+                {
+                    iModeling.set_checked(false);
+                    select(n);
+                    iModeling.set_checked(true);
+                    return;
+                }
+            status_bar().set_message(string{ "No node has that mesh: drag it into the scene first" });
+        }
+        // (the mesh editor: a scene editor opened on a model file, modeling its first node with a mesh)
+        void model_first_mesh()
+        {
+            for (node_index n = 0u; n < iModel->node_count(); ++n)
+                if (iModel->node(n).has_mesh())
+                {
+                    select(n);
+                    iModeling.set_checked(true);
+                    return;
+                }
+        }
+    private:
+        std::string unique_asset_name(asset_kind aKind, std::string const& aBase) const
+        {
+            auto const taken = [&](std::string const& aName)
+            {
+                auto const count = aKind == asset_kind::Material ? iModel->material_count() : aKind == asset_kind::Mesh ? iModel->mesh_count() : iModel->texture_count();
+                for (scene_graph::index i = 0u; i < count; ++i)
+                {
+                    auto const& name = aKind == asset_kind::Material ? iModel->material(i).name() : aKind == asset_kind::Mesh ? iModel->mesh(i).name() : iModel->texture(i).name();
+                    if (name && name->to_std_string() == aName)
+                        return true;
+                }
+                return false;
+            };
+            if (!taken(aBase))
+                return aBase;
+            for (std::size_t n = 2u;; ++n)
+                if (!taken(aBase + " " + std::to_string(n)))
+                    return aBase + " " + std::to_string(n);
+        }
+        // (where a drop puts something: on a surface, else on the ground)
+        vec3 drop_position(point const& aPosition) const
+        {
+            if (auto const surface = pick_surface(aPosition, {}))
+                return surface->first;
+            if (auto const ray = iViewport.ray(aPosition))
+                if (std::abs(ray->second.y) > 1e-9)
+                {
+                    auto const t = -ray->first.y / ray->second.y;
+                    if (t > 0.0 && t < 10000.0)
+                        return ray->first + ray->second * t;
+                }
+            return new_node_position();
+        }
+        // (the node and element (primitive) under the mouse)
+        std::optional<std::pair<node_index, std::uint32_t>> pick_element(point const& aPosition) const
+        {
+            auto const picked = pick(aPosition);
+            if (!picked || !iModel->node(*picked).has_mesh())
+                return {};
+            auto const world = world_of(*picked);
+            auto const ray = iViewport.ray(aPosition);
+            auto const inverse = world ? scene_editing::inverse(*world) : std::nullopt;
+            if (!ray || !inverse)
+                return std::make_pair(*picked, 0u);
+            auto const origin = scene_editing::transform_point(*inverse, ray->first);
+            auto const direction = scene_editing::transform_direction(*inverse, ray->second);
+            auto const& mesh = iModel->mesh(iModel->node(*picked).mesh());
+            std::optional<scalar> nearest;
+            std::uint32_t element = 0u;
+            for (std::uint32_t p = 0u; p < mesh.primitive_count(); ++p)
+            {
+                game::mesh m;
+                if (!scene_graph::to_ecs_mesh(*iModel, mesh.primitive(p), m))
+                    continue;
+                for (auto const& face : m.faces)
+                {
+                    if (face[0] >= m.vertices.size() || face[1] >= m.vertices.size() || face[2] >= m.vertices.size())
+                        continue;
+                    vec3 const a = m.vertices[face[0]].as<scalar>();
+                    auto const e1 = m.vertices[face[1]].as<scalar>() - a;
+                    auto const e2 = m.vertices[face[2]].as<scalar>() - a;
+                    auto const pv = direction.cross(e2);
+                    auto const det = e1.dot(pv);
+                    if (std::abs(det) < 1e-12)
+                        continue;
+                    auto const sv = origin - a;
+                    auto const u = sv.dot(pv) / det;
+                    auto const qv = sv.cross(e1);
+                    auto const v = direction.dot(qv) / det;
+                    auto const t = e2.dot(qv) / det;
+                    if (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && (!nearest || t < *nearest))
+                    {
+                        nearest = t;
+                        element = p;
+                    }
+                }
+            }
+            return std::make_pair(*picked, element);
+        }
+        bool can_drop_asset(asset_ref const& aAsset, point const& aPosition) const
+        {
+            if (aAsset.kind == asset_kind::Mesh)
+                return true;
+            return pick_element(aPosition).has_value() || (iModelingState && iModelingState->any_face_selected());
+        }
+        // A dropped asset: a mesh a new node (a project's model file referred to: see add_models) where it was dropped; a material 
+        // given to the element dropped on (modeling, with faces selected: to them); a texture made the base colour of that element's
+        // material. A project's file is brought into the scene first (a material's file's material and its textures; an image file 
+        // embedded).
+        void drop_asset(asset_ref const& aAsset, point const& aPosition)
+        {
+            auto const target = pick_element(aPosition);
+            auto const revision = iModel->revision();
+            begin_change();
+            bool structural = false;
+            try
+            {
+                if (aAsset.kind == asset_kind::Mesh)
+                {
+                    auto const at = drop_position(aPosition);
+                    node_index n;
+                    if (aAsset.inProject)
+                    {
+                        std::filesystem::path const file{ aAsset.path };
+                        std::error_code ec;
+                        auto const relative = std::filesystem::relative(file, folder(), ec);
+                        auto const uri = (ec || relative.empty() ? file : relative).generic_string();
+                        n = iModel->add_node(unique_name(file.stem().string()), at, vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3{ 1.0, 1.0, 1.0 }, new_node_parent());
+                        iModel->node(n).set_extensions(scene_template_detail::components("\"model\":{\"uri\":" + game::to_json_string(uri) + "}"));
+                        iModel->node(n).set_extensions(string{ game::with_scene_component(iModel->node(n).extensions().to_std_string(), "collider", true) });
+                    }
+                    else
+                    {
+                        auto const& mesh = iModel->mesh(aAsset.index);
+                        n = iModel->add_node(unique_name(mesh.name() ? mesh.name()->to_std_string() : std::string{ "mesh" }), at, vec4{ 0.0, 0.0, 0.0, 1.0 }, 
+                            vec3{ 1.0, 1.0, 1.0 }, new_node_parent(), aAsset.index);
+                        // (its base on the surface)
+                        if (auto const bounds = scene_editing::mesh_bounds(*iModel, aAsset.index))
+                        {
+                            auto trs = scene_editing::node_trs(iModel->node(n));
+                            trs.translation.y -= bounds->first.y;
+                            iModel->node(n).set_trs(trs);
+                        }
+                    }
+                    attach_root(n);
+                    end_nodes_added(revision, { n });
+                    select(n);
+                    return;
+                }
+                scene_graph::index index = aAsset.index;
+                if (aAsset.inProject)
+                {
+                    if (aAsset.kind == asset_kind::Material)
+                    {
+                        neogfx::file::gltf file{ aAsset.path };
+                        auto const before = iModel->material_count();
+                        iModel->append(scene_graph::scene_graph_model{ file.model() });
+                        if (iModel->material_count() == before)
+                            throw std::runtime_error{ "the file has no material" };
+                        index = before;
+                    }
+                    else
+                    {
+                        std::ifstream input{ aAsset.path, std::ios::binary };
+                        std::vector<char> data{ std::istreambuf_iterator<char>{ input }, std::istreambuf_iterator<char>{} };
+                        auto const extension = std::filesystem::path{ aAsset.path }.extension().string();
+                        auto const mime = extension == ".jpg" || extension == ".jpeg" || extension == ".JPG" ? "image/jpeg" : "image/png";
+                        auto const image = iModel->add_image(data.data(), data.size(), mime, std::filesystem::path{ aAsset.path }.stem().string());
+                        index = iModel->add_texture(image, {}, std::filesystem::path{ aAsset.path }.stem().string());
+                    }
+                    structural = true;
+                }
+                // (the faces being modelled, if some are selected and it is a material)
+                if (aAsset.kind == asset_kind::Material && iModelingState && iModelingState->any_face_selected())
+                {
+                    auto& m = *iModelingState;
+                    auto& poly = m.mesh();
+                    std::optional<std::uint32_t> element;
+                    for (std::uint32_t e = 0u; e < poly.elements.size(); ++e)
+                        if (poly.elements[e].material == index)
+                            element = e;
+                    if (!element)
+                    {
+                        element = static_cast<std::uint32_t>(poly.elements.size());
+                        poly.elements.push_back(me::element_info{ index });
+                    }
+                    me::assign_element(poly, m.selected_faces(), *element);
+                    me::regroup_coplanar(poly, m.selected_faces());
+                    m.store(*iModel);
+                    end_change(true);
+                    modeling_geometry_changed();
+                    update_material_slots();
+                    return;
+                }
+                if (!target)
+                {
+                    end_change(structural);
+                    return;
+                }
+                auto& mesh = iModel->mesh(iModel->node(target->first).mesh());
+                if (target->second >= mesh.primitives().size())
+                {
+                    end_change(structural);
+                    return;
+                }
+                auto& primitive = mesh.primitives()[target->second];
+                if (aAsset.kind == asset_kind::Material)
+                    primitive.set_material(index);
+                else
+                {
+                    if (!primitive.has_material())
+                        primitive.set_material(iModel->add_material(color::White));
+                    iModel->material(primitive.material()).pbr_metallic_roughness().base_color_texture().set_texture(index);
+                }
+                iModel->touch();
+                end_change(true);
+                iViewport.rebuild();
+                select(target->first);
+                update_material_slots();
+            }
+            catch (std::exception const& e)
+            {
+                end_change(structural);
+                status_bar().set_message(string{ std::string{ "Drop: " } + e.what() });
+            }
+        }
+    public:
+
         std::optional<node_index> const& selection() const
         {
             return iSelection;
@@ -2099,6 +2611,464 @@ namespace neogfx::DesignStudio
             end_nodes_added(revision, { n });
             select(n);
             return n;
+        }
+        // paint mode (the Paint button): the selection becomes the paintbrush (see start_painting); a drag over surfaces paints copies
+        // of it there (see paint_at), one change a stroke
+        bool paint_mode() const
+        {
+            return iPaint.is_checked();
+        }
+        // (the selection made the paintbrush (by name: kept as nodes are renumbered); with none, paint mode left)
+        void start_painting()
+        {
+            if (!iSelection)
+            {
+                iPaint.set_checked(false);
+                status_bar().set_message("Select what to paint with, then Paint"_t);
+                return;
+            }
+            iAddBrush.set_checked(false);
+            iPaintbrush.clear();
+            auto const name_of = [&](node_index aNode)
+            {
+                auto const& name = iModel->node(aNode).name();
+                return name.has_value() ? name.value().to_std_string() : "#" + std::to_string(aNode);
+            };
+            iPaintbrush.push_back(name_of(*iSelection));
+            for (auto n : selection_roots())
+                if (n != *iSelection)
+                    iPaintbrush.push_back(name_of(n));
+            status_bar().set_message(string{ "Painting with " + iPaintbrush[0] });
+            iPaintbrushName.set_text(string{ "Paintbrush: " + iPaintbrush[0] });
+            iViewport.update();
+        }
+        std::optional<node_index> node_named(std::string const& aName) const
+        {
+            if (!aName.empty() && aName[0] == '#')
+            {
+                auto const n = static_cast<node_index>(std::stoul(aName.substr(1)));
+                return n < iModel->node_count() ? std::optional<node_index>{ n } : std::nullopt;
+            }
+            for (node_index n = 0u; n < iModel->node_count(); ++n)
+                if (iModel->node(n).name().has_value() && iModel->node(n).name().value().to_std_string() == aName)
+                    return n;
+            return {};
+        }
+        // (a stroke begun (aErase: erasing): the paintbrush found, and the copies' spacing: its footprint (its width or depth, the 
+        // greater), as many as the Spacing setting)
+        void begin_stroke(bool aErase)
+        {
+            iStroke = std::nullopt;
+            paint_stroke stroke;
+            stroke.erase = aErase;
+            for (auto const& name : iPaintbrush)
+                if (auto const n = node_named(name))
+                    stroke.brush.push_back(*n);
+            if (stroke.brush.empty())
+            {
+                status_bar().set_message("The paintbrush has gone: select what to paint with, then Paint"_t);
+                iPaint.set_checked(false);
+                return;
+            }
+            stroke.primary = stroke.brush[0];
+            select(stroke.primary, stroke.brush, true);
+            if (auto const bounds = selection_bounds())
+                stroke.spacing = std::max({ bounds->second.x - bounds->first.x, bounds->second.z - bounds->first.z, 0.1 }) * iPaintSpacing.value();
+            iStroke = stroke;
+        }
+        // (the component (in its glTF extras) of a copy painted with the paintbrush: see paint_at and erase_at)
+        std::string painted_with() const
+        {
+            return iPaintbrush.empty() ? std::string{} : "painted_with:" + iPaintbrush[0];
+        }
+        // (a copy of the paintbrush painted where the mouse is over a surface (not the paintbrush, nor this stroke's copies), unless
+        // too near another of the stroke's (see begin_stroke): its base on the surface, upright (or aligned to the surface), turned 
+        // about its up at random and scaled at random (as the settings say), marked as painted with the paintbrush; erasing, see 
+        // erase_at)
+        void paint_at(point const& aPosition)
+        {
+            if (!iStroke)
+                return;
+            auto& stroke = *iStroke;
+            if (stroke.erase)
+            {
+                erase_at(aPosition);
+                return;
+            }
+            auto excluded = stroke.brush;
+            excluded.insert(excluded.end(), stroke.copies.begin(), stroke.copies.end());
+            auto const surface = pick_surface(aPosition, excluded);
+            if (!surface)
+                return;
+            auto const hit = surface->first;
+            if (std::any_of(stroke.at.begin(), stroke.at.end(), [&](vec3 const& aAt) { return (aAt - hit).magnitude() < stroke.spacing; }))
+                return;
+            if (!stroke.changed)
+            {
+                begin_change();
+                stroke.changed = true;
+            }
+            select(stroke.primary, stroke.brush, true);
+            duplicate(false);
+            if (!iSelection)
+                return;
+            // (turned, aligned and scaled about its base's centre, which is put on the surface)
+            auto const bounds = selection_bounds();
+            if (!bounds)
+                return;
+            vec3 const pivot{ (bounds->first.x + bounds->second.x) / 2.0, bounds->first.y, (bounds->first.z + bounds->second.z) / 2.0 };
+            vec3 const up{ 0.0, 1.0, 0.0 };
+            auto const yaw = iPaintTurn.is_checked() ? std::uniform_real_distribution<scalar>{ 0.0, 2.0 * std::numbers::pi }(iPaintRandom) : 0.0;
+            vec4 tilt{ 0.0, 0.0, 0.0, 1.0 };
+            if (iPaintAlign.is_checked())
+            {
+                auto const cosine = std::clamp(up.dot(surface->second), -1.0, 1.0);
+                if (cosine < -0.9999)
+                    tilt = scene_graph::scene_graph_3d::axis_angle(vec3{ 1.0, 0.0, 0.0 }, std::numbers::pi);
+                else if (cosine < 0.9999)
+                    tilt = scene_graph::scene_graph_3d::axis_angle(up.cross(surface->second).normalized(), std::acos(cosine));
+            }
+            auto const turn = scene_graph::scene_graph_3d::multiply(tilt, scene_graph::scene_graph_3d::axis_angle(up, yaw));
+            auto const least = std::min(iPaintScaleLeast.value(), iPaintScaleMost.value());
+            auto const most = std::max(iPaintScaleLeast.value(), iPaintScaleMost.value());
+            auto const scale = most > least ? std::uniform_real_distribution<scalar>{ least, most }(iPaintRandom) : least;
+            auto const roots = selection_roots();
+            auto const tag = painted_with();
+            for (auto n : roots)
+            {
+                auto const world = world_of(n);
+                if (!world)
+                    continue;
+                auto const position = hit + scene_editing::rotate(turn, (scene_editing::translation_of(*world) - pivot) * scale);
+                auto const parent = parent_of(n);
+                auto const parentWorld = parent ? world_of(*parent) : std::nullopt;
+                auto const inverseParent = parentWorld ? scene_editing::inverse(*parentWorld) : std::nullopt;
+                auto trs = scene_editing::node_trs(iModel->node(n));
+                trs.translation = inverseParent ? scene_editing::transform_point(*inverseParent, position) : position;
+                trs.rotation = scene_graph::scene_graph_3d::multiply(turn, trs.rotation);
+                trs.scale = trs.scale * scale;
+                iModel->node(n).set_trs(trs);
+                iModel->node(n).set_extras(string{ game::with_scene_component(iModel->node(n).extras().to_std_string(), tag, true) });
+            }
+            stroke.at.push_back(hit);
+            stroke.copies.insert(stroke.copies.end(), roots.begin(), roots.end());
+            update_display(false);
+            iViewport.update();
+        }
+        // (Shift+drag: the copies painted with the paintbrush (see painted_with) whose bases are near where the mouse is over a surface
+        // (within half the spacing, across) erased)
+        void erase_at(point const& aPosition)
+        {
+            auto& stroke = *iStroke;
+            auto const surface = pick_surface(aPosition, stroke.brush);
+            if (!surface)
+                return;
+            auto const tag = painted_with();
+            auto const radius = std::max(stroke.spacing / 2.0, 0.25);
+            std::vector<node_index> erased;
+            for (node_index n = 0u; n < iModel->node_count(); ++n)
+            {
+                auto const extras = iModel->node(n).extras().to_std_string();
+                if (game::with_scene_component(extras, tag, false) == extras)
+                    continue;
+                auto const world = world_of(n);
+                if (!world)
+                    continue;
+                auto const offset = scene_editing::translation_of(*world) - surface->first;
+                if (std::sqrt(offset.x * offset.x + offset.z * offset.z) < radius)
+                    erased.push_back(n);
+            }
+            if (erased.empty())
+                return;
+            if (!stroke.changed)
+            {
+                begin_change();
+                stroke.changed = true;
+            }
+            select(erased.back(), erased, true);
+            remove_selection();
+            // (the paintbrush found again: removing renumbers the nodes)
+            stroke.brush.clear();
+            for (auto const& name : iPaintbrush)
+                if (auto const n = node_named(name))
+                    stroke.brush.push_back(*n);
+            stroke.primary = stroke.brush.empty() ? std::nullopt : std::optional<node_index>{ stroke.brush[0] };
+            iViewport.update();
+        }
+        // (a stroke ended: its copies selected, its change ended)
+        void end_stroke()
+        {
+            auto const stroke = std::move(*iStroke);
+            iStroke = std::nullopt;
+            if (!stroke.changed)
+                return;
+            select(stroke.copies.empty() ? std::nullopt : std::optional<node_index>{ stroke.copies.back() }, stroke.copies, true);
+            end_change(false);
+        }
+        // (the triangles of a mesh's primitives, as of the model's geometry)
+        std::vector<game::mesh> const& pick_meshes(scene_graph::index aMesh) const
+        {
+            auto const geometry = std::make_tuple(static_cast<std::size_t>(iModel->mesh_count()), static_cast<std::size_t>(iModel->accessor_count()), 
+                iModel->buffer_count() > 0u ? std::as_const(*iModel).buffer(0u).byte_length() : std::size_t{ 0u });
+            if (iPickGeometry != geometry)
+            {
+                iPickMeshes.clear();
+                iPickGeometry = geometry;
+            }
+            auto existing = iPickMeshes.find(aMesh);
+            if (existing == iPickMeshes.end())
+            {
+                std::vector<game::mesh> meshes;
+                for (std::uint32_t p = 0u; p < iModel->mesh(aMesh).primitive_count(); ++p)
+                {
+                    game::mesh m;
+                    if (scene_graph::to_ecs_mesh(*iModel, iModel->mesh(aMesh).primitive(p), m))
+                        meshes.push_back(std::move(m));
+                }
+                existing = iPickMeshes.emplace(aMesh, std::move(meshes)).first;
+            }
+            return existing->second;
+        }
+        // (where the mouse is over a surface, world, and the surface's normal (towards the view): the nearest of the scene's meshes' 
+        // triangles hit (not a hidden node's, nor any of aExcluded's or their descendants'), else of the boxes of the models referred to 
+        // (their normal the vertical), else the ground (y 0))
+        std::optional<std::pair<vec3, vec3>> pick_surface(point const& aPosition, std::vector<node_index> const& aExcluded) const
+        {
+            auto const ray = iViewport.ray(aPosition);
+            if (!ray)
+                return {};
+            auto const world = scene_graph::world_transformations(*iModel, iModel->active_scene());
+            auto const excluded = [&](node_index aNode)
+            {
+                return std::any_of(aExcluded.begin(), aExcluded.end(), [&](node_index aRoot) { return is_self_or_descendant(aNode, aRoot); });
+            };
+            std::optional<scalar> nearest;
+            vec3 normal{ 0.0, 1.0, 0.0 };
+            auto const consider = [&](vec3 const& aWorldHit, vec3 const& aNormal)
+            {
+                auto const distance = (aWorldHit - ray->first).magnitude();
+                if (!nearest || distance < *nearest)
+                {
+                    nearest = distance;
+                    normal = aNormal;
+                }
+            };
+            for (node_index n = 0u; n < iModel->node_count() && n < world.size(); ++n)
+            {
+                if (!world[n] || hidden(n) || !iModel->node(n).has_mesh() || iModel->node(n).mesh() >= iModel->mesh_count() || excluded(n))
+                    continue;
+                auto const bounds = scene_editing::mesh_bounds(*iModel, iModel->node(n).mesh());
+                auto const inverse = scene_editing::inverse(*world[n]);
+                if (!bounds || !inverse)
+                    continue;
+                auto const localOrigin = scene_editing::transform_point(*inverse, ray->first);
+                auto const localDirection = scene_editing::transform_direction(*inverse, ray->second);
+                if (!scene_editing::ray_box(localOrigin, localDirection, bounds->first, bounds->second))
+                    continue;
+                // (its triangles: Moller-Trumbore, either side)
+                for (auto const& mesh : pick_meshes(iModel->node(n).mesh()))
+                    for (auto const& face : mesh.faces)
+                    {
+                        if (face[0] >= mesh.vertices.size() || face[1] >= mesh.vertices.size() || face[2] >= mesh.vertices.size())
+                            continue;
+                        vec3 const a = mesh.vertices[face[0]].as<scalar>();
+                        vec3 const e1 = mesh.vertices[face[1]].as<scalar>() - a;
+                        vec3 const e2 = mesh.vertices[face[2]].as<scalar>() - a;
+                        auto const p = localDirection.cross(e2);
+                        auto const det = e1.dot(p);
+                        if (std::abs(det) < 1e-12)
+                            continue;
+                        auto const s = localOrigin - a;
+                        auto const u = s.dot(p) / det;
+                        if (u < 0.0 || u > 1.0)
+                            continue;
+                        auto const q = s.cross(e1);
+                        auto const v = localDirection.dot(q) / det;
+                        if (v < 0.0 || u + v > 1.0)
+                            continue;
+                        auto const t = e2.dot(q) / det;
+                        if (t > 1e-9)
+                        {
+                            auto faceNormal = scene_editing::transform_direction(*world[n], e1).cross(scene_editing::transform_direction(*world[n], e2));
+                            if (faceNormal.magnitude() > 1e-12)
+                                faceNormal = faceNormal.normalized();
+                            if (faceNormal.dot(ray->second) > 0.0)
+                                faceNormal = -faceNormal;
+                            consider(scene_editing::transform_point(*world[n], localOrigin + localDirection * t), faceNormal);
+                        }
+                    }
+            }
+            for_each_model_mesh([&](node_index aOwner, mat44 const& aWorld, std::pair<vec3, vec3> const& aBounds)
+            {
+                if (hidden(aOwner) || excluded(aOwner))
+                    return;
+                auto const inverse = scene_editing::inverse(aWorld);
+                if (!inverse)
+                    return;
+                auto const localOrigin = scene_editing::transform_point(*inverse, ray->first);
+                auto const localDirection = scene_editing::transform_direction(*inverse, ray->second);
+                if (auto const t = scene_editing::ray_box(localOrigin, localDirection, aBounds.first, aBounds.second))
+                    consider(scene_editing::transform_point(aWorld, localOrigin + localDirection * *t), vec3{ 0.0, 1.0, 0.0 });
+            });
+            if (nearest)
+                return std::make_pair(ray->first + ray->second.normalized() * *nearest, normal);
+            if (ray->second.y < -1e-9)
+            {
+                auto const t = -ray->first.y / ray->second.y;
+                if (t > 0.0 && t < 1000.0)
+                    return std::make_pair(ray->first + ray->second * t, vec3{ 0.0, 1.0, 0.0 });
+            }
+            return {};
+        }
+        // (the modes' toolbar actions: the tools, brush, paint and modeling modes, clone mode and snapping)
+        std::array<neogfx::action*, 9> mode_actions()
+        {
+            return { &iSelectTool, &iMoveTool, &iRotateTool, &iScaleTool, &iAddBrush, &iPaint, &iModeling, &iDuplicate, &iSnap };
+        }
+        // the modes' toolbar icons' glows: the icons themselves are their own (themable) images at the toolbars' icon size, as the 
+        // other buttons' are (so their buttons are the same size and line up when the toolbar wraps); each glow alone (the icon's 
+        // size and the glow's margin all round, the icon in the middle, made as the perspectives' icons' glows are), drawn by the 
+        // toolbar (before its buttons, so it may reach past the button's image) centred on the button's image while the mode is 
+        // active (see animate_glow); made again if the toolbars' icon size (aIconSizeChanged: the toolbar having just sized the 
+        // buttons' images to it) changes
+        void update_mode_icons(bool aIconSizeChanged = true)
+        {
+            for (auto* action : mode_actions())
+                if (auto* const button = toolbar_button_of(*action))
+                {
+                    auto& image = button->image_widget();
+                    scoped_units su{ image, units::Pixels };
+                    auto source = iModeIconSources.find(action);
+                    if (source == iModeIconSources.end())
+                        source = iModeIconSources.emplace(action, std::make_pair(texture{ action->image() }, size{})).first;
+                    if (aIconSizeChanged || source->second.second.cx < 1.0)
+                    {
+                        if (!image.has_fixed_size())
+                            continue;
+                        source->second.second = image.fixed_size();
+                    }
+                    auto const& icon = source->second.first;
+                    auto const iconExtents = source->second.second;
+                    if (icon.is_empty() || iconExtents.cx < 1.0 || iconExtents.cy < 1.0)
+                        continue;
+                    auto const radius = glow_radius(image.dpi_scale_factor());
+                    auto const margin = std::ceil(blur_filter{ rect{}, radius }.outset());
+                    // (each its icon's own colour)
+                    auto const glowColor = action == &iAddBrush ? BrushGlowColor : action == &iPaint ? color{ 0xA5, 0xD6, 0xA7 } : 
+                        action == &iModeling || action == &iDuplicate ? color{ 0xCE, 0x93, 0xD8 } : action == &iSnap ? color{ 0x80, 0xCB, 0xC4 } : ModeGlowColor;
+                    texture glow{ iconExtents + size{ margin * 2.0 }, image.dpi_scale_factor(), texture_sampling::Multisample };
+                    {
+                        graphics_context gc{ glow };
+                        scoped_render_target srt{ gc };
+                        rect const all{ point{}, glow.extents() };
+                        scoped_filter sf{ gc, blur_filter{ all, radius, gain{ 2.0 } } };
+                        sf.front_buffer().draw_texture(rect{ point{ margin, margin }, iconExtents }, icon, glowColor, shader_effect::ColorizeAlpha);
+                    }
+                    iGlows.insert_or_assign(action, std::make_pair(glow, margin));
+                }
+            if (!iGlowsDrawn)
+            {
+                iGlowsDrawn = true;
+                iGlowSink += iToolbar.PaintingChildren([this](i_graphics_context& aGc)
+                {
+                    scoped_units su{ iToolbar, units::Pixels };
+                    for (auto* action : mode_actions())
+                    {
+                        auto const glow = iGlows.find(action);
+                        auto* const button = toolbar_button_of(*action);
+                        if (!action->is_checked() || glow == iGlows.end() || button == nullptr || !button->effectively_visible())
+                            continue;
+                        auto const source = iModeIconSources.find(action);
+                        if (source == iModeIconSources.end())
+                            continue;
+                        // (centred on the icon where the button's image draws it (its placement rect: not its client rect's 
+                        // centre, which it may be off), the glow (made for the icon at its image's size, its margin all round) 
+                        // scaled with it if drawn another size)
+                        auto& image = button->image_widget();
+                        scoped_units su2{ image, units::Pixels };
+                        auto const where = iToolbar.to_client_coordinates(image.to_window_coordinates(image.placement_rect()));
+                        auto const& iconExtents = source->second.second;
+                        if (where.cx < 1.0 || where.cy < 1.0 || iconExtents.cx < 1.0 || iconExtents.cy < 1.0)
+                            continue;
+                        auto const margin = glow->second.second;
+                        size const extents{ (iconExtents.cx + margin * 2.0) * where.cx / iconExtents.cx, 
+                            (iconExtents.cy + margin * 2.0) * where.cy / iconExtents.cy };
+                        aGc.draw_texture(rect{ where.center() - point{ extents.cx / 2.0, extents.cy / 2.0 }, extents }, 
+                            glow->second.first, color::White.with_alpha(pulse_mode_icons() ? glow_alpha() : 1.0));
+                    }
+                });
+            }
+        }
+        // (the glow around a mode's icon: its blur's radius, the perspectives' icons' glow's (see main_window_ex::
+        // update_perspective_icons): 2.5 dip, whatever the icon's size)
+        static scalar glow_radius(scalar aDpiScale)
+        {
+            return 2.5 * aDpiScale;
+        }
+        // (an active mode's toolbar icon glowing: its glow at full strength (see update_mode_icons) drawn behind it, with the alpha it is 
+        // drawn with rising and falling (see glow_alpha), unless that is turned off (a setting), the timer having the icon drawn again)
+        void animate_glow()
+        {
+            if (!pulse_mode_icons())
+                return;
+            for (auto* action : mode_actions())
+                if (action->is_checked())
+                {
+                    iToolbar.update();
+                    break;
+                }
+        }
+        // (whether the active modes' icons' glows pulse (a setting: on unless turned off))
+        bool pulse_mode_icons() const
+        {
+            return iPulseModeIcons == nullptr || iPulseModeIcons->value<bool>(true);
+        }
+        // (its icon drawn again, without its glow, as it is no longer active)
+        void stop_glow(neogfx::action& aAction)
+        {
+            if (auto* const button = toolbar_button_of(aAction))
+                button->image_widget().update();
+        }
+        // (the toolbar's button for an action)
+        toolbar_button* toolbar_button_of(i_action const& aAction)
+        {
+            for (std::uint32_t index = 0u; index < iToolbar.button_count(); ++index)
+                if (&iToolbar.button(index).action() == &aAction)
+                    return &iToolbar.button(index);
+            return nullptr;
+        }
+        // (the glow's alpha now: rising and falling, once a second)
+        static double glow_alpha()
+        {
+            auto const seconds = std::chrono::duration<double>{ std::chrono::steady_clock::now().time_since_epoch() }.count();
+            return 0.15 + 0.85 * (0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * std::fmod(seconds, 1.0)));
+        }
+        // the cursor in brush and paint modes: a paint brush (white, outlined dark, so as to show over any scene), its hotspot the 
+        // bristles' tip, made at the view's DPI scale (with its SVG not loaded, the usual cursor)
+        std::optional<neogfx::mouse_cursor> brush_cursor()
+        {
+            auto const dpiScale = iViewport.dpi_scale_factor();
+            if (!iBrushCursor || iBrushCursor->second != dpiScale)
+            {
+                neogfx::image const source{ ":/neogfx/DesignStudio/default_nel/resources/scene_editor/brush_cursor.svg", dpiScale };
+                std::optional<neogfx::mouse_cursor> made;
+                if (source.cpixels() != nullptr && source.extents().cx >= 1.0 && source.extents().cy >= 1.0)
+                {
+                    custom_mouse_cursor cursor;
+                    cursor.id = custom_mouse_cursor::next_id();
+                    cursor.extents = basic_size<std::uint32_t>{ static_cast<std::uint32_t>(source.extents().cx), static_cast<std::uint32_t>(source.extents().cy) };
+                    auto const* const bytes = static_cast<std::uint8_t const*>(source.cpixels());
+                    cursor.pixels = std::make_shared<std::vector<std::uint8_t> const>(bytes, bytes + std::size_t{ cursor.extents.cx } * cursor.extents.cy * 4u);
+                    // (the tip, at (3, 29) of the SVG's 32 x 32)
+                    cursor.hotspot = basic_point<std::uint32_t>{ 
+                        std::min(cursor.extents.cx - 1u, static_cast<std::uint32_t>(std::round(3.0 * dpiScale))),
+                        std::min(cursor.extents.cy - 1u, static_cast<std::uint32_t>(std::round(29.0 * dpiScale))) };
+                    cursor.dpiScale = dpiScale;
+                    made = cursor;
+                }
+                iBrushCursor.emplace(made, dpiScale);
+            }
+            return iBrushCursor->first;
         }
         // brush mode (the Brush button): a click in the view puts a brush (see place_brush)
         bool brush_mode() const
@@ -2398,9 +3368,8 @@ namespace neogfx::DesignStudio
         // the selection's (else the scene's) bounds, world
         std::optional<std::pair<vec3, vec3>> selection_bounds() const
         {
-            auto const world = scene_graph::world_transformations(*iModel, iModel->active_scene());
             std::optional<std::pair<vec3, vec3>> bounds;
-            auto include = [&](vec3 const& aPoint)
+            for_each_selection_point([&](vec3 const& aPoint)
             {
                 if (!bounds)
                     bounds.emplace(aPoint, aPoint);
@@ -2409,7 +3378,28 @@ namespace neogfx::DesignStudio
                     bounds->first[a] = std::min(bounds->first[a], aPoint[a]);
                     bounds->second[a] = std::max(bounds->second[a], aPoint[a]);
                 }
-            };
+            });
+            return bounds;
+        }
+        // the selection's (else the scene's) extent along a (world) direction: its points' least and greatest distances along it
+        std::optional<std::pair<scalar, scalar>> selection_span(vec3 const& aDirection) const
+        {
+            std::optional<std::pair<scalar, scalar>> span;
+            for_each_selection_point([&](vec3 const& aPoint)
+            {
+                auto const distance = aPoint.dot(aDirection);
+                if (!span)
+                    span.emplace(distance, distance);
+                span->first = std::min(span->first, distance);
+                span->second = std::max(span->second, distance);
+            });
+            return span;
+        }
+        // (the selection's (else the scene's) points, world: its meshes' (and the models' it refers to) bounds' corners, else its 
+        // nodes' positions)
+        void for_each_selection_point(std::function<void(vec3 const&)> const& include) const
+        {
+            auto const world = scene_graph::world_transformations(*iModel, iModel->active_scene());
             for (node_index n = 0u; n < iModel->node_count() && n < world.size(); ++n)
             {
                 if (!world[n] || (!iSelected.empty() &&
@@ -2434,7 +3424,6 @@ namespace neogfx::DesignStudio
                     include(scene_editing::transform_point(aWorld, vec3{ (corner & 1) ? aBounds.second.x : aBounds.first.x,
                         (corner & 2) ? aBounds.second.y : aBounds.first.y, (corner & 4) ? aBounds.second.z : aBounds.first.z }));
             });
-            return bounds;
         }
     private:
         // the scene's file, else a new scene (empty: the New Scene command writes its template first)
@@ -2501,6 +3490,9 @@ namespace neogfx::DesignStudio
         {
             // (walk as fly, chase as orbit)
             auto const mode = iViewport.mode();
+            auto const perspective = perspective_mode().value_or(scene_viewport::camera_mode::Orbit);
+            auto const player = [](scene_viewport::camera_mode aMode) { return aMode == scene_viewport::camera_mode::Walk || aMode == scene_viewport::camera_mode::Chase; };
+            iResetPlayer.enable(player(mode) || player(perspective));
             bool const fly = mode == scene_viewport::camera_mode::Fly || mode == scene_viewport::camera_mode::Walk;
             iCameraMode.set_image(string{ fly ? 
                 ":/neogfx/DesignStudio/default_nel/resources/scene_editor/fly.svg" : 
@@ -2510,7 +3502,23 @@ namespace neogfx::DesignStudio
             iCameraMode.set_tool_tip_text(mode == scene_viewport::camera_mode::Walk ? "First person view camera (click to fly)"_t : 
                 mode == scene_viewport::camera_mode::Chase ? "Third person view camera (click to fly)"_t : 
                 mode == scene_viewport::camera_mode::Isometric ? "Isometric camera (Q/E: turn the view; click to fly)"_t : 
-                fly ? "Fly camera (click to orbit)"_t : "Orbit camera (click to fly)"_t);
+                fly ? (perspective == scene_viewport::camera_mode::Walk ? "Fly camera (click for first person view)"_t :
+                    perspective == scene_viewport::camera_mode::Chase ? "Fly camera (click for third person view)"_t :
+                    perspective == scene_viewport::camera_mode::Isometric ? "Fly camera (click for isometric)"_t : "Fly camera (click to orbit)"_t) :
+                "Orbit camera (click to fly)"_t);
+        }
+        // the camera mode of the IDE's perspective (see apply_perspective), if it has one
+        std::optional<scene_viewport::camera_mode> perspective_mode() const
+        {
+            if (iCameraPerspective == "3D_FPS_game")
+                return scene_viewport::camera_mode::Walk;
+            if (iCameraPerspective == "3D_top_down_game")
+                return scene_viewport::camera_mode::Chase;
+            if (iCameraPerspective == "2.5D_game")
+                return scene_viewport::camera_mode::Isometric;
+            if (iCameraPerspective == "3D_game")
+                return scene_viewport::camera_mode::Orbit;
+            return {};
         }
         // the IDE's perspective: 3D 1PV Game: the camera in first person view (walk); 3D 3PV Game: in third person view (chase);
         // 2.5D Game: isometric; 3D Game: orbit (the default)
@@ -2527,37 +3535,82 @@ namespace neogfx::DesignStudio
             if (!iCameraPerspective.empty())
                 editor_panels::save(iPanels, camera_key(iCameraPerspective), iViewport.camera_state(), false);
             iCameraPerspective = perspective;
-            if (iViewport.set_camera_state(editor_panels::load(iPanels, camera_key(perspective))))
+            auto const mode = perspective_mode();
+            // (as it was left; unless in another mode than the perspective's, flying aside (e.g. orbiting in 3PV, as the camera button 
+            // once allowed): then the perspective's, the player reset)
+            if (iViewport.set_camera_state(editor_panels::load(iPanels, camera_key(perspective))) && 
+                (!mode || iViewport.mode() == *mode || iViewport.mode() == scene_viewport::camera_mode::Fly))
             {
                 update_camera_mode();
                 return;
             }
-            if (perspective == "3D_FPS_game")
-                iViewport.set_mode(scene_viewport::camera_mode::Walk);
-            else if (perspective == "3D_top_down_game")
-                iViewport.set_mode(scene_viewport::camera_mode::Chase);
-            else if (perspective == "2.5D_game")
-                iViewport.set_mode(scene_viewport::camera_mode::Isometric);
-            else if (perspective == "3D_game")
-                iViewport.set_mode(scene_viewport::camera_mode::Orbit);
-            else
+            if (!mode)
+            {
+                update_camera_mode();
                 return;
+            }
+            iViewport.set_mode(*mode);
             update_camera_mode();
+            // (1PV and 3PV, the first time: the player on the ground (see reset_player))
+            reset_player();
         }
         void restore_camera()
         {
             if (iViewport.set_camera_state(editor_panels::load(iPanels, camera_key())))
                 update_camera_mode();
         }
+        // 1PV and 3PV: the player put back where it starts: at the scene's first spawn point (on what is below it), facing its way, 
+        // else on the ground where the view is looking
+        void reset_player()
+        {
+            // (from another camera (e.g. flying): the perspective's, if 1PV or 3PV)
+            auto const mode = iViewport.mode();
+            if (mode != scene_viewport::camera_mode::Walk && mode != scene_viewport::camera_mode::Chase)
+            {
+                auto const perspective = perspective_mode();
+                if (perspective != scene_viewport::camera_mode::Walk && perspective != scene_viewport::camera_mode::Chase)
+                    return;
+                iViewport.set_mode(*perspective);
+                update_camera_mode();
+            }
+            for (node_index n : game::nodes_with_scene_component(*iModel, "spawn_point"))
+            {
+                auto const world = world_of(n);
+                if (!world)
+                    continue;
+                auto const forward = scene_editing::transform_direction(*world, vec3{ 0.0, 0.0, -1.0 });
+                iViewport.place_player(scene_editing::translation_of(*world), std::atan2(-forward.x, -forward.z));
+                return;
+            }
+            auto const focus = iViewport.focus();
+            iViewport.place_player(vec3{ focus.x, 0.0, focus.z });
+        }
+        // the scene's "editor" component (on its first root node)
+        std::optional<game::scene_component> editor_component() const
+        {
+            if (!iModel || iModel->scene_count() == 0u)
+                return {};
+            auto const& scene = iModel->scene(iModel->active_scene());
+            if (!scene.nodes().empty() && scene.nodes()[0] < iModel->node_count())
+                return game::find_scene_component(iModel->node(scene.nodes()[0]), "editor");
+            return {};
+        }
+        // the grid's size: the scene's (its "editor" component's "grid" (metres)), if it has one, else the default (a setting)
+        void update_grid()
+        {
+            iSceneGrid = std::nullopt;
+            if (auto const editor = editor_component())
+                if (auto const sceneGrid = editor->number("grid", std::numeric_limits<double>::quiet_NaN()); std::isfinite(sceneGrid) && sceneGrid > 0.0)
+                    iSceneGrid = sceneGrid;
+            iGrid = iSceneGrid ? *iSceneGrid : iGridSize != nullptr ? iGridSize->value<double>(true) : 1.0;
+            iViewport.set_grid(grid());
+            iViewport.update();
+        }
         // the scene's "editor" component (on its first root node): the camera and grid to start with
         void apply_editor_component()
         {
-            auto const& scene = iModel->scene(iModel->active_scene());
-            std::optional<game::scene_component> editor;
-            if (!scene.nodes().empty() && scene.nodes()[0] < iModel->node_count())
-                editor = game::find_scene_component(iModel->node(scene.nodes()[0]), "editor");
-            iGrid = editor ? editor->number("grid", 1.0) : 1.0;
-            iViewport.set_grid(grid());
+            auto const editor = editor_component();
+            update_grid();
             if (editor && editor->text("camera") == "fly")
             {
                 // at eye height at the scene's first spawn point, if it has one, else at the edge of the scene looking in
@@ -2611,10 +3664,15 @@ namespace neogfx::DesignStudio
                     iToolbar.set_button_image_extents(size{ 64.0_dip, 64.0_dip });
                     break;
                 }
+                update_mode_icons();
             };
             iSink += iconSize.changing(icon_size_changed);
             iSink += iconSize.changed(icon_size_changed);
             icon_size_changed();
+            // (the grid's size (shown, and snapped to): the scene's, else the default (a setting): see update_grid)
+            iGridSize = &settings->setting("scene_editor.general.grid_size"_s);
+            iSink += iGridSize->changed([this]() { update_grid(); });
+            update_grid();
             // (the physics engine that the player (1PV and 3PV) is kept out of the scene's colliders by: a setting)
             auto& physicsEngine = settings->setting("scene_editor.general.physics_engine"_s);
             auto physics_engine_changed = [this, &physicsEngine]()
@@ -2642,6 +3700,8 @@ namespace neogfx::DesignStudio
             iSnap.set_tool_tip_text("Snap to the grid (and to 15 degrees, and to tenths of a scale)"_t);
             iShowGrid.set_tool_tip_text("Show the grid (G)"_t);
             iFrame.set_tool_tip_text("Frame the selection (F)"_t);
+            iResetPlayer.set_tool_tip_text("Reset player: back to the perspective's camera (1PV or 3PV), the player put at the scene's first spawn point (else where the view is looking), on the ground"_t);
+            iPaint.set_tool_tip_text("Paint mode: the selection becomes the paintbrush; drag over surfaces to paint copies of it there, upright, spaced so as not to overlap, turned at random (Esc: leave paint mode)"_t);
             iAddBrush.set_tool_tip_text("Brush mode: click in the scene to put a brush (a shape with a collider) there; its shape is chosen in the Toolbox (Esc: leave brush mode)"_t);
             iAddSpawn.set_tool_tip_text("Add a spawn point"_t);
             iAddLight.set_tool_tip_text("Add a point light"_t);
@@ -2670,8 +3730,11 @@ namespace neogfx::DesignStudio
             iToolbar.add_separator();
             iToolbar.add_action(iCameraMode);
             iToolbar.add_action(iFrame);
+            iToolbar.add_action(iResetPlayer);
             iToolbar.add_separator();
             iToolbar.add_action(iAddBrush);
+            iToolbar.add_action(iPaint);
+            iToolbar.add_action(iModeling);
             iToolbar.add_action(iAddSpawn);
             iToolbar.add_action(iAddLight);
             iToolbar.add_action(iAddEmpty);
@@ -2701,17 +3764,48 @@ namespace neogfx::DesignStudio
             iSink += iShowGrid.triggered([this]() { iViewport.show_grid(iShowGrid.is_checked()); });
             iSink += iCameraMode.triggered([this]()
             {
-                iViewport.set_mode(iViewport.mode() == scene_viewport::camera_mode::Fly ? scene_viewport::camera_mode::Orbit : scene_viewport::camera_mode::Fly);
+                // (fly, and back to the perspective's camera (orbit if it has none): 1PV, 3PV, isometric or orbit)
+                iViewport.set_mode(iViewport.mode() == scene_viewport::camera_mode::Fly ? 
+                    perspective_mode().value_or(scene_viewport::camera_mode::Orbit) : scene_viewport::camera_mode::Fly);
                 update_camera_mode();
                 iViewport.set_focus();
             });
             update_camera_mode();
             iSink += iFrame.triggered([this]() { frame_selection(); });
+            iSink += iResetPlayer.triggered([this]() { reset_player(); iViewport.set_focus(); });
             // (brush mode; its shapes (in the Toolbox: see i_ide::scene_toolbox_layout))
             iAddBrush.set_checkable(true);
             // (the brushes in the Toolbox while in brush mode: see update_toolbox)
-            iSink += iAddBrush.checked([this]() { update_toolbox(); });
-            iSink += iAddBrush.unchecked([this]() { update_toolbox(); });
+            iSink += iAddBrush.checked([this]() { iPaint.set_checked(false); iModeling.set_checked(false); update_toolbox(); });
+            // (modeling mode: the selected node's mesh edited; its tools in the Toolbox (see modeling_panel))
+            iModeling.set_checkable(true);
+            iModeling.set_tool_tip_text("Model: edit the selected node's mesh (its vertices, edges and faces, with the tools in the Toolbox) (Esc: done)"_t);
+            iSink += iModeling.checked([this]() { start_modeling(); });
+            iSink += iModeling.unchecked([this]() { stop_modeling(); });
+            // (paint mode: the selection the paintbrush; its settings in the Toolbox)
+            iPaint.set_checkable(true);
+            iPaintLayout.set_padding(neogfx::padding{ 4.0_dip });
+            iPaintLayout.set_spacing(size{ 4.0_dip });
+            iPaintGrid.set_spacing(size{ 8.0_dip, 4.0_dip });
+            iPaintScaleRow.set_spacing(size{ 4.0_dip });
+            iPaintSpacing.set_minimum(0.1);
+            iPaintSpacing.set_maximum(20.0);
+            iPaintSpacing.set_step(0.1);
+            iPaintSpacing.set_value(1.0);
+            for (auto* box : { &iPaintScaleLeast, &iPaintScaleMost })
+            {
+                box->set_minimum(0.01);
+                box->set_maximum(100.0);
+                box->set_step(0.1);
+                box->set_value(1.0);
+            }
+            iPaintTurn.set_checked(true);
+            for (i_widget* control : std::initializer_list<i_widget*>{ &iPaintTurn, &iPaintAlign })
+                control->set_focus_policy(focus_policy::NoFocus);
+            iPaintPanel.hide();
+            iSink += iPaint.checked([this]() { iModeling.set_checked(false); start_painting(); update_toolbox(); });
+            iSink += iPaint.unchecked([this]() { if (iStroke) end_stroke(); stop_glow(iPaint); update_toolbox(); iViewport.update(); });
+            iSink += iAddBrush.unchecked([this]() { stop_glow(iAddBrush); update_toolbox(); });
             iBrushesLayout.set_padding(neogfx::padding{ 4.0_dip });
             iBrushesLayout.set_spacing(size{ 2.0_dip });
             for (auto const& shape : scene_template_detail::brush_shapes())
@@ -2749,6 +3843,10 @@ namespace neogfx::DesignStudio
             iSink += iCollapseAll.triggered([this]() { collapse_hierarchy(); });
             iSink += iExpandAll.triggered([this]() { expand_hierarchy(); });
             update_actions();
+            // (the modes' icons with room for their glows; the glows pulsing, unless turned off (a setting: the app's))
+            update_mode_icons();
+            iPulseModeIcons = &settings->setting("environment.toolbars.pulse_mode_icons"_s);
+            iSink += iPulseModeIcons->changed([this]() { iToolbar.update(); });
         }
         void init_inspector()
         {
@@ -2828,7 +3926,7 @@ namespace neogfx::DesignStudio
                     begin_change();
                 for (auto m : materials)
                     aEdit(iModel->material(m));
-                if (!iDrag)
+                if (!iDrag && !iStroke)
                     iInChange = false;
                 iLastMaterialEdit = std::make_pair(material, field);
                 iLastMaterialEditUndo = iUndo_.size();
@@ -3030,6 +4128,21 @@ namespace neogfx::DesignStudio
             iViewport.OnKey = [this](key_code_e aKey, key_modifier aModifiers) { return key(aKey, aModifiers); };
             iViewport.OnCameraChanged = [this]() { update_camera_info(); };
             iSink += iViewport.Painted([this](i_graphics_context& aGc) { paint_overlay(aGc); });
+            // (assets dragged from the asset toolbox dropped into the scene: see drop_asset)
+            iViewport.enable_drag_drop_target();
+            iSink += iViewport.object_acceptable([this](i_drag_drop_object const& aObject, optional_point const& aPosition, drop_operation& aOperation)
+            {
+                if (dragged_asset() && aPosition)
+                    if (auto const asset = dragged_asset()(aObject))
+                        if (can_drop_asset(*asset, *aPosition))
+                            aOperation = drop_operation::Copy;
+            });
+            iSink += iViewport.object_dropped([this](i_drag_drop_object const& aObject, optional_point const& aPosition)
+            {
+                if (dragged_asset() && aPosition)
+                    if (auto const asset = dragged_asset()(aObject))
+                        drop_asset(*asset, *aPosition);
+            });
         }
     private:
         // undo: the scene as it was before a change (a change made by dragging or typing is one change until it ends)
@@ -3046,7 +4159,7 @@ namespace neogfx::DesignStudio
         }
         void end_change(bool aStructural)
         {
-            if (!iDrag)
+            if (!iDrag && !iStroke && !iModelingDrag)
                 iInChange = false;
             modified();
             update_display(aStructural);
@@ -3054,13 +4167,20 @@ namespace neogfx::DesignStudio
                 rebuild_hierarchy();
             update_actions();
             iViewport.update();
+            notify_assets_changed();
+        }
+        // (the active editor's assets (see asset_toolbox) changed)
+        void notify_assets_changed()
+        {
+            if (active() == this && scene_assets_changed())
+                scene_assets_changed()();
         }
         // (a change that only added nodes (aRoots and their descendants, appended; aRevision: the model's before): as end_change, but
         // only they made in the view (unless it shows a copy of the model, with its models resolved: then all, see update_display) and 
         // added to the hierarchy, not all made again)
         void end_nodes_added(std::uint64_t aRevision, std::vector<node_index> const& aRoots)
         {
-            if (!iDrag)
+            if (!iDrag && !iStroke)
                 iInChange = false;
             modified();
             update_display(true);
@@ -3077,7 +4197,7 @@ namespace neogfx::DesignStudio
         // renumbered), not all made again)
         void end_nodes_removed(std::uint64_t aRevision, std::vector<node_index> const& aRemoved)
         {
-            if (!iDrag)
+            if (!iDrag && !iStroke)
                 iInChange = false;
             modified();
             update_display(true);
@@ -3089,6 +4209,16 @@ namespace neogfx::DesignStudio
         }
         void restored()
         {
+            notify_assets_changed();
+            if (iModelingState)
+            {
+                auto const node = iModelingState->node();
+                if (node < iModel->node_count() && iModel->node(node).has_mesh() && iModel->node(node).mesh() == iModelingState->mesh_index() &&
+                    iModelingState->mesh_index() < iModel->mesh_count())
+                    iModelingState->reload(*iModel);
+                else
+                    iModeling.set_checked(false);
+            }
             if (iSelection && *iSelection >= iModel->node_count())
                 iSelection = std::nullopt;
             std::erase_if(iSelected, [&](node_index n) { return n >= iModel->node_count(); });
@@ -3910,11 +5040,559 @@ namespace neogfx::DesignStudio
         // IDE's own (see main_window_ex::update_scene_toolbox)
         void update_toolbox()
         {
+            iViewport.set_cursor(brush_mode() || paint_mode() ? brush_cursor() : std::nullopt);
             auto const ide = scene_editor_ide();
             if (!ide || !iHierarchy.visible())
                 return;
             iBrushes.show(brush_mode());
+            iPaintPanel.show(paint_mode());
+            if (iModelingPanel)
+                iModelingPanel->show(modeling());
             ide->update_scene_toolbox();
+        }
+        // ---- modeling mode ----
+        bool modeling() const
+        {
+            return iModelingState.has_value();
+        }
+        modeling_view modeling_view_of() const
+        {
+            return modeling_view{
+                [this](vec3 const& aPoint) { return iViewport.project(aPoint); },
+                [this](point const& aPosition) { return iViewport.ray(aPosition); },
+                [this]() { return iViewport.eye(); } };
+        }
+        // (modeling begun: the selected node's mesh read; none (no node with a mesh selected): not begun)
+        void start_modeling()
+        {
+            if (iModelingState)
+                return;
+            auto const fail = [this](std::string const& aMessage)
+            {
+                status_bar().set_message(string{ aMessage });
+                iModeling.set_checked(false);
+            };
+            if (!iSelection || !iModel->node(*iSelection).has_mesh() || iModel->node(*iSelection).mesh() >= iModel->mesh_count())
+                return fail("Model: select a node with a mesh first");
+            if (locked(*iSelection))
+                return fail("Model: the node is locked");
+            auto const world = world_of(*iSelection);
+            if (!world)
+                return fail("Model: the node isn't in the scene");
+            iAddBrush.set_checked(false);
+            iPaint.set_checked(false);
+            iModelingState.emplace(*iModel, *iSelection, iModel->node(*iSelection).mesh(), *world);
+            iModelingState->set_mode(mesh_element_mode::Face);
+            iModelingPanel->set_mode(mesh_element_mode::Face);
+            update_modeling_nodes();
+            update_toolbox();
+            iViewport.update();
+        }
+        void stop_modeling()
+        {
+            if (!iModelingState)
+                return;
+            if (iModelingState->has_lattice())
+                modeling_tool("lattice_apply");
+            iModelingState = std::nullopt;
+            iModelingDrag = std::nullopt;
+            if (iModelingPanel->sculpt->is_checked())
+                iModelingPanel->sculpt->set_checked(false);
+            update_toolbox();
+            iViewport.update();
+        }
+        // (the other nodes with meshes: for Boolean and Merge with)
+        void update_modeling_nodes()
+        {
+            std::vector<std::pair<scene_graph::index, std::string>> nodes;
+            for (node_index n = 0u; n < iModel->node_count(); ++n)
+                if (iModelingState && n != iModelingState->node() && iModel->node(n).has_mesh())
+                    nodes.emplace_back(n, iModel->node(n).name().has_value() ? iModel->node(n).name().value().to_std_string() : "node " + std::to_string(n));
+            iModelingPanel->set_other_nodes(nodes);
+        }
+        // (the mesh's geometry changed: the view's made again)
+        void modeling_geometry_changed()
+        {
+            iPickGeometry = std::nullopt;
+            update_display(true);
+            if (iDisplay == iModel)
+                iViewport.rebuild();
+            iViewport.update();
+        }
+        std::optional<std::pair<vec3, std::array<vec3, 3>>> modeling_gizmo() const
+        {
+            if (iModelingPanel->sculpt->is_checked() || iTool == tool::Select)
+                return {};
+            auto const center = iModelingState->has_lattice() ? iModelingState->lattice_selection_center() : iModelingState->selection_center();
+            if (!center)
+                return {};
+            return std::make_pair(*center, std::array<vec3, 3>{ vec3{ 1.0, 0.0, 0.0 }, vec3{ 0.0, 1.0, 0.0 }, vec3{ 0.0, 0.0, 1.0 } });
+        }
+        void modeling_pressed(point const& aPosition, key_modifier aModifiers)
+        {
+            auto& m = *iModelingState;
+            bool const toggle = (aModifiers & (key_modifier::CTRL | key_modifier::SHIFT)) != key_modifier::None;
+            if (iModelingPanel->sculpt->is_checked())
+            {
+                modeling_drag d;
+                d.sculpt = true;
+                d.startMouse = aPosition;
+                iModelingDrag = d;
+                sculpt_at(aPosition);
+                return;
+            }
+            auto const handle = gizmo_handle_at(aPosition);
+            if (handle >= 0 && iTool != tool::Select)
+            {
+                auto const g = *modeling_gizmo();
+                modeling_drag d;
+                d.axis = handle;
+                d.origin = g.first;
+                d.direction = handle < 3 ? g.second[handle] : vec3{};
+                d.startMouse = aPosition;
+                if (iTool == tool::Rotate)
+                    d.rotation = begin_rotate(handle, g, aPosition);
+                if (auto const ray = iViewport.ray(aPosition))
+                    d.startParameter = scene_editing::line_parameter(d.origin, d.direction, ray->first, ray->second).value_or(0.0);
+                m.begin_transform();
+                iModelingDrag = d;
+                return;
+            }
+            if (m.has_lattice())
+                m.pick_lattice_point(modeling_view_of(), aPosition, toggle);
+            else
+                m.pick(modeling_view_of(), aPosition, toggle);
+            iViewport.update();
+        }
+        void modeling_dragged(point const& aPosition)
+        {
+            if (!iModelingDrag)
+                return;
+            auto& d = *iModelingDrag;
+            auto& m = *iModelingState;
+            if (d.sculpt)
+            {
+                sculpt_at(aPosition);
+                return;
+            }
+            mat44 transformation = mat44::identity();
+            if (iTool == tool::Move || iTool == tool::Scale)
+            {
+                auto const ray = iViewport.ray(aPosition);
+                if (!ray)
+                    return;
+                auto const parameter = scene_editing::line_parameter(d.origin, d.direction, ray->first, ray->second);
+                if (!parameter)
+                    return;
+                if (iTool == tool::Move)
+                {
+                    auto amount = *parameter - d.startParameter;
+                    if (snapping())
+                        amount = scene_editing::snapped(amount, grid());
+                    for (std::uint32_t r = 0u; r < 3u; ++r)
+                        transformation[3][r] = d.direction[r] * amount;
+                }
+                else
+                {
+                    auto const from = std::abs(d.startParameter) > 1e-6 ? d.startParameter : gizmo_length(d.origin);
+                    auto factor = *parameter / from;
+                    if (snapping())
+                        factor = scene_editing::snapped(factor, 0.1);
+                    // (about the origin, along the axis: I + (f - 1) a a^T)
+                    for (std::uint32_t c = 0u; c < 3u; ++c)
+                        for (std::uint32_t r = 0u; r < 3u; ++r)
+                            transformation[c][r] = (c == r ? 1.0 : 0.0) + (factor - 1.0) * d.direction[r] * d.direction[c];
+                    for (std::uint32_t r = 0u; r < 3u; ++r)
+                    {
+                        scalar moved = 0.0;
+                        for (std::uint32_t c = 0u; c < 3u; ++c)
+                            moved += transformation[c][r] * d.origin[c];
+                        transformation[3][r] = d.origin[r] - moved;
+                    }
+                }
+            }
+            else if (iTool == tool::Rotate)
+            {
+                if (!d.rotation)
+                    return;
+                auto const [a, angle] = rotate_dragged(*d.rotation, aPosition, d.origin);
+                // (about the axis through the origin: Rodrigues' formula)
+                auto const c = std::cos(angle), sn = std::sin(angle), t = 1.0 - c;
+                scalar const R[3][3] = {
+                    { t * a.x * a.x + c,       t * a.x * a.y - sn * a.z, t * a.x * a.z + sn * a.y },
+                    { t * a.x * a.y + sn * a.z, t * a.y * a.y + c,       t * a.y * a.z - sn * a.x },
+                    { t * a.x * a.z - sn * a.y, t * a.y * a.z + sn * a.x, t * a.z * a.z + c } };
+                for (std::uint32_t row = 0u; row < 3u; ++row)
+                    for (std::uint32_t col = 0u; col < 3u; ++col)
+                        transformation[col][row] = R[row][col];
+                for (std::uint32_t row = 0u; row < 3u; ++row)
+                    transformation[3][row] = d.origin[row] - (R[row][0] * d.origin.x + R[row][1] * d.origin.y + R[row][2] * d.origin.z);
+            }
+            else
+                return;
+            if (!d.changed)
+            {
+                begin_change();
+                d.changed = true;
+            }
+            m.transform(transformation);
+            m.store_positions(*iModel);
+            modeling_geometry_changed();
+        }
+        void modeling_released()
+        {
+            if (!iModelingDrag)
+                return;
+            bool const changed = iModelingDrag->changed;
+            bool const sculpted = iModelingDrag->sculpt;
+            iModelingDrag = std::nullopt;
+            if (!changed)
+                return;
+            auto& m = *iModelingState;
+            if (sculpted)
+                me::recompute_normals(m.mesh(), to_rad(60.0));
+            else
+                m.end_transform();
+            m.store(*iModel);
+            end_change(false);
+            modeling_geometry_changed();
+        }
+        // a dab of the sculpting brush where the mouse is (on the mesh)
+        void sculpt_at(point const& aPosition)
+        {
+            auto& d = *iModelingDrag;
+            auto& m = *iModelingState;
+            auto& panel = *iModelingPanel;
+            me::sculpt_stroke stroke;
+            stroke.brush = static_cast<me::sculpt_brush>(modeling_panel::row_of(*panel.sculptBrush));
+            stroke.radius = panel.sculptRadius->value();
+            stroke.strength = panel.sculptStrength->value();
+            stroke.symmetry = panel.sculptSymmetry->is_checked();
+            vec3 delta{};
+            vec3 at, normal;
+            if (stroke.brush == me::sculpt_brush::Grab)
+            {
+                // (grabbed where first pressed; then moved across the view, in the plane facing it)
+                auto const ray = iViewport.ray(aPosition);
+                if (!ray)
+                    return;
+                if (!d.grabbed)
+                {
+                    auto const hit = m.pick_face(modeling_view_of(), aPosition);
+                    if (!hit)
+                        return;
+                    d.grabbed = m.to_world(hit->second);
+                    return;
+                }
+                auto const facing = (iViewport.eye() - *d.grabbed).normalized();
+                auto const denominator = ray->second.dot(facing);
+                if (std::abs(denominator) < 1e-12)
+                    return;
+                auto const now = ray->first + ray->second * ((*d.grabbed - ray->first).dot(facing) / denominator);
+                delta = m.to_local_direction(now - *d.grabbed);
+                at = m.to_local(*d.grabbed);
+                normal = m.to_local_direction(facing);
+                d.grabbed = now;
+            }
+            else
+            {
+                auto const hit = m.pick_face(modeling_view_of(), aPosition);
+                if (!hit)
+                    return;
+                at = hit->second;
+                normal = m.mesh().face_normal(hit->first);
+            }
+            if (!d.changed)
+            {
+                begin_change();
+                d.changed = true;
+            }
+            me::sculpt(m.mesh(), m.topology(), stroke, at, normal, delta);
+            m.store_positions(*iModel);
+            modeling_geometry_changed();
+        }
+        bool modeling_key(key_code_e aKey, key_modifier aModifiers)
+        {
+            bool const ctrl = (aModifiers & key_modifier::CTRL) != key_modifier::None;
+            auto const mode = [this](mesh_element_mode aMode)
+            {
+                iModelingPanel->set_mode(aMode);
+                iModelingState->set_mode(aMode);
+                iViewport.update();
+                return true;
+            };
+            if (ctrl && aKey == KeyCode_a)
+            {
+                modeling_tool("select_all");
+                return true;
+            }
+            if (ctrl)
+                return false;
+            switch (aKey)
+            {
+            case KeyCode_1:
+                return mode(mesh_element_mode::Vertex);
+            case KeyCode_2:
+                return mode(mesh_element_mode::Edge);
+            case KeyCode_3:
+                return mode(mesh_element_mode::Face);
+            case KeyCode_DELETE:
+                modeling_tool("delete");
+                return true;
+            case KeyCode_ESCAPE:
+                if (iModelingState->has_selection())
+                    modeling_tool("select_none");
+                else
+                    iModeling.set_checked(false);
+                return true;
+            default:
+                return false;
+            }
+        }
+        // A tool of the Modeling panel used (see modeling_panel): one change (undone at once); the selection (where the tool makes 
+        // new faces) made them
+        void modeling_tool(std::string const& aTool)
+        {
+            if (!iModelingState)
+                return;
+            auto& m = *iModelingState;
+            auto& poly = m.mesh();
+            auto& panel = *iModelingPanel;
+            if (aTool == "select_all" || aTool == "select_none")
+            {
+                aTool == "select_all" ? m.select_all() : m.clear_selection();
+                iViewport.update();
+                return;
+            }
+            if (aTool == "done")
+            {
+                iModeling.set_checked(false);
+                return;
+            }
+            if (aTool == "sculpt_on" || aTool == "sculpt_off")
+            {
+                iViewport.update();
+                return;
+            }
+            auto const faces = m.selected_faces();
+            auto const anyFaces = std::find(faces.begin(), faces.end(), true) != faces.end();
+            auto const facesOrAll = anyFaces ? faces : std::vector<bool>{};
+            auto const edges = m.selected_edges();
+            auto const vertices = m.selected_vertices();
+            auto const axis_of = [](drop_list const& aList) { return modeling_panel::row_of(aList); };
+            auto const center = [&]()
+            {
+                if (!vertices.empty())
+                {
+                    vec3 sum{};
+                    for (auto const v : vertices)
+                        sum += poly.position(v);
+                    return sum / static_cast<scalar>(vertices.size());
+                }
+                auto const bounds = poly.bounds();
+                return bounds.empty() ? vec3{} : bounds.center();
+            };
+            auto const need = [this](bool aOk, std::string const& aMessage)
+            {
+                if (!aOk)
+                    status_bar().set_message(string{ aMessage });
+                return aOk;
+            };
+            std::optional<std::vector<bool>> newSelection;
+            bool structural = false;
+            begin_change();
+            try
+            {
+                if (aTool == "extrude")
+                {
+                    if (need(anyFaces, "Extrude: select faces"))
+                        newSelection = me::extrude_faces(poly, faces, panel.extrudeDistance->value(), 
+                            panel.extrudeShell->is_checked() ? me::extrude_direction::VertexNormals : me::extrude_direction::Normal);
+                }
+                else if (aTool == "inset")
+                {
+                    if (need(anyFaces, "Inset: select faces"))
+                        newSelection = me::inset_faces(poly, faces, panel.insetDistance->value(), panel.insetIndividual->is_checked());
+                }
+                else if (aTool == "bevel")
+                {
+                    if (m.mode() == mesh_element_mode::Face)
+                    {
+                        if (need(anyFaces, "Bevel: select faces or edges"))
+                            me::bevel_faces(poly, faces, panel.bevelDistance->value());
+                    }
+                    else if (need(!edges.empty(), "Bevel: select edges"))
+                        newSelection = me::bevel_edges(poly, edges, panel.bevelDistance->value());
+                }
+                else if (aTool == "bridge")
+                {
+                    if (need(me::edge_chains(edges).size() == 2u, "Bridge: select two chains of edges"))
+                        newSelection = me::bridge_edges(poly, edges);
+                }
+                else if (aTool == "fill")
+                    newSelection = me::fill_holes(poly, edges);
+                else if (aTool == "flip")
+                    me::flip_faces(poly, anyFaces ? faces : std::vector<bool>(poly.faces.size(), true));
+                else if (aTool == "weld")
+                {
+                    if (need(vertices.size() >= 2u, "Weld: select two or more vertices"))
+                        me::weld_vertices(poly, vertices);
+                }
+                else if (aTool == "weld_distance")
+                    status_bar().set_message(string{ "Welded " + std::to_string(me::weld_by_distance(poly, panel.weldDistance->value(), vertices)) + " vertices" });
+                else if (aTool == "delete")
+                {
+                    if (m.mode() == mesh_element_mode::Face)
+                        me::delete_faces(poly, faces);
+                    else if (m.mode() == mesh_element_mode::Edge)
+                        me::dissolve_edges(poly, edges);
+                    else
+                        me::delete_vertices(poly, vertices);
+                }
+                else if (aTool == "dissolve")
+                    me::dissolve_edges(poly, edges);
+                else if (aTool == "merge_groups")
+                {
+                    if (need(anyFaces, "Join faces: select faces"))
+                        me::merge_groups(poly, faces);
+                }
+                else if (aTool == "cut")
+                {
+                    vec3 normal{};
+                    normal[axis_of(*panel.cutAxis)] = 1.0;
+                    me::cut_faces(poly, facesOrAll, me::plane3{ center(), normal });
+                }
+                else if (aTool == "subdivide")
+                    me::subdivide_faces(poly, facesOrAll, panel.subdivideSmooth->is_checked());
+                else if (aTool == "hard" || aTool == "soft")
+                {
+                    if (need(!edges.empty(), "Select edges"))
+                        me::set_hard_edges(poly, edges, aTool == "hard", to_rad(panel.normalsAngle->value()));
+                }
+                else if (aTool == "smooth")
+                    me::smooth(poly, vertices, panel.smoothStrength->value(), static_cast<std::uint32_t>(panel.smoothIterations->value()), panel.smoothVolume->is_checked());
+                else if (aTool == "lattice")
+                {
+                    auto const r = static_cast<std::uint32_t>(panel.latticeResolution->value());
+                    m.begin_lattice({ r, r, r });
+                    status_bar().set_message(string{ "Lattice: click its points, drag them with the gizmo; then Apply (or Cancel)" });
+                }
+                else if (aTool == "lattice_apply" || aTool == "lattice_cancel")
+                    m.end_lattice(aTool == "lattice_apply");
+                else if (aTool == "bend" || aTool == "twist" || aTool == "taper")
+                {
+                    auto const axis = axis_of(*panel.warpAxis);
+                    auto const amount = panel.warpAmount->value();
+                    if (aTool == "taper")
+                        me::warp(poly, vertices, me::warp_kind::Taper, axis, amount / 100.0);
+                    else
+                        me::warp(poly, vertices, aTool == "bend" ? me::warp_kind::Bend : me::warp_kind::Twist, axis, to_rad(amount), (axis + 2u) % 3u);
+                }
+                else if (aTool == "displace")
+                    me::displace(poly, vertices, panel.displaceAmount->value(), panel.displaceFrequency->value(), static_cast<std::uint32_t>(panel.displaceSeed->value()));
+                else if (aTool == "boolean" || aTool == "merge")
+                {
+                    auto const other = panel.other_node();
+                    if (need(other.has_value(), "Choose the other node"))
+                    {
+                        auto const otherWorld = world_of(*other);
+                        auto const otherMesh = me::from_scene(*iModel, iModel->node(*other).mesh());
+                        auto const toThis = scene_editing::inverse(m.world());
+                        if (otherWorld && toThis)
+                        {
+                            auto const transformation = *toThis * *otherWorld;
+                            if (aTool == "merge")
+                                me::append_mesh(poly, otherMesh, transformation);
+                            else
+                                poly = me::boolean(poly, otherMesh, static_cast<me::boolean_operation>(modeling_panel::row_of(*panel.booleanOperation)), transformation);
+                            if (panel.removeOther->is_checked())
+                            {
+                                // (the other node removed: the nodes after it renumbered, so the state made again for this one's new number)
+                                auto const node = m.node();
+                                auto const meshIndex = m.mesh_index();
+                                auto const world = m.world();
+                                auto result = poly;
+                                iModel->remove_node(*other);
+                                structural = true;
+                                auto const renumbered = node > *other ? node - 1u : node;
+                                iModelingState.emplace(*iModel, renumbered, meshIndex, world);
+                                iModelingState->mesh() = std::move(result);
+                                iSelection = renumbered;
+                                iSelected = { renumbered };
+                            }
+                        }
+                    }
+                }
+                else if (aTool == "separate" || aTool == "separate_parts")
+                {
+                    std::vector<std::vector<bool>> parts;
+                    if (aTool == "separate")
+                    {
+                        if (need(anyFaces, "Separate: select faces"))
+                            parts.push_back(faces);
+                    }
+                    else
+                    {
+                        parts = me::connected_parts(poly);
+                        if (!parts.empty())
+                            parts.erase(parts.begin());
+                    }
+                    if (!parts.empty())
+                    {
+                        std::vector<bool> taken(poly.faces.size(), false);
+                        auto const trs = scene_editing::node_trs(iModel->node(m.node()));
+                        auto const parent = parent_of(m.node());
+                        auto const baseName = iModel->node(m.node()).name().has_value() ? iModel->node(m.node()).name().value().to_std_string() : std::string{ "part" };
+                        for (auto const& part : parts)
+                        {
+                            auto const newMesh = me::add_to_scene(me::extract_faces(poly, part), *iModel, unique_name(baseName + " part"));
+                            auto const n = iModel->add_node(unique_name(baseName + " part"), trs, parent ? *parent : scene_graph::invalid_index, newMesh);
+                            if (!parent)
+                                attach_root(n);
+                            for (std::size_t f = 0u; f < part.size(); ++f)
+                                taken[f] = taken[f] || part[f];
+                        }
+                        me::delete_faces(poly, taken);
+                        structural = true;
+                    }
+                }
+                else if (aTool == "remesh")
+                    poly = me::voxel_remesh(poly, panel.remeshCell->value(), static_cast<std::uint32_t>(panel.remeshSmoothing->value()));
+                else if (aTool == "simplify")
+                    me::simplify(poly, static_cast<std::size_t>(poly.faces.size() * panel.simplifyPercent->value() / 100.0));
+                else if (aTool == "mirror")
+                    me::mirror(poly, facesOrAll, axis_of(*panel.mirrorAxis), 0.0, true, panel.mirrorWeld->is_checked());
+                else if (aTool == "plane_cut")
+                {
+                    vec3 normal{};
+                    normal[axis_of(*panel.planeCutAxis)] = 1.0;
+                    me::plane_cut(poly, me::plane3{ center(), normal }, static_cast<me::plane_cut_keep>(modeling_panel::row_of(*panel.planeCutKeep)), panel.planeCutFill->is_checked());
+                }
+                else if (aTool == "project_uv")
+                {
+                    auto const scale = panel.uvScale->value();
+                    me::project_uvs(poly, static_cast<me::uv_projection>(modeling_panel::row_of(*panel.uvProjection)), axis_of(*panel.uvAxis), vec2{ scale, scale }, vec2{}, facesOrAll);
+                }
+                else if (aTool == "unwrap")
+                    status_bar().set_message(string{ std::to_string(me::unwrap_uvs(poly, to_rad(panel.unwrapAngle->value()), true, 0.01, facesOrAll)) + " charts" });
+                else if (aTool == "normals")
+                    me::recompute_normals(poly, to_rad(panel.normalsAngle->value()), facesOrAll);
+                else if (aTool == "hard_by_angle")
+                    me::hard_edges_by_angle(poly, to_rad(panel.normalsAngle->value()));
+                else if (aTool == "tangents")
+                    me::recompute_tangents(poly);
+            }
+            catch (std::exception const& e)
+            {
+                status_bar().set_message(string{ aTool + ": " + e.what() });
+            }
+            m.store(*iModel);
+            if (newSelection)
+                m.select_faces(*newSelection);
+            end_change(structural);
+            modeling_geometry_changed();
+            if (structural)
+                update_modeling_nodes();
         }
         // (the transformation boxes, as a gizmo is dragged)
         void update_inspector_transform()
@@ -3968,6 +5646,8 @@ namespace neogfx::DesignStudio
             // (structural: a component may refer to a model (see update_display))
             end_change(true);
             status_bar().set_message("Game components applied"_t);
+            // (the scene's "editor" component's grid, if that was changed)
+            update_grid();
             iViewport.update();
         }
         static std::string pretty_json(std::string const& aJson)
@@ -4160,8 +5840,10 @@ namespace neogfx::DesignStudio
         // the gizmo: its origin and its handles' axes (world: Move along the world's; Rotate and Scale the node's own)
         std::optional<std::pair<vec3, std::array<vec3, 3>>> gizmo() const
         {
+            if (iModelingState)
+                return modeling_gizmo();
             // (none if any of the selection is locked: it isn't moved in the view, see toggle_flag)
-            if (!iSelection || iTool == tool::Select || std::any_of(iSelected.begin(), iSelected.end(), [&](node_index n) { return locked(n); }))
+            if (!iSelection || iTool == tool::Select || paint_mode() || std::any_of(iSelected.begin(), iSelected.end(), [&](node_index n) { return locked(n); }))
                 return {};
             auto const world = world_of(*iSelection);
             if (!world)
@@ -4185,6 +5867,8 @@ namespace neogfx::DesignStudio
             auto const g = gizmo();
             if (!g)
                 return -1;
+            if (iTool == tool::Rotate)
+                return rotation_handle_at(aPosition, *g);
             auto const origin = iViewport.project(g->first);
             if (!origin)
                 return -1;
@@ -4205,9 +5889,183 @@ namespace neogfx::DesignStudio
             }
             return nearest;
         }
+        // ---- the rotation gizmo: a ring about each of its axes (in their colours; their halves away from the camera faint), a ring 
+        // about the view's direction around them, and within them (off the rings) a sphere that turns the selection freely, as a 
+        // trackball; a ring's angle is the mouse's around the gizmo's centre (so the selection turns with it), or along the ring's 
+        // tangent if it is edge on; snapped to 15 degrees ----
+        // (a ring about an axis: points around it (world), the last the first)
+        static std::vector<vec3> ring_points(vec3 const& aOrigin, vec3 const& aAxis, scalar aRadius, std::uint32_t aSegments = 64u)
+        {
+            auto const helper = std::abs(aAxis.x) < 0.9 ? vec3{ 1.0, 0.0, 0.0 } : vec3{ 0.0, 1.0, 0.0 };
+            auto const u = aAxis.cross(helper).normalized();
+            auto const v = aAxis.cross(u).normalized();
+            std::vector<vec3> result;
+            for (std::uint32_t s = 0u; s <= aSegments; ++s)
+            {
+                auto const t = 2.0 * std::numbers::pi * s / aSegments;
+                result.push_back(aOrigin + (u * std::cos(t) + v * std::sin(t)) * aRadius);
+            }
+            return result;
+        }
+        // (the camera's axes (world, unit): 0 right, 1 up, 2 back)
+        vec3 camera_axis(std::uint32_t aAxis) const
+        {
+            auto const camera = iViewport.camera_world();
+            return vec3{ camera[aAxis][0], camera[aAxis][1], camera[aAxis][2] }.normalized();
+        }
+        // (a sphere's radius on the screen)
+        std::optional<scalar> screen_radius(vec3 const& aCentre, scalar aRadius) const
+        {
+            auto const centre = iViewport.project(aCentre);
+            auto const edge = iViewport.project(aCentre + camera_axis(0u) * aRadius);
+            if (!centre || !edge)
+                return {};
+            return (*edge - *centre).magnitude();
+        }
+        // (a node's own axes (world, unit))
+        std::array<vec3, 3> world_axes(node_index aNode) const
+        {
+            std::array<vec3, 3> axes{ vec3{ 1.0, 0.0, 0.0 }, vec3{ 0.0, 1.0, 0.0 }, vec3{ 0.0, 0.0, 1.0 } };
+            if (auto const world = world_of(aNode))
+                for (std::uint32_t a = 0u; a < 3u; ++a)
+                {
+                    auto const axis = scene_editing::transform_direction(*world, axes[a]);
+                    if (axis.magnitude() > 1e-9)
+                        axes[a] = axis.normalized();
+                }
+            return axes;
+        }
+        // (a world axis in the space of a node whose own axes are those given)
+        static vec3 local_axis(std::array<vec3, 3> const& aAxes, vec3 const& aWorldAxis)
+        {
+            vec3 const local{ aWorldAxis.dot(aAxes[0]), aWorldAxis.dot(aAxes[1]), aWorldAxis.dot(aAxes[2]) };
+            return local.magnitude() > 1e-9 ? local.normalized() : vec3{ 0.0, 1.0, 0.0 };
+        }
+        // (which of the rotation gizmo's handles is at a position: an axis's ring (0-2; its near half before its far), the view ring, 
+        // within the rings (FreeRotation), else none (-1))
+        int rotation_handle_at(point const& aPosition, std::pair<vec3, std::array<vec3, 3>> const& aGizmo) const
+        {
+            auto const& origin = aGizmo.first;
+            auto const radius = gizmo_length(origin);
+            auto const centre = iViewport.project(origin);
+            auto const screenRadius = screen_radius(origin, radius);
+            if (!centre || !screenRadius)
+                return -1;
+            auto const toEye = iViewport.eye() - origin;
+            scalar const reach = 8.0_dip;
+            int nearest = -1;
+            scalar nearestDistance = reach;
+            for (int a = 0; a < 3; ++a)
+            {
+                auto const points = ring_points(origin, aGizmo.second[a], radius);
+                for (std::size_t s = 1u; s < points.size(); ++s)
+                {
+                    auto const from = iViewport.project(points[s - 1u]);
+                    auto const to = iViewport.project(points[s]);
+                    if (!from || !to)
+                        continue;
+                    bool const nearSide = ((points[s - 1u] + points[s]) * 0.5 - origin).dot(toEye) >= 0.0;
+                    auto const distance = scene_editing::distance_to_segment(aPosition, *from, *to) + (nearSide ? 0.0 : reach / 2.0);
+                    if (distance < nearestDistance)
+                    {
+                        nearest = a;
+                        nearestDistance = distance;
+                    }
+                }
+            }
+            if (nearest >= 0)
+                return nearest;
+            auto const fromCentre = (aPosition - *centre).magnitude();
+            if (std::abs(fromCentre - *screenRadius * ViewRingScale) < reach)
+                return ViewRing;
+            if (fromCentre < *screenRadius)
+                return FreeRotation;
+            return -1;
+        }
+        // (a drag of the rotation gizmo begun)
+        rotate_drag begin_rotate(int aHandle, std::pair<vec3, std::array<vec3, 3>> const& aGizmo, point const& aPosition) const
+        {
+            auto const& origin = aGizmo.first;
+            auto const radius = gizmo_length(origin);
+            auto const toEye = (iViewport.eye() - origin).normalized();
+            rotate_drag r;
+            r.handle = aHandle;
+            r.startMouse = aPosition;
+            r.centre = iViewport.project(origin).value_or(aPosition);
+            r.radius = std::max(screen_radius(origin, radius).value_or(1.0), 1.0);
+            r.right = camera_axis(0u);
+            r.up = camera_axis(1u);
+            r.axis = aHandle == ViewRing ? toEye : aHandle >= 0 && aHandle < 3 ? aGizmo.second[aHandle] : vec3{};
+            r.lastAngle = std::atan2(aPosition.y - r.centre.y, aPosition.x - r.centre.x);
+            if (aHandle >= 0 && aHandle < 3 && std::abs(r.axis.dot(toEye)) < 0.2)
+            {
+                // (edge on: the way the ring turns, on the screen, at the point on it nearest where it was grabbed)
+                r.around = false;
+                std::optional<vec3> grabbed;
+                scalar nearest = std::numeric_limits<scalar>::max();
+                for (auto const& p : ring_points(origin, r.axis, radius))
+                    if (auto const onScreen = iViewport.project(p))
+                        if (auto const distance = (*onScreen - aPosition).magnitude(); distance < nearest)
+                        {
+                            nearest = distance;
+                            grabbed = p;
+                        }
+                if (grabbed)
+                {
+                    auto const from = iViewport.project(*grabbed);
+                    auto const to = iViewport.project(*grabbed + r.axis.cross(*grabbed - origin) * 0.01);
+                    if (from && to && (*to - *from).magnitude() > 1e-9)
+                    {
+                        auto const way = *to - *from;
+                        r.tangent = vec2{ way.x, way.y } / way.magnitude();
+                    }
+                }
+            }
+            return r;
+        }
+        // (a drag of the rotation gizmo: the axis (world, unit) and angle turned through since it began)
+        std::pair<vec3, scalar> rotate_dragged(rotate_drag& aDrag, point const& aPosition, vec3 const& aOrigin) const
+        {
+            if (aDrag.handle == FreeRotation)
+            {
+                // (a trackball: across, about the camera's up; up and down, about its right (a drag of the sphere's radius about a radian))
+                auto const k = 1.0 / aDrag.radius;
+                auto const q = scene_graph::scene_graph_3d::multiply(
+                    scene_graph::scene_graph_3d::axis_angle(aDrag.up, (aPosition.x - aDrag.startMouse.x) * k),
+                    scene_graph::scene_graph_3d::axis_angle(aDrag.right, (aPosition.y - aDrag.startMouse.y) * k));
+                auto const w = std::clamp<scalar>(q[3], -1.0, 1.0);
+                auto const s = std::sqrt(1.0 - w * w);
+                if (s < 1e-9)
+                    return { aDrag.up, 0.0 };
+                return { vec3{ q[0], q[1], q[2] } / s, 2.0 * std::acos(w) };
+            }
+            if (aDrag.around)
+            {
+                // (n.b. the screen's y is down: the mouse turning anticlockwise (as seen) about an axis towards the camera, positive)
+                auto const angle = std::atan2(aPosition.y - aDrag.centre.y, aPosition.x - aDrag.centre.x);
+                auto delta = angle - aDrag.lastAngle;
+                if (delta > std::numbers::pi)
+                    delta -= 2.0 * std::numbers::pi;
+                else if (delta < -std::numbers::pi)
+                    delta += 2.0 * std::numbers::pi;
+                aDrag.lastAngle = angle;
+                aDrag.angle += aDrag.axis.dot(iViewport.eye() - aOrigin) >= 0.0 ? -delta : delta;
+            }
+            else
+                aDrag.angle = ((aPosition.x - aDrag.startMouse.x) * aDrag.tangent.x + (aPosition.y - aDrag.startMouse.y) * aDrag.tangent.y) / aDrag.radius;
+            auto angle = aDrag.angle;
+            if (snapping())
+                angle = scene_editing::snapped(angle, to_rad(15.0));
+            return { aDrag.axis, angle };
+        }
         void left_pressed(point const& aPosition, key_modifier aModifiers)
         {
             iViewport.set_focus();
+            if (iModelingState)
+            {
+                modeling_pressed(aPosition, aModifiers);
+                return;
+            }
             auto const handle = gizmo_handle_at(aPosition);
             if (handle >= 0)
             {
@@ -4217,14 +6075,32 @@ namespace neogfx::DesignStudio
                 auto const g = *gizmo();
                 drag d;
                 d.clone = clone;
+                // (and Shift: copies painted: see drag_paint)
+                d.paint = clone && iTool == tool::Move && (aModifiers & key_modifier::SHIFT) != key_modifier::None;
                 d.axis = handle;
                 capture_starts(d);
                 d.origin = g.first;
-                d.direction = g.second[handle];
+                d.direction = handle < 3 ? g.second[handle] : vec3{};
                 d.startMouse = aPosition;
+                if (iTool == tool::Rotate)
+                {
+                    d.rotation = begin_rotate(handle, g, aPosition);
+                    d.primaryAxes = g.second;
+                    for (auto n : iSelected)
+                        d.startAxes.push_back(world_axes(n));
+                }
+                if (iTool == tool::Move)
+                    if (auto const span = selection_span(d.direction))
+                        d.span = std::make_pair(span->first - d.origin.dot(d.direction), span->second - d.origin.dot(d.direction));
                 if (auto const ray = iViewport.ray(aPosition))
                     d.startParameter = scene_editing::line_parameter(d.origin, d.direction, ray->first, ray->second).value_or(0.0);
                 iDrag = d;
+                return;
+            }
+            if (paint_mode())
+            {
+                begin_stroke((aModifiers & key_modifier::SHIFT) != key_modifier::None);
+                paint_at(aPosition);
                 return;
             }
             // (Ctrl or Shift: the picked node added to the selection (made its primary), or taken out of it if already in it)
@@ -4255,10 +6131,28 @@ namespace neogfx::DesignStudio
         }
         void left_dragged(point const& aPosition)
         {
+            if (iModelingState)
+            {
+                modeling_dragged(aPosition);
+                return;
+            }
+            if (iStroke)
+            {
+                paint_at(aPosition);
+                return;
+            }
             if (!iDrag || !iSelection)
                 return;
             auto& d = *iDrag;
             // (a clone's click (Alt+click) not a drag (and no copies made), unless the mouse moves more than a little)
+            if (d.paint)
+            {
+                if (!d.moved && (aPosition - d.startMouse).magnitude() < 4.0_dip)
+                    return;
+                d.moved = true;
+                drag_paint(d, aPosition);
+                return;
+            }
             if (d.clone && !d.moved)
             {
                 if ((aPosition - d.startMouse).magnitude() < 4.0_dip)
@@ -4290,10 +6184,33 @@ namespace neogfx::DesignStudio
                 if (iTool == tool::Move)
                 {
                     auto amount = *parameter - d.startParameter;
-                    // (snapped: the axis's coordinate on the grid)
+                    // (snapped: the axis's coordinate on the grid; a clone's (see clone_selection), by whole steps of the selection's 
+                    // length along the axis (at least one), so that the copies are beside the originals: no gap, no overlap)
                     auto worldPosition = d.origin + d.direction * amount;
-                    if (snapping())
-                        worldPosition[static_cast<std::uint32_t>(d.axis)] = scene_editing::snapped(worldPosition[static_cast<std::uint32_t>(d.axis)], grid());
+                    if (snapping() && d.clone && d.step)
+                    {
+                        auto const length = d.direction.magnitude();
+                        auto steps = std::round(amount * length / *d.step);
+                        if (steps == 0.0)
+                            steps = amount < 0.0 ? -1.0 : 1.0;
+                        worldPosition = d.origin + d.direction.normalized() * (steps * *d.step);
+                    }
+                    else if (snapping())
+                    {
+                        // (whichever is put on the grid nearest where it would be: its origin, or the selection's near or far side along 
+                        // the axis (so a selection whose size isn't a multiple of the grid's (e.g. resized while not snapping) can have its 
+                        // sides on the grid))
+                        auto& at = worldPosition[static_cast<std::uint32_t>(d.axis)];
+                        auto best = scene_editing::snapped(at, grid());
+                        if (d.span)
+                            for (auto const side : { d.span->first, d.span->second })
+                            {
+                                auto const candidate = scene_editing::snapped(at + side, grid()) - side;
+                                if (std::abs(candidate - at) < std::abs(best - at))
+                                    best = candidate;
+                            }
+                        at = best;
+                    }
                     // (to the parent's space)
                     trs.translation = to_parent(*iSelection, worldPosition);
                     // (the rest of the selection moved as far)
@@ -4328,17 +6245,19 @@ namespace neogfx::DesignStudio
             }
             else if (iTool == tool::Rotate)
             {
-                auto angle = (aPosition.x - d.startMouse.x - (aPosition.y - d.startMouse.y)) * 0.01;
-                if (snapping())
-                    angle = scene_editing::snapped(angle, to_rad(15.0));
-                vec3 localAxis{};
-                localAxis[static_cast<std::uint32_t>(d.axis)] = 1.0;
-                trs.rotation = scene_graph::scene_graph_3d::multiply(d.start.rotation, scene_graph::scene_graph_3d::axis_angle(localAxis, angle));
-                // (the rest of the selection turned as far, about their own origins and axes)
-                others = [&d, localAxis, angle](node_index, std::size_t aIndex)
+                if (!d.rotation)
+                    return;
+                // (turned about the axis (world) through its own origin: the axis in its own space (its axes as it began))
+                auto const [worldAxis, angle] = rotate_dragged(*d.rotation, aPosition, d.origin);
+                trs.rotation = scene_graph::scene_graph_3d::multiply(d.start.rotation, 
+                    scene_graph::scene_graph_3d::axis_angle(local_axis(d.primaryAxes, worldAxis), angle));
+                // (the rest of the selection turned as far, about their own origins)
+                others = [&d, worldAxis, angle](node_index, std::size_t aIndex)
                 {
                     auto other = d.starts[aIndex];
-                    other.rotation = scene_graph::scene_graph_3d::multiply(other.rotation, scene_graph::scene_graph_3d::axis_angle(localAxis, angle));
+                    if (aIndex < d.startAxes.size())
+                        other.rotation = scene_graph::scene_graph_3d::multiply(other.rotation, 
+                            scene_graph::scene_graph_3d::axis_angle(local_axis(d.startAxes[aIndex], worldAxis), angle));
                     return other;
                 };
             }
@@ -4362,6 +6281,16 @@ namespace neogfx::DesignStudio
         }
         void left_released()
         {
+            if (iModelingState)
+            {
+                modeling_released();
+                return;
+            }
+            if (iStroke)
+            {
+                end_stroke();
+                return;
+            }
             if (!iDrag)
                 return;
             bool const changed = iDrag->changed;
@@ -4384,16 +6313,90 @@ namespace neogfx::DesignStudio
         }
         // (a clone's drag begun: the selection duplicated where it is (the copies the selection) as the 
         // drag's change begins, and the drag's starts the copies')
+        // (Alt+Shift+drag on a gizmo handle (Move): copies of the selection painted along the handle's axis, each beside the one before
+        // (by whole lengths of the selection along the axis: no gap, no overlap): as it is dragged, every place between the originals 
+        // and the mouse (at least one length on) not yet painted given a copy, which stays (dragged back, none taken away; dragged past 
+        // the originals, painted the other way too); the copy where the mouse is selected; one change, undone at once)
+        void drag_paint(drag& aDrag, point const& aPosition)
+        {
+            if (!aDrag.painting)
+            {
+                // (the paint's start: the originals, and their length along the axis)
+                aDrag.painting = true;
+                aDrag.paintPrimary = iSelection;
+                aDrag.paintOriginals = iSelected;
+                if (auto const span = selection_span(aDrag.direction.normalized()); span && span->second - span->first > 1e-6)
+                    aDrag.step = span->second - span->first;
+                begin_change();
+                aDrag.changed = true;
+            }
+            if (!aDrag.step || aDrag.paintOriginals.empty())
+                return;
+            auto const ray = iViewport.ray(aPosition);
+            if (!ray)
+                return;
+            auto const parameter = scene_editing::line_parameter(aDrag.origin, aDrag.direction, ray->first, ray->second);
+            if (!parameter)
+                return;
+            auto const amount = (*parameter - aDrag.startParameter) * aDrag.direction.magnitude();
+            int at = static_cast<int>(std::lround(amount / *aDrag.step));
+            if (at == 0)
+                at = amount < 0.0 ? -1 : 1;
+            // (every place from the originals to the mouse painted: a copy of the originals, as many lengths on)
+            for (int place = (at > 0 ? 1 : -1); ; place += (at > 0 ? 1 : -1))
+            {
+                if (!aDrag.painted.contains(place))
+                {
+                    select(aDrag.paintPrimary, aDrag.paintOriginals, true);
+                    duplicate(false);
+                    if (!iSelection)
+                        return;
+                    move_selection(aDrag.direction.normalized() * (*aDrag.step * static_cast<scalar>(place)));
+                    aDrag.painted[place] = iSelected;
+                }
+                if (place == at)
+                    break;
+            }
+            // (the copy where the mouse is selected)
+            auto const& current = aDrag.painted[at];
+            if (iSelected != current)
+                select(current.front(), current, true);
+            update_display(false);
+            iViewport.update();
+        }
+        // (the selection (its roots) moved by a world offset: within a change)
+        void move_selection(vec3 const& aOffset)
+        {
+            for (auto n : selection_roots())
+            {
+                auto const world = world_of(n);
+                if (!world)
+                    continue;
+                auto const position = scene_editing::translation_of(*world) + aOffset;
+                auto const parent = parent_of(n);
+                auto const parentWorld = parent ? world_of(*parent) : std::nullopt;
+                auto const inverseParent = parentWorld ? scene_editing::inverse(*parentWorld) : std::nullopt;
+                auto trs = scene_editing::node_trs(iModel->node(n));
+                trs.translation = inverseParent ? scene_editing::transform_point(*inverseParent, position) : position;
+                iModel->node(n).set_trs(trs);
+            }
+        }
         void clone_selection(drag& aDrag)
         {
             begin_change();
             aDrag.changed = true;
             duplicate(false);
             if (iSelection)
+            {
                 capture_starts(aDrag);
+                if (auto const span = selection_span(aDrag.direction.normalized()); span && span->second - span->first > 1e-6)
+                    aDrag.step = span->second - span->first;
+            }
         }
         bool key(key_code_e aKey, key_modifier aModifiers)
         {
+            if (iModelingState && modeling_key(aKey, aModifiers))
+                return true;
             bool const ctrl = (aModifiers & key_modifier::CTRL) != key_modifier::None;
             bool const shift = (aModifiers & key_modifier::SHIFT) != key_modifier::None;
             if (ctrl)
@@ -4441,9 +6444,11 @@ namespace neogfx::DesignStudio
                 remove_selection();
                 return true;
             case KeyCode_ESCAPE:
-                // (brush mode left, else the selection cleared)
+                // (brush or paint mode left, else the selection cleared)
                 if (brush_mode())
                     iAddBrush.set_checked(false);
+                else if (paint_mode())
+                    iPaint.set_checked(false);
                 else
                     select(std::nullopt);
                 return true;
@@ -4562,7 +6567,7 @@ namespace neogfx::DesignStudio
                         world_line(corners[edge[0]], corners[edge[1]], pen{ selectionColor, 2.0 });
                 }
             }
-            // the hovered material slot's element's faces (their edges), as Unreal Engine's highlight of a mesh's section
+            // the hovered material slot's element's faces (their edges), highlighted
             if (iHoveredSlot && iSelection && *iSelection < world.size() && world[*iSelection])
                 if (auto const mesh = selected_mesh(); mesh && (*iHoveredSlot == AllSlots || *iHoveredSlot < iModel->mesh(*mesh).primitive_count()))
                 for (std::uint32_t e = 0u; e < iModel->mesh(*mesh).primitive_count(); ++e)
@@ -4580,25 +6585,109 @@ namespace neogfx::DesignStudio
                                     world_line(vertex(face[edge]), vertex(face[(edge + 1) % 3]), highlight);
                     }
                 }
+            // the mesh being modelled
+            if (iModelingState)
+                iModelingState->paint(aGc, modeling_view_of(), to_gc);
             // the gizmo
-            if (auto const g = gizmo())
+            // (an arrow's head: a cone, its tip at aTip pointing along aAxis (world), its sides facing the camera shaded by how far they 
+            // face it, its base (if seen) darker; drawn far parts first)
+            auto const cone = [&](vec3 const& aTip, vec3 const& aAxis, scalar aLength, scalar aRadius, color const& aColor)
+            {
+                auto const tip = iViewport.project(aTip);
+                if (!tip)
+                    return;
+                auto const base = aTip - aAxis * aLength;
+                auto const helper = std::abs(aAxis.x) < 0.9 ? vec3{ 1.0, 0.0, 0.0 } : vec3{ 0.0, 1.0, 0.0 };
+                auto const u = aAxis.cross(helper).normalized();
+                auto const v = aAxis.cross(u).normalized();
+                auto const eye = iViewport.eye();
+                std::uint32_t constexpr segments = 16u;
+                std::vector<vec3> rim;
+                std::vector<std::optional<point>> rimOnScreen;
+                for (std::uint32_t s = 0u; s <= segments; ++s)
+                {
+                    auto const t = 2.0 * std::numbers::pi * s / segments;
+                    rim.push_back(base + (u * std::cos(t) + v * std::sin(t)) * aRadius);
+                    rimOnScreen.push_back(iViewport.project(rim.back()));
+                }
+                auto const shade = [&](scalar aLight) { return aColor.darker(static_cast<std::uint8_t>(std::clamp((1.0 - aLight) * 160.0, 0.0, 255.0))); };
+                auto const sides = [&]()
+                {
+                    for (std::uint32_t s = 0u; s < segments; ++s)
+                    {
+                        if (!rimOnScreen[s] || !rimOnScreen[s + 1u])
+                            continue;
+                        auto const radial = ((rim[s] + rim[s + 1u]) * 0.5 - base).normalized();
+                        auto const normal = (radial * aLength + aAxis * aRadius).normalized();
+                        auto const toEye = (eye - (rim[s] + rim[s + 1u] + aTip) * (1.0 / 3.0)).normalized();
+                        auto const facing = normal.dot(toEye);
+                        if (facing > 0.0)
+                            aGc.fill_triangle(to_gc(*tip), to_gc(*rimOnScreen[s]), to_gc(*rimOnScreen[s + 1u]), brush{ shade(0.45 + 0.55 * facing) });
+                    }
+                };
+                bool const baseSeen = (-aAxis).dot(eye - base) > 0.0;
+                if (baseSeen)
+                    sides();
+                if (baseSeen)
+                    if (auto const centre = iViewport.project(base))
+                        for (std::uint32_t s = 0u; s < segments; ++s)
+                            if (rimOnScreen[s] && rimOnScreen[s + 1u])
+                                aGc.fill_triangle(to_gc(*centre), to_gc(*rimOnScreen[s]), to_gc(*rimOnScreen[s + 1u]), brush{ shade(0.3) });
+                if (!baseSeen)
+                    sides();
+            };
+            // (an axis: a line ending in a cone (an arrow))
+            auto const arrow = [&](vec3 const& aOrigin, vec3 const& aAxis, scalar aLength, color const& aColor, scalar aWidth)
+            {
+                auto const head = aLength * 0.2;
+                world_line(aOrigin, aOrigin + aAxis * (aLength - head), pen{ aColor, aWidth });
+                cone(aOrigin + aAxis * aLength, aAxis, head, aLength * 0.06, aColor);
+            };
+            if (auto const g = gizmo(); g && iTool == tool::Rotate)
+            {
+                // (the rotation gizmo: the axes' rings (their far halves faint), the sphere's outline (turned freely within it) and the 
+                // view ring around it; the one dragged yellow)
+                auto const radius = gizmo_length(g->first);
+                auto const toEye = iViewport.eye() - g->first;
+                color const axisColors[3] = { color::Red, color::LimeGreen, color::DodgerBlue };
+                int const active = iDrag ? iDrag->axis : iModelingDrag ? iModelingDrag->axis : -1;
+                // (the axes too (as arrows, only shown: the rings are what is dragged))
+                for (int a = 0; a < 3; ++a)
+                    arrow(g->first, g->second[a], radius * 0.85, axisColors[a].with_alpha(0.8), 1.5);
+                for (int a = 0; a < 3; ++a)
+                {
+                    auto const ringColor = active == a ? color::Yellow : axisColors[a];
+                    auto const points = ring_points(g->first, g->second[a], radius);
+                    for (std::size_t s = 1u; s < points.size(); ++s)
+                    {
+                        bool const nearSide = ((points[s - 1u] + points[s]) * 0.5 - g->first).dot(toEye) >= 0.0;
+                        world_line(points[s - 1u], points[s], nearSide ? pen{ ringColor, 2.5 } : pen{ ringColor.with_alpha(0.3), 1.5 });
+                    }
+                }
+                if (auto const centre = iViewport.project(g->first))
+                    if (auto const screenRadius = screen_radius(g->first, radius))
+                    {
+                        aGc.draw_circle(to_gc(*centre), *screenRadius, pen{ active == FreeRotation ? color::Yellow : color::White.with_alpha(0.35), 1.0 });
+                        aGc.draw_circle(to_gc(*centre), *screenRadius * ViewRingScale, pen{ active == ViewRing ? color::Yellow : color::White.with_alpha(0.8), 2.0 });
+                    }
+            }
+            else if (auto const g = gizmo())
             {
                 auto const length = gizmo_length(g->first);
                 color const axisColors[3] = { color::Red, color::LimeGreen, color::DodgerBlue };
                 for (int a = 0; a < 3; ++a)
                 {
-                    bool const active = iDrag && iDrag->axis == a;
+                    bool const active = (iDrag && iDrag->axis == a) || (iModelingDrag && iModelingDrag->axis == a);
+                    auto const axisColor = active ? color::Yellow : axisColors[a];
                     auto const end = g->first + g->second[a] * length;
-                    world_line(g->first, end, pen{ active ? color::Yellow : axisColors[a], 3.0 });
-                    if (auto const tip = iViewport.project(end))
+                    if (iTool == tool::Scale)
                     {
-                        if (iTool == tool::Scale)
-                            aGc.draw_rect(rect{ to_gc(*tip) - point{ 4.0, 4.0 }, size{ 8.0, 8.0 } }, pen{ axisColors[a], 1.0 }, brush{ axisColors[a] });
-                        else if (iTool == tool::Rotate)
-                            aGc.draw_circle(to_gc(*tip), 5.0, pen{ axisColors[a], 2.0 });
-                        else
-                            aGc.draw_circle(to_gc(*tip), 4.0, pen{ axisColors[a], 1.0 }, brush{ axisColors[a] });
+                        world_line(g->first, end, pen{ axisColor, 3.0 });
+                        if (auto const tip = iViewport.project(end))
+                            aGc.draw_rect(rect{ to_gc(*tip) - point{ 4.0, 4.0 }, size{ 8.0, 8.0 } }, pen{ axisColor, 1.0 }, brush{ axisColor });
                     }
+                    else
+                        arrow(g->first, g->second[a], length, axisColor, 3.0);
                 }
             }
         }
@@ -4626,6 +6715,8 @@ namespace neogfx::DesignStudio
         tool iTool = tool::Move;
         std::function<void(tool)> iChooseTool;
         scalar iGrid = 1.0;
+        neolib::i_setting* iGridSize = nullptr; ///< (the grid's size by default: a setting)
+        std::optional<scalar> iSceneGrid;       ///< (the scene's grid's size (its "editor" component's), if it has one)
         bool iUpdatingInspector = false;
         bool iUpdatingHierarchy = false;
         bool iSizedToWorkspace = false;
@@ -4642,9 +6733,26 @@ namespace neogfx::DesignStudio
         vertical_layout iInspectorLayout;
         widget<> iBrushes;                  ///< (the brush shapes: in the IDE's Toolbox (see i_ide::scene_toolbox_layout))
         grid_layout iBrushesLayout;
+        // (paint mode's settings: in the IDE's Toolbox while painting (see paint_at))
+        widget<> iPaintPanel;
+        vertical_layout iPaintLayout;
+        label iPaintbrushName;
+        grid_layout iPaintGrid;
+        label iPaintSpacingLabel;
+        double_spin_box iPaintSpacing;      ///< (the copies' spacing: the paintbrush's widths)
+        label iPaintScaleLabel;
+        horizontal_layout iPaintScaleRow;
+        double_spin_box iPaintScaleLeast;   ///< (the copies' scales: at random, from the least to the most)
+        double_spin_box iPaintScaleMost;
+        label iPaintTurnLabel;
+        check_box iPaintTurn;               ///< (the copies turned about the vertical at random)
+        label iPaintAlignLabel;
+        check_box iPaintAlign;              ///< (the copies' up their surfaces', else the vertical)
+        label iPaintHint;
         std::vector<std::unique_ptr<push_button>> iBrushButtons;
         std::vector<std::pair<texture, texture>> iBrushIcons;   ///< (the brushes' icons: plain and glowing (see brush_icons))
         static inline color const BrushGlowColor{ 0xFF, 0xCC, 0x80 };   ///< (the brush icons' colour)
+        static inline color const ModeGlowColor{ 0xFF, 0xE0, 0x82 };    ///< (the active mode's toolbar icon's glow: the perspectives' icons' colour)
         scene_template_detail::brush_shape iBrushShape = scene_template_detail::brush_shape::Box;
         // (the last material edit (its material and factor) and the undo it began: see edit_material)
         std::optional<std::pair<scene_graph::index, int>> iLastMaterialEdit;
@@ -4673,11 +6781,11 @@ namespace neogfx::DesignStudio
         // (the transformation boxes' values as last shown or changed: a locked box's step is the change since)
         std::array<std::array<double, 3>, 3> iShownTransform = {};
         inspector_node iMaterial;           ///< (the selection's mesh's materials (shown if it has a mesh): see update_material_inspector)
-        // (as Unreal Engine's material slots: a row for each element (primitive) of the selection's mesh: its radio button ("Element n": 
-        // on, the current element, whose material's factors are shown and edited (see selected_materials); hovered, its faces are 
-        // highlighted in the view) and its material (a drop list: choosing another assigns it); see update_material_slots; first, a row
-        // for all of them ("All elements": on, their materials' factors edited together; its list: their material if they share one, 
-        // else "(several)"; choosing one assigns it to all of them))
+        // (the material slots: a row for each element (primitive) of the selection's mesh: its radio button ("Element n": on, the 
+        // current element, whose material's factors are shown and edited (see selected_materials); hovered, its faces are highlighted
+        // in the view) and its material (a drop list: choosing another assigns it); see update_material_slots; first, a row for all 
+        // of them ("All elements": on, their materials' factors edited together; its list: their material if they share one, else 
+        // "(several)"; choosing one assigns it to all of them))
         grid_layout iMaterialSlots;
         std::vector<std::unique_ptr<radio_button>> iSlotButtons;
         std::vector<std::unique_ptr<drop_list>> iSlotMaterials;
@@ -4726,7 +6834,55 @@ namespace neogfx::DesignStudio
         neogfx::action iShowGrid;
         neogfx::action iCameraMode;   ///< (shows the camera's mode, orbit or fly; switches to the other)
         neogfx::action iFrame;
+        neogfx::action iResetPlayer;  ///< (1PV and 3PV: the player put back where it starts (see reset_player))
         neogfx::action iAddBrush;
+        neogfx::action iPaint;
+        // (modeling mode (see modeling): the selected node's mesh edited (its state), the Modeling panel (in the Toolbox) and a drag of
+        // the selection by the gizmo or a sculpting stroke)
+        neogfx::action iModeling;
+        std::optional<mesh_modeling> iModelingState;
+        std::unique_ptr<modeling_panel> iModelingPanel;
+        struct modeling_drag
+        {
+            int axis = -1;
+            vec3 origin;
+            vec3 direction;
+            scalar startParameter = 0.0;
+            point startMouse;
+            bool changed = false;
+            bool sculpt = false;
+            std::optional<vec3> grabbed;        ///< (a Grab brush's: where the surface was grabbed (world))
+            std::optional<rotate_drag> rotation; ///< (Rotate's)
+        };
+        std::optional<modeling_drag> iModelingDrag;
+        // (paint mode (see paint_mode): the paintbrush (its nodes' names (else "#" and their indices), its primary's first); the stroke
+        // being painted; the meshes' triangles picked (see pick_surface), as of the model's geometry (its meshes', accessors' and 
+        // buffer's counts and size: not its revision, which every copy painted changes); random yaws)
+        std::vector<std::string> iPaintbrush;
+        struct paint_stroke
+        {
+            std::optional<node_index> primary;
+            std::vector<node_index> brush;
+            scalar spacing = 1.0;
+            std::vector<vec3> at;               ///< (where copies were painted)
+            std::vector<node_index> copies;     ///< (the copies' roots)
+            bool erase = false;                 ///< (Shift: the paintbrush's copies erased, not painted)
+            bool changed = false;
+        };
+        std::optional<paint_stroke> iStroke;
+        mutable std::map<scene_graph::index, std::vector<game::mesh>> iPickMeshes;
+        mutable std::optional<std::tuple<std::size_t, std::size_t, std::size_t>> iPickGeometry;
+        std::mt19937 iPaintRandom{ std::random_device{}() };
+        // (the modes' toolbar icons (see update_mode_icons): each's source (its own image) and size (the toolbars' icon size, as 
+        // pixels), its glow at full strength (drawn around it while active) and the glow's margin around it, and whether the toolbar 
+        // draws them yet)
+        std::map<i_action const*, std::pair<texture, size>> iModeIconSources;
+        std::map<i_action const*, std::pair<texture, scalar>> iGlows;
+        bool iGlowsDrawn = false;
+        neolib::i_setting* iPulseModeIcons = nullptr; // (see pulse_mode_icons)
+        sink iGlowSink; // (the glows drawn: see update_mode_icons)
+        std::optional<std::pair<std::optional<neogfx::mouse_cursor>, dimension>> iBrushCursor; // (see brush_cursor: and its DPI scale)
+        widget_timer iGlowAnimator{ *this, [this](widget_timer& aTimer) { aTimer.again(); animate_glow(); }, std::chrono::milliseconds{ 10 } };
         neogfx::action iAddSpawn;
         neogfx::action iAddLight;
         neogfx::action iAddEmpty;

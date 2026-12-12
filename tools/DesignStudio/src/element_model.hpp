@@ -47,6 +47,11 @@ namespace neogfx::DesignStudio
         ng::optional_size cell_image_size(const ng::item_presentation_model_index& aIndex) const override;
         ng::optional_texture cell_image(const ng::item_presentation_model_index& aIndex) const override;
         ng::item_cell_flags cell_flags(ng::item_presentation_model_index const& aIndex) const override;
+    public:
+        // (what a tool makes, placed with a rubber band on the design surface (aWorkspace) (design coordinates; empty: a click): in the 
+        // container at its centre (as if dropped there) or, if none, on the canvas, the band's size (a click: its ideal size, centred 
+        // there); a layout with no container is not made)
+        void create_from_tool(i_project& aProject, element_tool_t const& aTool, ng::i_widget& aWorkspace, ng::rect const& aDesignRect);
     private:
         string generate_id(const string& aToolName);
     private:

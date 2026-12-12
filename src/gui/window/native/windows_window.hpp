@@ -97,6 +97,7 @@ namespace neogfx
             size surface_extents() const final;
             void resize_surface(const size& aExtents) final;
             bool resizing_or_moving() const final;
+            void begin_window_move(point const& aPosition) final;
         public:
             void close(bool aForce = false) final;
             bool visible() const final;

@@ -505,6 +505,15 @@ namespace neogfx
             ::SetWindowPos(iHandle, HWND_NOTOPMOST, 0, 0, static_cast<int>(aExtents.cx), static_cast<int>(aExtents.cy), SWP_NOCOPYBITS | SWP_NOMOVE | SWP_NOACTIVATE);
         }
 
+        void window::begin_window_move(point const& aPosition)
+        {
+            // (as a press on a title bar does: the system's move loop, which follows the button already held; posted so that it begins 
+            // once what called this has returned)
+            auto const screen = (surface_position() + aPosition).as<int>();
+            ::ReleaseCapture();
+            ::PostMessage(iHandle, WM_NCLBUTTONDOWN, HTCAPTION, MAKELPARAM(screen.x, screen.y));
+        }
+
         bool window::resizing_or_moving() const
         {
             return iResizingOrMoving;

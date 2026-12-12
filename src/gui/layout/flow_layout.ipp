@@ -51,6 +51,9 @@ namespace neogfx
         std::uint32_t itemsZeroSized = 0;
         size extent;
         point pos;
+        // (the widest item: an item can't be wrapped, so the layout is never narrower than it (wider than the space available, if 
+        // need be, e.g. so that a scrolled parent scrolls to it))
+        scalar widest = 0.0;
 
         bool previousNonZeroSize = false;
 
@@ -66,6 +69,7 @@ namespace neogfx
                 previousNonZeroSize = false;
                 continue;
             }
+            widest = std::max(widest, AxisPolicy::cx(itemMinimumSize));
             if (previousNonZeroSize)
                 AxisPolicy::x(pos) += AxisPolicy::cx(spacing());
             if (flow_layout_fit(AxisPolicy::x(pos) + AxisPolicy::cx(itemMinimumSize), AxisPolicy::cx(*availableSpaceForChildren)))
@@ -87,7 +91,8 @@ namespace neogfx
         AxisPolicy::cy(result) = AxisPolicy::y(pos) + AxisPolicy::cy(extent);
         AxisPolicy::cx(result) += AxisPolicy::cx(internal_spacing());
         AxisPolicy::cy(result) += AxisPolicy::cy(internal_spacing());
-        AxisPolicy::cx(result) = std::max(std::min(AxisPolicy::cx(result), AxisPolicy::cx(*aAvailableSpace)), AxisPolicy::cx(layout::minimum_size(aAvailableSpace)));
+        AxisPolicy::cx(result) = std::max({ std::min(AxisPolicy::cx(result), AxisPolicy::cx(*aAvailableSpace)), 
+            widest + AxisPolicy::cx(internal_spacing()), AxisPolicy::cx(layout::minimum_size(aAvailableSpace)) });
         AxisPolicy::cy(result) = std::max(AxisPolicy::cy(result), AxisPolicy::cy(layout::minimum_size(aAvailableSpace)));
 
         result = apply_fixed_size(result);
@@ -227,6 +232,11 @@ namespace neogfx
             (AxisPolicy::size_policy_y(ourSizePolicy) == size_constraint::Expanding ||
                 AxisPolicy::size_policy_y(ourSizePolicy) == size_constraint::Maximum))
             AxisPolicy::cy(result) = size::max_dimension();
+        // (never less than the minimum: items that grow along the rows (their maximum unbounded, e.g. buttons) leave the rows' heights 
+        // untotalled above, which would otherwise make the maximum nothing (and so an expanding widget holding this layout no height))
+        auto const minimum = do_minimum_size<AxisPolicy>(aAvailableSpace);
+        AxisPolicy::cx(result) = std::max(AxisPolicy::cx(result), AxisPolicy::cx(minimum));
+        AxisPolicy::cy(result) = std::max(AxisPolicy::cy(result), AxisPolicy::cy(minimum));
 
 #ifdef NEOGFX_DEBUG
         if (service<i_debug>().layout_item() == this)
@@ -251,6 +261,10 @@ namespace neogfx
         availableSpace.cy -= internal_spacing().size().cy;
         point pos;
         bool previousNonZeroSize = false;
+
+        // (the rows are temporary (made, the items moved into them and back, then destroyed, in this pass) and laid out here: none 
+        // of that asks for layout (else each pass would ask the ancestors for another, without end))
+        scoped_quiet_changes quiet;
 
         std::optional<typename AxisPolicy::minor_layout> tempRows{ *this };
         auto& rows = tempRows.value();

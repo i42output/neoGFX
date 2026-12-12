@@ -80,10 +80,70 @@ namespace neogfx
                 iSavedCursors.push_back(cursor_setting{ std::make_shared<cursor>(::GetCursor()) });
         }
 
-        void window_manager::set_mouse_cursor(mouse_system_cursor aSystemCursor, bool aOverride)
+        // a custom cursor: a 32-bit (alpha) cursor made from its image (BGRA, with an all-zero mask: the alpha decides), else (if 
+        // Windows can't make it) the arrow
+        inline HCURSOR create_custom_cursor(custom_mouse_cursor const& aCursor)
         {
+            if (!aCursor.pixels || aCursor.extents.cx == 0u || aCursor.extents.cy == 0u || 
+                aCursor.pixels->size() < static_cast<std::size_t>(aCursor.extents.cx) * aCursor.extents.cy * 4u)
+                return nullptr;
+            BITMAPV5HEADER header = {};
+            header.bV5Size = sizeof(header);
+            header.bV5Width = static_cast<LONG>(aCursor.extents.cx);
+            header.bV5Height = -static_cast<LONG>(aCursor.extents.cy); // (top down)
+            header.bV5Planes = 1;
+            header.bV5BitCount = 32;
+            header.bV5Compression = BI_BITFIELDS;
+            header.bV5RedMask = 0x00FF0000;
+            header.bV5GreenMask = 0x0000FF00;
+            header.bV5BlueMask = 0x000000FF;
+            header.bV5AlphaMask = 0xFF000000;
+            void* bits = nullptr;
+            HDC const dc = ::GetDC(nullptr);
+            HBITMAP const color = ::CreateDIBSection(dc, reinterpret_cast<BITMAPINFO const*>(&header), DIB_RGB_COLORS, &bits, nullptr, 0);
+            ::ReleaseDC(nullptr, dc);
+            if (color == nullptr || bits == nullptr)
+                return nullptr;
+            auto const* source = aCursor.pixels->data();
+            auto* destination = static_cast<std::uint8_t*>(bits);
+            for (std::size_t i = 0u; i < static_cast<std::size_t>(aCursor.extents.cx) * aCursor.extents.cy; ++i)
+            {
+                destination[i * 4u + 0u] = source[i * 4u + 2u];
+                destination[i * 4u + 1u] = source[i * 4u + 1u];
+                destination[i * 4u + 2u] = source[i * 4u + 0u];
+                destination[i * 4u + 3u] = source[i * 4u + 3u];
+            }
+            HBITMAP const mask = ::CreateBitmap(static_cast<int>(aCursor.extents.cx), static_cast<int>(aCursor.extents.cy), 1, 1, nullptr);
+            ICONINFO info = {};
+            info.fIcon = FALSE;
+            info.xHotspot = aCursor.hotspot.x;
+            info.yHotspot = aCursor.hotspot.y;
+            info.hbmMask = mask;
+            info.hbmColor = color;
+            HCURSOR const result = static_cast<HCURSOR>(::CreateIconIndirect(&info));
+            ::DeleteObject(color);
+            ::DeleteObject(mask);
+            return result;
+        }
+
+        void window_manager::set_mouse_cursor(mouse_cursor const& aCursor, bool aOverride)
+        {
+            if (aCursor.is_custom_cursor())
+            {
+                auto existing = iCustomCursors.find(aCursor.custom_cursor().id);
+                if (existing == iCustomCursors.end())
+                {
+                    auto const handle = create_custom_cursor(aCursor.custom_cursor());
+                    existing = iCustomCursors.emplace(aCursor.custom_cursor().id, handle != nullptr ? 
+                        std::make_shared<cursor>(handle, false) : std::make_shared<cursor>(::LoadCursor(NULL, IDC_ARROW))).first;
+                }
+                iCurrentCursor.emplace(existing->second, aOverride);
+                if (!cursor_locked())
+                    ::SetCursor(iCurrentCursor.value().cursor->handle());
+                return;
+            }
             auto cursorResource = IDC_ARROW;
-            switch (aSystemCursor)
+            switch (aCursor.system_cursor())
             {
             case mouse_system_cursor::Arrow:
                 cursorResource = IDC_ARROW;
@@ -148,9 +208,9 @@ namespace neogfx
                 auto const mousePosition = mouse_position();
                 auto w = window_from_position(mousePosition);
                 if (w && w->is_descendent_of(aWindow))
-                    set_mouse_cursor(w->surface().as_surface_window().native_window_mouse_cursor().system_cursor());
+                    set_mouse_cursor(w->surface().as_surface_window().native_window_mouse_cursor());
                 else
-                    set_mouse_cursor(aWindow.surface().as_surface_window().native_window_mouse_cursor().system_cursor());
+                    set_mouse_cursor(aWindow.surface().as_surface_window().native_window_mouse_cursor());
             }
         }
 

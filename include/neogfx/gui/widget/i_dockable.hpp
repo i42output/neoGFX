@@ -37,6 +37,8 @@ namespace neogfx
     public:
         declare_event(docked, i_dock&)
         declare_event(undocked, i_dock&)
+        declare_event(floating_changed)
+        declare_event(floating_geometry_changed)
     public:
         typedef i_dockable abstract_type;
     public:
@@ -47,7 +49,14 @@ namespace neogfx
         virtual const i_dock& which_dock() const = 0;
         virtual i_dock& which_dock() = 0;
         virtual void dock(i_dock& aDock) = 0;
+        virtual void dock_at(i_dock& aDock, std::uint32_t aIndex) = 0;
         virtual void undock() = 0;
+    public:
+        // (floating: in a window of its own, which can be dragged back onto a dock; its geometry: the window's (desktop coordinates), 
+        // while floating, else where it last floated (if it has))
+        virtual bool is_floating() const = 0;
+        virtual optional_rect floating_geometry() const = 0;
+        virtual void float_at(optional_rect const& aGeometry = {}) = 0;
     public:
         virtual const i_widget& docked_widget() const = 0;
         virtual i_widget& docked_widget() = 0;

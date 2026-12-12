@@ -64,7 +64,7 @@ namespace neogfx
         virtual bool is_mouse_button_clicked(mouse_button aButton) const = 0;
     public:
         virtual void save_mouse_cursor() = 0;
-        virtual void set_mouse_cursor(mouse_system_cursor aSystemCursor, bool aOverride) = 0;
+        virtual void set_mouse_cursor(mouse_cursor const& aCursor, bool aOverride) = 0;
         virtual void restore_mouse_cursor(const i_window& aWindow) = 0;
         virtual void update_mouse_cursor(const i_window& aWindow) = 0;
         virtual bool cursor_locked() const = 0;

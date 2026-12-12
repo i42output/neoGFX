@@ -452,6 +452,11 @@ namespace neogfx
             update_scale();
         }
 
+        std::uint32_t window::button_serial() const
+        {
+            return iDisplayServer.pointer_button_serial();
+        }
+
         void window::begin_move(point const&, std::uint32_t aSerial)
         {
             if (iToplevel != nullptr)

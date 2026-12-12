@@ -69,7 +69,9 @@ namespace neogfx::DesignStudio
         register_friendly_text(scriptEditorIconSize, "Size32x32"_s, "32dp x 32dp"_s);
         register_friendly_text(scriptEditorIconSize, "Size48x48"_s, "48dp x 48dp"_s);
         register_friendly_text(scriptEditorIconSize, "Size64x64"_s, "64dp x 64dp"_s);
+        register_setting<bool>("environment.toolbars.pulse_mode_icons"_s, true, "Pulse active mode icons: %?%"_t); // (the glow of an active mode's toolbar icon (e.g. a perspective's) pulsing, else steady)
         register_setting<bool>("environment.windows_and_tabs.autoscale_docks"_s, false, "Autoscale docks: %?%"_t);
+        register_setting<double>("scene_editor.general.grid_size"_s, 1.0, "Default grid size (m): %?%"_t); // (the scene editors' grid (shown, and snapped to) unless the scene has its own (its "editor" component's "grid"))
         // (the physics engines available: see available_physics_engines)
         auto& physicsEngine = register_setting<physics_engine>("scene_editor.general.physics_engine"_s, physics_engine::NeoGfx, 
             "Physics engine (first and third person views): %?%"_t);
@@ -92,6 +94,8 @@ namespace neogfx::DesignStudio
         register_setting<double>("environment.windows_and_tabs.right_dock_width"_s, 256.0_dip);
         register_setting<double>("environment.windows_and_tabs.left_dock_weight"_s, 0.3);
         register_setting<double>("environment.windows_and_tabs.right_dock_weight"_s, 0.3);
+        register_setting<ng::string>("environment.windows_and_tabs.hidden_panes"_s, {}); // (View | Panes: the panes hidden (their names, e.g. "assets", separated by spaces))
+        register_setting<ng::string>("environment.windows_and_tabs.pane_layout"_s, {}); // (where the panes are: e.g. "assets:L:0" (docked: left/right dock and order) or "workflow:F:x:y:cx:cy" (floating), separated by spaces)
         register_setting<ng::size>("environment.windows_and_tabs.property_column_widths"_s, {}); // (default: evenly distributed)
         register_setting<ng::size>("environment.windows_and_tabs.object_column_widths"_s, {}); // (default: evenly distributed)
         register_setting<ng::string>("environment.windows_and_tabs.translation_column_widths"_s, {}); // (the widths separated by spaces; default: evenly distributed)

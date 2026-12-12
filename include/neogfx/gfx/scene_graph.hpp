@@ -730,6 +730,11 @@ namespace neogfx
             // a skin with a removed joint is no longer used (its nodes' skins are cleared). What they used (meshes, cameras, lights)
             // is kept.
             void remove_node(index aNode);
+            // Remove a material, a mesh or a texture: those after it are renumbered, as are the references to them (primitives' 
+            // materials, nodes' meshes, materials' textures); references to the one removed are cleared.
+            void remove_material(index aMaterial);
+            void remove_mesh(index aMesh);
+            void remove_texture(index aTexture);
         private:
             void changed();
             template <typename T>

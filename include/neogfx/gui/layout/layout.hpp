@@ -164,6 +164,18 @@ namespace neogfx
         size do_maximum_size(optional_size const& aAvailableSpace) const;
         template <typename AxisPolicy>
         void do_layout_items(const point& aPosition, const size& aSize);
+    protected:
+        // while one exists (this thread): layouts' changes to their items (added, removed, enabled) don't ask their ancestors for 
+        // layout: for a layout laying out its items in temporary layouts of its own (made, the items moved there and back, then 
+        // destroyed, in that pass: e.g. flow_layout), which it lays out itself, as otherwise each pass would ask for another
+        class scoped_quiet_changes
+        {
+        public:
+            scoped_quiet_changes() { ++quiet_changes(); }
+            ~scoped_quiet_changes() { --quiet_changes(); }
+            scoped_quiet_changes(scoped_quiet_changes const&) = delete;
+        };
+        static std::uint32_t& quiet_changes();
         // helpers
     public:
         using i_layout::add;

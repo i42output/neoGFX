@@ -247,7 +247,8 @@ namespace neogfx
         (**i).set_parent_layout(this);
         if (has_parent_widget())
             (**i).set_parent_widget(&parent_widget());
-        update_layout(true, true);
+        if (quiet_changes() == 0u)
+            update_layout(true, true);
         return *aItem;
     }
 
@@ -270,6 +271,12 @@ namespace neogfx
         while (!items().empty())
             remove(std::prev(items().end()));
         invalidate();
+    }
+
+    std::uint32_t& layout::quiet_changes()
+    {
+        thread_local std::uint32_t tQuietChanges = 0u;
+        return tQuietChanges;
     }
 
     void layout::move_all_to(i_layout& aDestination)
@@ -480,7 +487,8 @@ namespace neogfx
                 enabled() ? 
                     parent_layout().layout_item_enabled(*this) : 
                     parent_layout().layout_item_disabled(*this);
-            update_layout(true, true);
+            if (quiet_changes() == 0u)
+                update_layout(true, true);
         }
     }
 
@@ -700,7 +708,8 @@ namespace neogfx
                 if (!item.is_widget())
                     item.set_parent_widget(nullptr);
             }
-            update_layout(true, true);
+            if (quiet_changes() == 0u)
+                update_layout(true, true);
         }
     }
 

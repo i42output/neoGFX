@@ -27,6 +27,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/gui/mvc/view_container.hpp>
 #include <neogfx/gui/widget/dock.hpp>
 #include <neogfx/gui/widget/dockable.hpp>
+#include <neogfx/gui/widget/scrollable_widget.hpp>
 #include <neogfx/gui/widget/table_view.hpp>
 #include <neogfx/gui/widget/push_button.hpp>
 #include <neogfx/gui/widget/toolbar_button.hpp>
@@ -41,6 +42,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/gui/dialog/settings_dialog.hpp>
 #include <neogfx/app/file_dialog.hpp>
 #include <neogfx/app/i_clipboard.hpp>
+#include <neogfx/hid/i_keyboard.hpp>
 #include <neogfx/tools/DesignStudio/project_manager.hpp>
 #include <neogfx/tools/DesignStudio/project.hpp>
 #include <neogfx/tools/DesignStudio/settings.hpp>
@@ -65,6 +67,9 @@ namespace neogfx::DesignStudio
         neolib::i_setting& workspacePosition;
         neolib::i_setting& leftDockWidth;
         neolib::i_setting& rightDockWidth;
+        neolib::i_setting& hiddenPanes;
+        neolib::i_setting& paneLayout;
+        neolib::i_setting& pulseModeIcons;
         neolib::i_setting& leftDockWeight;
         neolib::i_setting& rightDockWeight;
         neolib::i_setting& propertyColumnWidths;
@@ -92,6 +97,7 @@ namespace neogfx::DesignStudio
         i_layout& scene_explorer_layout() override;
         i_layout& scene_properties_layout() override;
         i_layout& scene_toolbox_layout() override;
+        i_layout& asset_toolbox_layout() override;
         void show_scene_tabs(bool aScene) override;
         void update_scene_toolbox() override;
     public:
@@ -133,6 +139,8 @@ namespace neogfx::DesignStudio
         void init_translations();
         void init_workspace(main_app& aApp);
         void init_file_actions(main_app& aApp, settings& aSettings, project_manager& aProjectManager);
+        void init_panes();
+        void update_docks();
     private:
         void paint_workspace(ng::i_graphics_context& aGc);
         void update_properties();
@@ -152,10 +160,12 @@ namespace neogfx::DesignStudio
         project_manager& iProjectManager;
         ng::dock iLeftDock;
         ng::dock iRightDock;
+        ng::dockable iAssets; // (the asset toolbox (see i_ide::asset_toolbox_layout): above the Toolbox)
+        ng::vertical_layout iAssetsLayout;
         ng::dockable iToolbox; // (the elements' tools (the tree), or while a scene editor is active its tools (see show_scene_tabs))
         ng::vertical_layout iToolboxLayout;
         ng::tree_view iToolboxTree;
-        ng::widget<> iSceneToolbox;
+        ng::layout_manager<ng::scrollable_widget<>> iSceneToolbox; // (scrolled: its size isn't its contents')
         ng::vertical_layout iSceneToolboxLayout;
         ng::dockable iWorkflow;
         ng::dockable iObjects; // Explorer (tabs: Object (the object table: the project's elements) and Scene (a scene editor's hierarchy))
@@ -165,6 +175,7 @@ namespace neogfx::DesignStudio
         ng::tab_page iSceneObjectsTab;
         ng::vertical_layout iSceneObjectsTabLayout;
         ng::dockable iProperties; // (tabs: Object (the property table), Scene (a scene editor's inspector) and Translations (the translation table))
+        std::vector<std::pair<ng::dockable*, std::unique_ptr<ng::action>>> iPaneActions; // (View|Panes: each pane shown or hidden)
         ng::tab_page iPropertiesTab;
         ng::vertical_layout iPropertiesTabLayout;
         ng::table_view iPropertyTable;
@@ -194,6 +205,30 @@ namespace neogfx::DesignStudio
         bool iSceneTabs = false; // (see select_scene_tabs)
         std::vector<std::unique_ptr<ng::action>> iPerspectiveActions;
         std::vector<std::unique_ptr<ng::toolbar_button>> iPerspectiveButtons;
+        std::vector<ng::texture> iPerspectiveGlows; // (the chosen one's icon's glow, drawn around it: see update_perspective_icons)
+        ng::scalar iPerspectiveGlowMargin = 0.0; // (the glows' margin around the buttons' images (pixels))
+        ng::scalar iPerspectiveImageExtent = 0.0; // (the buttons' images' size (pixels))
+        std::optional<ng::widget_timer> iGlowAnimator; // (the chosen perspective's glow pulsing (unless turned off: a setting))
+        // (placing a tool from the Toolbox: the keyboard grabbed, so that Escape deselects it wherever the focus is (in any window))
+        struct tool_placement_keys : ng::i_keyboard_handler
+        {
+            std::function<void()> OnEscape;
+            ~tool_placement_keys()
+            {
+                if (ng::service<ng::i_keyboard>().is_keyboard_grabbed_by(*this))
+                    ng::service<ng::i_keyboard>().ungrab_keyboard(*this);
+            }
+            bool key_pressed(ng::scan_code_e aScanCode, ng::key_code_e, ng::key_modifier) override
+            {
+                if (aScanCode != ng::ScanCode_ESCAPE || !OnEscape)
+                    return false;
+                OnEscape();
+                return true;
+            }
+            bool key_released(ng::scan_code_e, ng::key_code_e, ng::key_modifier) override { return false; }
+            bool text_input(ng::i_string const&) override { return false; }
+            bool sys_text_input(ng::i_string const&) override { return false; }
+        } iToolPlacementKeys;
         ng::string iPerspective;
         toolbox_model iToolboxModel;
         toolbox_presentation_model iToolboxPresentationModel;

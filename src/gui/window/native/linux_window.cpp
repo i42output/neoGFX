@@ -176,6 +176,11 @@ namespace neogfx
             return iExtents;
         }
 
+        void window::begin_window_move(point const& aPosition)
+        {
+            begin_move(aPosition, button_serial());
+        }
+
         bool window::visible() const
         {
             return iVisible;

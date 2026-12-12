@@ -21,6 +21,8 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <map>
+
 #include <set>
 
 #include <neogfx/gui/widget/timer.hpp>
@@ -122,7 +124,7 @@ namespace neogfx
             point pointer_position() const final;
             mouse_button pointer_buttons() const final;
             i_native_window* window_under_pointer() const final;
-            void set_cursor(mouse_system_cursor aCursor) final;
+            void set_cursor(mouse_cursor const& aCursor) final;
             void show_cursor(bool aShow) final;
             bool warp_pointer(point const& aPosition) final;
             void capture_pointer(i_native_window& aWindow) final;
@@ -219,8 +221,10 @@ namespace neogfx
             window* iPointerLock = nullptr;
             zwp_locked_pointer_v1* iLockedPointer = nullptr;
             zwp_relative_pointer_v1* iRelativePointer = nullptr;
-            mouse_system_cursor iCursor = mouse_system_cursor::Arrow;
+            mouse_cursor iCursor = mouse_system_cursor::Arrow;
             bool iCursorHidden = false;
+            // (custom cursors made: by id, their buffers (premultiplied ARGB, in shared memory))
+            std::map<std::uint64_t, wl_buffer*> iCustomCursors;
             wl_cursor_theme* iCursorTheme = nullptr;
             std::uint32_t iCursorThemeScale = 0u;
             wl_surface* iCursorSurface = nullptr;

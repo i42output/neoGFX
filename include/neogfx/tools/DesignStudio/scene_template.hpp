@@ -67,12 +67,10 @@ namespace neogfx::DesignStudio
             return aScene.add_box(vec3{ 1.0, 1.0, 1.0 }, aColor, name);
         }
 
-        // A brush's shape: the shapes of other editors' brushes, primitives and shapes (Valve Hammer's primitives: block, wedge,
-        // cylinder, spike, sphere, arch, torus; Unreal Engine's geometry brushes: box, cone, cylinder, linear, curved and spiral 
-        // stairs, sphere, sheet; Unity ProBuilder's shapes: cube, stair, curved stair, prism, cylinder, plane, door, pipe, cone, arch,
-        // sphere, torus; and a capsule, as Unity's primitives; and a pyramid, a (hexagonal) prism, a frustum, a dome, and walls: a 
-        // wall, a doorway, a window and a corner, of the same height and thickness). Each fits a unit box centred on its node's origin (its base at y -0.5): the node's scale is its size. (n.b. 
-        // in the order of brush_shapes)
+        // A brush's shape: the shapes level editors commonly offer for blocking out: a box, a wedge, a pyramid, a (hexagonal) prism, 
+        // a cylinder, a cone, a frustum, a sphere, a dome, a capsule, a torus, a pipe, an arch, walls (a wall, a doorway, a window and
+        // a corner, of the same height and thickness), stairs (straight, curved and spiral) and a plane. Each fits a unit box centred
+        // on its node's origin (its base at y -0.5): the node's scale is its size. (n.b. in the order of brush_shapes)
         enum class brush_shape
         {
             Box,

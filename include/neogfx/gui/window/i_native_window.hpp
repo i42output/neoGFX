@@ -88,6 +88,9 @@ namespace neogfx
         virtual bool processing_event() const = 0;
         virtual bool event_cause_external() const = 0;
         virtual bool resizing_or_moving() const = 0;
+        // (the window moved with the mouse, as when its title bar is dragged, while a button pressed elsewhere is still held (e.g. a 
+        // pane dragged off a dock into a window of its own); aPosition: the mouse's, in the window's coordinates)
+        virtual void begin_window_move(point const& aPosition) = 0;
         virtual void close(bool aForce = false) = 0;
         virtual bool visible() const = 0;
         virtual void show(bool aActivate = false) = 0;

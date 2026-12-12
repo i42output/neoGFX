@@ -87,8 +87,14 @@ namespace neogfx
         virtual ~i_dock() = default;
     public:
         virtual const item_list& items() const = 0;
+    public:
+        // (dropping a pane dragged (e.g. a floating pane's window): where in the items it would go if dropped at a desktop position, 
+        // if over the dock; the indicator shows where (none: hidden))
+        virtual std::optional<std::uint32_t> drop_index(point const& aDesktopPosition) const = 0;
+        virtual void set_drop_indicator(std::optional<std::uint32_t> const& aIndex) = 0;
     private:
         virtual void add(const item& aItem) = 0;
+        virtual void add_at(std::uint32_t aIndex, const item& aItem) = 0;
         virtual void remove(const item& aItem) = 0;
     };
 }

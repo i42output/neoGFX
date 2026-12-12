@@ -46,17 +46,17 @@
 
 namespace neogfx::DesignStudio
 {
-    // a script's node graph: the outline of its structure (see i_script_highlighter::outline) as nodes, flowing left to right (as Unreal's
-    // Blueprints): a statement whose body has statements (a function, a loop, a branch) contains them, its parameters (a function's) before
-    // them, a branch's alternatives (e.g. its else) below them, each on a lane of its own; the statements of a body are joined, in order, 
-    // by its flow (white arrows), and a function's parameters to the statements that use them (wires in the parameters' colour); nodes 
-    // are in the colours of their syntax highlighting categories. The graph is zoomed by
-    // the mouse wheel (initially to fit) and panned by dragging it. A node is dragged (with its contents) to where it is dropped (within its
-    // container, which encloses it). It edits the script: a node's code is edited in place (double click or F2; Return accepts, Escape 
-    // cancels), a statement is inserted after a node (Insert), a node is deleted (Delete) or duplicated (Ctrl+D), and a statement dragged 
-    // past another statement of the same body is moved before or after it; a parameter, a variable or a function renamed in it has a 
-    // button (in its node's header) that renames its uses too; each edit is of the script's text (see ScriptEdit), whose outline the graph then shows (the script's 
-    // changes are told it (see script_changed)).
+    // a script's node graph: the outline of its structure (see i_script_highlighter::outline) as nodes, flowing left to right: a 
+    // statement whose body has statements (a function, a loop, a branch) contains them, its parameters (a function's) before them, a
+    // branch's alternatives (e.g. its else) below them, each on a lane of its own; the statements of a body are joined, in order, by 
+    // its flow (white arrows), and a function's parameters to the statements that use them (wires in the parameters' colour); nodes
+    // are in the colours of their syntax highlighting categories. The graph is zoomed by the mouse wheel (initially to fit) and panned
+    // by dragging it. A node is dragged (with its contents) to where it is dropped (within its container, which encloses it). It 
+    // edits the script: a node's code is edited in place (double click or F2; Return accepts, Escape cancels), a statement is inserted
+    // after a node (Insert), a node is deleted (Delete) or duplicated (Ctrl+D), and a statement dragged past another statement of the
+    // same body is moved before or after it; a parameter, a variable or a function renamed in it has a button (in its node's header)
+    // that renames its uses too; each edit is of the script's text (see ScriptEdit), whose outline the graph then shows (the 
+    // script's changes are told it (see script_changed)).
     class script_graph : public widget<>
     {
         typedef widget<> base_type;

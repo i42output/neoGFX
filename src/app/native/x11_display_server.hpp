@@ -21,6 +21,8 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <map>
+
 #include <set>
 
 #include "i_native_clipboard.hpp"
@@ -119,7 +121,7 @@ namespace neogfx
             point pointer_position() const final;
             mouse_button pointer_buttons() const final;
             i_native_window* window_under_pointer() const final;
-            void set_cursor(mouse_system_cursor aCursor) final;
+            void set_cursor(mouse_cursor const& aCursor) final;
             void show_cursor(bool aShow) final;
             bool warp_pointer(point const& aPosition) final;
             void capture_pointer(i_native_window& aWindow) final;
@@ -176,9 +178,10 @@ namespace neogfx
             mouse_button iPointerButtons = mouse_button::None;
             unsigned long iInputTime = 0ul;
             bool iCapturing = false;
-            mouse_system_cursor iCursor = mouse_system_cursor::Arrow;
+            mouse_cursor iCursor = mouse_system_cursor::Arrow;
             bool iCursorHidden = false;
             std::map<mouse_system_cursor, XID> iCursors;
+            std::map<std::uint64_t, XID> iCustomCursors;   ///< (custom cursors made: by id)
             int iXInput2 = -1; // (XInput's major opcode; -1 if the X server hasn't XInput 2.1)
             window* iPointerLock = nullptr;
             XID iPointerLockConfine = 0ul;

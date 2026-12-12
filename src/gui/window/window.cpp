@@ -832,11 +832,13 @@ namespace neogfx
 
     void window::widget_removed(i_widget& aWidget)
     {
-        if (iEnteredWidget == &aWidget)
+        // (the widget or any of its descendants (e.g. a pane moved into a window of its own, with what has focus in it))
+        auto const removed = [&aWidget](i_widget const& aCandidate) { return &aCandidate == &aWidget || aCandidate.is_descendent_of(aWidget); };
+        if (iEnteredWidget != nullptr && removed(*iEnteredWidget))
             iEnteredWidget = nullptr;
-        if (!iSurfaceDestroyed && surface().has_capturing_widget() && &surface().capturing_widget() == &aWidget)
-            surface().release_capture(aWidget);
-        if (iFocusedWidget == &aWidget)
+        if (!iSurfaceDestroyed && surface().has_capturing_widget() && removed(surface().capturing_widget()))
+            surface().release_capture(surface().capturing_widget());
+        if (iFocusedWidget != nullptr && removed(*iFocusedWidget))
             iFocusedWidget = nullptr;
         if (aWidget.has_parent_layout())
             layout_items(true);

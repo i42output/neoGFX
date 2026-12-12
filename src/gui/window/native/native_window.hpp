@@ -50,6 +50,8 @@ namespace neogfx
     public:
         i_surface_window& surface_window() const final;
     public:
+        void begin_window_move(point const& aPosition) override {} // (where a platform can't: nothing)
+    public:
         void display_error_message(i_string const& aTitle, i_string const& aMessage) const final;
         bool events_queued() const final;
         void push_event(const native_event& aEvent) final;

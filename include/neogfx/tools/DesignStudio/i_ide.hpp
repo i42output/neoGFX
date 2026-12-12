@@ -54,6 +54,9 @@ namespace neogfx::DesignStudio
         // the Toolbox's while it shows a scene editor's tools (its brushes): where a scene editor puts them (showing its own while it 
         // is active)
         virtual i_layout& scene_toolbox_layout() = 0;
+        // the Assets pane's (above the Toolbox): where the asset toolbox (textures, materials and meshes: the active scene's and the 
+        // project's) is put
+        virtual i_layout& asset_toolbox_layout() = 0;
         // the Explorer and Properties showing their Scene tabs, and the Toolbox a scene editor's tools (else their Object tabs: the 
         // project's elements, and the Toolbox the elements' tools)
         virtual void show_scene_tabs(bool aScene) = 0;

@@ -300,6 +300,8 @@ namespace neogfx
             iClipboard.reset();
             for (auto& cursor : iCursors)
                 ::XFreeCursor(iDisplay, cursor.second);
+            for (auto& cursor : iCustomCursors)
+                ::XFreeCursor(iDisplay, cursor.second);
             if (iBlankCursor != 0ul)
                 ::XFreeCursor(iDisplay, iBlankCursor);
             if (iInputMethod != nullptr)
@@ -414,7 +416,7 @@ namespace neogfx
             return iPointerFocus;
         }
 
-        void display_server::set_cursor(mouse_system_cursor aCursor)
+        void display_server::set_cursor(mouse_cursor const& aCursor)
         {
             if (iCursor == aCursor)
                 return;
@@ -1007,16 +1009,49 @@ namespace neogfx
                 ::XDefineCursor(iDisplay, aWindow, blank_cursor());
                 return;
             }
-            auto existing = iCursors.find(iCursor);
+            if (iCursor.is_custom_cursor())
+            {
+                // (a custom cursor: an Xcursor image (premultiplied ARGB) made from its image, once)
+                auto const& custom = iCursor.custom_cursor();
+                auto existing = iCustomCursors.find(custom.id);
+                if (existing == iCustomCursors.end())
+                {
+                    XID cursor = XNone;
+                    if (custom.pixels && custom.extents.cx != 0u && custom.extents.cy != 0u &&
+                        custom.pixels->size() >= static_cast<std::size_t>(custom.extents.cx) * custom.extents.cy * 4u)
+                        if (auto const image = ::XcursorImageCreate(static_cast<int>(custom.extents.cx), static_cast<int>(custom.extents.cy)); image != nullptr)
+                        {
+                            image->xhot = std::min(custom.hotspot.x, custom.extents.cx - 1u);
+                            image->yhot = std::min(custom.hotspot.y, custom.extents.cy - 1u);
+                            auto const* source = custom.pixels->data();
+                            for (std::size_t i = 0u; i < static_cast<std::size_t>(custom.extents.cx) * custom.extents.cy; ++i)
+                            {
+                                std::uint32_t const a = source[i * 4u + 3u];
+                                std::uint32_t const r = source[i * 4u + 0u] * a / 255u;
+                                std::uint32_t const g = source[i * 4u + 1u] * a / 255u;
+                                std::uint32_t const b = source[i * 4u + 2u] * a / 255u;
+                                image->pixels[i] = (a << 24u) | (r << 16u) | (g << 8u) | b;
+                            }
+                            cursor = ::XcursorImageLoadCursor(iDisplay, image);
+                            ::XcursorImageDestroy(image);
+                        }
+                    if (cursor == XNone)
+                        cursor = ::XCreateFontCursor(iDisplay, XC_left_ptr);
+                    existing = iCustomCursors.emplace(custom.id, cursor).first;
+                }
+                ::XDefineCursor(iDisplay, aWindow, existing->second);
+                return;
+            }
+            auto existing = iCursors.find(iCursor.system_cursor());
             if (existing == iCursors.end())
             {
                 XID cursor = XNone;
-                for (auto name : linux::cursor_names(iCursor))
+                for (auto name : linux::cursor_names(iCursor.system_cursor()))
                     if ((cursor = ::XcursorLibraryLoadCursor(iDisplay, name)) != XNone)
                         break;
                 if (cursor == XNone)
                     cursor = ::XCreateFontCursor(iDisplay, XC_left_ptr);
-                existing = iCursors.emplace(iCursor, cursor).first;
+                existing = iCursors.emplace(iCursor.system_cursor(), cursor).first;
             }
             ::XDefineCursor(iDisplay, aWindow, existing->second);
         }

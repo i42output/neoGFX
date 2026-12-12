@@ -21,6 +21,9 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <atomic>
+#include <memory>
+#include <vector>
 #include <neolib/core/variant.hpp>
 
 #include <neogfx/core/geometrical.hpp>
@@ -63,15 +66,39 @@ namespace neogfx
         Hand
     };
 
+    // A custom mouse cursor: its image (32-bit RGBA, straight (not premultiplied) alpha, rows top down), the image's DPI scale (on 
+    // Wayland, its buffer's scale), and its hotspot (in the image's pixels). Cursors with the same id are the same cursor: a window 
+    // manager makes the native cursor once for each id (see next_id).
+    struct custom_mouse_cursor
+    {
+        std::uint64_t id = 0u;
+        basic_size<std::uint32_t> extents;
+        std::shared_ptr<std::vector<std::uint8_t> const> pixels;
+        basic_point<std::uint32_t> hotspot;
+        dimension dpiScale = 1.0;
+
+        static std::uint64_t next_id()
+        {
+            static std::atomic<std::uint64_t> sNextId = 1u;
+            return sNextId++;
+        }
+        bool operator==(custom_mouse_cursor const& aOther) const
+        {
+            return id == aOther.id;
+        }
+    };
+
     class mouse_cursor
     {
     public:
-        typedef neolib::variant<mouse_system_cursor> cursor_type;
-        /* todo: support for custom mouse cursors. */
+        typedef neolib::variant<mouse_system_cursor, custom_mouse_cursor> cursor_type;
     public:
         struct wrong_type : std::logic_error { wrong_type() : std::logic_error("neogfx::mouse_cursor::wrong_type") {} };
     public:
         mouse_cursor(mouse_system_cursor aSystemCursor) : iType(aSystemCursor)
+        {
+        }
+        mouse_cursor(custom_mouse_cursor const& aCustomCursor) : iType(aCustomCursor)
         {
         }
     public:
@@ -84,6 +111,22 @@ namespace neogfx
             if (is_system_cursor())
                 return std::get<mouse_system_cursor>(iType);
             throw wrong_type();
+        }
+        bool is_custom_cursor() const
+        {
+            return std::holds_alternative<custom_mouse_cursor>(iType);
+        }
+        custom_mouse_cursor const& custom_cursor() const
+        {
+            if (is_custom_cursor())
+                return std::get<custom_mouse_cursor>(iType);
+            throw wrong_type();
+        }
+        bool operator==(mouse_cursor const& aOther) const
+        {
+            if (is_system_cursor() != aOther.is_system_cursor())
+                return false;
+            return is_system_cursor() ? system_cursor() == aOther.system_cursor() : custom_cursor() == aOther.custom_cursor();
         }
     public:
         cursor_type iType;

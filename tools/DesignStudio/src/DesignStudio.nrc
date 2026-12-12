@@ -106,6 +106,10 @@
                             title: "Toolbars"
                             action: mainApp.actionShowStandardToolbar
                         }
+                        menu: {
+                            id: menuPanes
+                            title: "Panes"
+                        }
                         action: mainApp.actionShowStatusBar
                         action: separator
                         menu: {

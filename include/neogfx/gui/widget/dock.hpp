@@ -41,13 +41,21 @@ namespace neogfx
     public:
         dock(i_widget& aParent, dock_area aArea, optional_size const& aInitialSize = {}, optional_size const& aInitialWeight = {});
         dock(i_layout& aLayout, dock_area aArea, optional_size const& aInitialSize = {}, optional_size const& aInitialWeight = {});
+        ~dock();
+    public:
+        // (the docks that exist (e.g. where a floating pane may be dropped))
+        static std::vector<dock*> const& docks();
     public:
         dock_area area() const override;
         void set_area(dock_area aArea) override;
     public:
         const item_list& items() const override;
+    public:
+        std::optional<std::uint32_t> drop_index(point const& aDesktopPosition) const override;
+        void set_drop_indicator(std::optional<std::uint32_t> const& aIndex) override;
     private:
         void add(const abstract_item& aItem) override;
+        void add_at(std::uint32_t aIndex, const abstract_item& aItem) override;
         void remove(const abstract_item& aItem) override;
     public:
         neogfx::size_policy size_policy() const override;
@@ -58,11 +66,14 @@ namespace neogfx
     public:
         using base_type::show;
         bool show(bool aVisible) override;
+    protected:
+        void paint(i_graphics_context& aGc) const override;
     private:
         void init();
     private:
         dock_area iArea;
         item_list iItems;
+        std::optional<std::uint32_t> iDropIndicator;
         std::optional<property_delegate<optional_size_policy>> iParentLayoutSizePolicyDelegate;
     };
 }

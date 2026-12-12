@@ -21,6 +21,7 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <map>
 #include <neogfx/hid/window_manager.hpp>
 
 namespace neogfx
@@ -62,7 +63,7 @@ namespace neogfx
             i_window* window_from_position(const point& aPosition, i_widget const& aIgnore) const final;
         public:
             void save_mouse_cursor() final;
-            void set_mouse_cursor(mouse_system_cursor aSystemCursor, bool aOverride = false) final;
+            void set_mouse_cursor(mouse_cursor const& aCursor, bool aOverride = false) final;
             void restore_mouse_cursor(const i_window& aWindow) final;
             void update_mouse_cursor(const i_window& aWindow) final;
             bool cursor_locked() const final;
@@ -75,6 +76,7 @@ namespace neogfx
                 bool override = false;
             };
             std::optional<cursor_setting> iCurrentCursor;
+            std::map<std::uint64_t, cursor_pointer> iCustomCursors;  ///< (custom cursors made: by id)
             std::vector<cursor_setting> iSavedCursors;
             neolib::weak_ref_ptr<i_window> iCursorLock;
         };

@@ -36,6 +36,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <cctype>
 #include <algorithm>
 #include <sstream>
+#include <map>
+#include <chrono>
+#include <cmath>
+#include <numbers>
 #include <boost/algorithm/string/predicate.hpp>
 
 namespace neogfx::DesignStudio
@@ -297,6 +301,9 @@ namespace neogfx::DesignStudio
         workspacePosition{ aSettings.setting("environment.windows_and_tabs.workspace_position"_s) },
         leftDockWidth{ aSettings.setting("environment.windows_and_tabs.left_dock_width"_s) },
         rightDockWidth{ aSettings.setting("environment.windows_and_tabs.right_dock_width"_s) },
+        hiddenPanes{ aSettings.setting("environment.windows_and_tabs.hidden_panes"_s) },
+        paneLayout{ aSettings.setting("environment.windows_and_tabs.pane_layout"_s) },
+        pulseModeIcons{ aSettings.setting("environment.toolbars.pulse_mode_icons"_s) },
         leftDockWeight{ aSettings.setting("environment.windows_and_tabs.left_dock_weight"_s) },
         rightDockWeight{ aSettings.setting("environment.windows_and_tabs.right_dock_weight"_s) },
         propertyColumnWidths{ aSettings.setting("environment.windows_and_tabs.property_column_widths"_s) },
@@ -313,6 +320,8 @@ namespace neogfx::DesignStudio
         workspaceGridColor{ aSettings.setting("environment.workspace.grid_color"_s) },
         iLeftDock{ dock_layout(ng::dock_area::Left), ng::dock_area::Left, ng::size{ leftDockWidth.value<double>() }, ng::size{ leftDockWeight.value<double>() } },
         iRightDock{ dock_layout(ng::dock_area::Right), ng::dock_area::Right, ng::size{ rightDockWidth.value<double>() }, ng::size{ rightDockWeight.value<double>() } },
+        iAssets{ ng::make_dockable<ng::widget<>>("Assets"_t, ng::dock_area::Left) },
+        iAssetsLayout{ iAssets.docked_widget<ng::widget<>>() },
         iToolbox{ ng::make_dockable<ng::widget<>>("Toolbox"_t, ng::dock_area::Left) },
         iToolboxLayout{ iToolbox.docked_widget<ng::widget<>>() },
         iToolboxTree{ iToolboxLayout, true, ng::frame_style::NoFrame },
@@ -473,17 +482,24 @@ namespace neogfx::DesignStudio
                 rightDockWeight.set_value(std::get<ng::size>(aValue).cx);
         });
 
+        iAssets.set_weight(ng::size{ 2.0 });
         iToolbox.set_weight(ng::size{ 3.0 });
         iWorkflow.set_weight(ng::size{ 1.0 });
 
+        iAssets.dock(iLeftDock);
         iToolbox.dock(iLeftDock);
         iWorkflow.dock(iLeftDock);
         iObjects.dock(iRightDock);
         iProperties.dock(iRightDock);
+        init_panes();
 
+        iAssetsLayout.set_padding(ng::padding{});
         iToolboxLayout.set_padding(ng::padding{});
         iSceneToolboxLayout.set_padding(ng::padding{});
         iSceneToolbox.set_size_policy(ng::size_constraint::Expanding);
+        // (the scene editor's tools scroll (a vertical scrollbar when they are taller than the Toolbox), so the Toolbox (and the docks 
+        // beside it) doesn't change size with what they show)
+        iSceneToolbox.set_minimum_size(ng::size{ 32.0_dip, 32.0_dip });
         iSceneToolbox.hide();
         iToolboxTree.enable_drag_drop_source();
         iWorkflow.docked_widget<ng::list_view>().enable_drag_drop_source();
@@ -541,6 +557,7 @@ namespace neogfx::DesignStudio
         };
         toolbarIconSize.changing(toolbarIconSizeChanged);
         toolbarIconSize.changed(toolbarIconSizeChanged);
+        toolbarIconSize.changed([this]() { update_perspective_icons(); });
         toolbarIconSizeChanged();
 
         auto themeColorChanged = [&]()
@@ -671,6 +688,48 @@ namespace neogfx::DesignStudio
             }
         }
         update_perspective_icons();
+        // (the chosen one's glow drawn by the toolbar (before its buttons, so it may reach past the button's image, the buttons being 
+        // the toolbar's others' size) centred on its button's image, pulsing (its alpha rising and falling once a second) unless 
+        // turned off (a setting: as the scene editor's modes' icons' glows do), the timer having it drawn again)
+        if (!iPerspectiveButtons.empty())
+        {
+            auto& toolbar = iPerspectiveButtons.front()->parent();
+            iSink += toolbar.painting_children([this, &toolbar](ng::i_graphics_context& aGc)
+            {
+                ng::scoped_units su{ toolbar, ng::units::Pixels };
+                for (std::size_t perspective = 0u; perspective < iPerspectiveButtons.size() && perspective < iPerspectiveGlows.size(); ++perspective)
+                {
+                    auto const& button = *iPerspectiveButtons[perspective];
+                    if (!iPerspectiveActions[perspective]->is_checked() || !button.effectively_visible())
+                        continue;
+                    double alpha = 1.0;
+                    if (pulseModeIcons.value<bool>(true))
+                    {
+                        auto const seconds = std::chrono::duration<double>{ std::chrono::steady_clock::now().time_since_epoch() }.count();
+                        alpha = 0.15 + 0.85 * (0.5 - 0.5 * std::cos(2.0 * std::numbers::pi * std::fmod(seconds, 1.0)));
+                    }
+                    auto const& image = button.image_widget();
+                    ng::scoped_units su2{ image, ng::units::Pixels };
+                    // (centred on the button's image (its icon drawn centred in it, its area perhaps not the icon's shape): the 
+                    // image's size (see update_perspective_icons) and the glow's margin all round)
+                    auto const where = toolbar.to_client_coordinates(image.to_window_coordinates(image.client_rect()));
+                    auto const extents = ng::size{ iPerspectiveImageExtent + iPerspectiveGlowMargin * 2.0 };
+                    aGc.draw_texture(ng::rect{ where.center() - ng::point{ extents.cx / 2.0, extents.cy / 2.0 }, extents },
+                        iPerspectiveGlows[perspective], ng::color::White.with_alpha(alpha));
+                }
+            });
+        }
+        iGlowAnimator.emplace(*this, [this](ng::widget_timer& aTimer)
+        {
+            aTimer.again();
+            if (pulseModeIcons.value<bool>(true) && !iPerspectiveButtons.empty())
+                iPerspectiveButtons.front()->parent().update();
+        }, std::chrono::milliseconds{ 10 });
+        iSink += pulseModeIcons.changed([this]()
+        {
+            if (!iPerspectiveButtons.empty())
+                iPerspectiveButtons.front()->parent().update();
+        });
         // (to start with: App (see restore_perspective))
         if (!iPerspectiveButtons.empty())
         {
@@ -1684,6 +1743,64 @@ namespace neogfx::DesignStudio
         thread_local optional_point tMouseSelectorAnchor;
         thread_local optional_point tMouseSelectorMousePos;
 
+        // a tool selected in the Toolbox (by clicking it) is placed with a rubber band on the design surface (the mouse cursor a 
+        // crosshair meanwhile; caddies ignoring the mouse, so the band can be drawn over a window being designed): released, what it 
+        // makes is made there (see create_from_tool) and the tool deselected; it is also deselected by Escape (on the design surface 
+        // or the Toolbox) or a click anywhere else in the main window
+        auto const selected_tool = [this]() -> std::optional<element_tool_t>
+        {
+            auto const& selection = iToolboxTree.selection_model();
+            if (selection.selection().empty() || !selection.has_current_index())
+                return {};
+            auto const& item = iToolboxModel.item(iToolboxPresentationModel.to_item_model_index(selection.current_index()));
+            if (!std::holds_alternative<element_tool_t>(item))
+                return {};
+            return std::get<element_tool_t>(item);
+        };
+        // (the keyboard grabbed while placing (see tool_placement_keys))
+        auto const grab_escape = [this](bool aGrab)
+        {
+            auto& keyboard = ng::service<ng::i_keyboard>();
+            if (aGrab && !keyboard.is_keyboard_grabbed_by(iToolPlacementKeys))
+                keyboard.grab_keyboard(iToolPlacementKeys);
+            else if (!aGrab && keyboard.is_keyboard_grabbed_by(iToolPlacementKeys))
+                keyboard.ungrab_keyboard(iToolPlacementKeys);
+        };
+        auto const deselect_tool = [this, grab_escape]()
+        {
+            if (!iToolboxTree.selection_model().selection().empty())
+                iToolboxTree.selection_model().clear_selection();
+            set_tool_placement_active(false);
+            grab_escape(false);
+        };
+        iToolPlacementKeys.OnEscape = [this, deselect_tool]()
+        {
+            // (and the band, if one is being drawn, ended)
+            tMouseSelectorAnchor = std::nullopt;
+            tMouseSelectorMousePos = std::nullopt;
+            deselect_tool();
+            iWorkspace.view_stack().update();
+        };
+        iSink += iToolboxTree.selection_model().selection_changed([this, selected_tool, grab_escape](item_selection const&, item_selection const&)
+        {
+            set_tool_placement_active(selected_tool().has_value());
+            grab_escape(tool_placement_active());
+            iWorkspace.view_stack().update();
+        });
+        iSink += iToolboxTree.keyboard_event([deselect_tool](ng::keyboard_event const& aEvent)
+        {
+            if (aEvent.type() == ng::keyboard_event_type::KeyPressed && aEvent.scan_code() == ScanCode_ESCAPE && tool_placement_active())
+                deselect_tool();
+        });
+        iSink += dismissing_children([this, deselect_tool](i_widget const* aClicked)
+        {
+            if (!tool_placement_active() || aClicked == nullptr)
+                return;
+            auto const within = [aClicked](i_widget const& aWidget) { return aClicked == &aWidget || aClicked->is_descendent_of(aWidget); };
+            if (!within(iWorkspace.view_stack()) && !within(iToolboxTree))
+                deselect_tool();
+        });
+
         iWorkspace.view_stack().Painting([&](ng::i_graphics_context& aGc) 
         { 
             paint_workspace(aGc); 
@@ -1713,7 +1830,7 @@ namespace neogfx::DesignStudio
 
         iWorkspace.view_stack().set_focus();
 
-        iWorkspace.view_stack().Mouse([&](ng::mouse_event const& aEvent)
+        iWorkspace.view_stack().Mouse([&, selected_tool, deselect_tool](ng::mouse_event const& aEvent)
         {
             if (!iProjectManager.project_active() || preview_mode())
                 return;
@@ -1726,11 +1843,12 @@ namespace neogfx::DesignStudio
                     // only a click on the empty canvas starts a rubber band (not one on an element, which its caddy handles)
                     auto const designPos = iWorkspace.view_stack().to_window_coordinates(eventPos) + iWorkspace.view_stack().root().window_position();
                     bool onElement = false;
-                    iProjectManager.active_project().root().visit([&](i_element& aElement)
-                    {
-                        if (!onElement && aElement.has_caddy() && !aElement.caddy().effectively_hidden() && design_rect(aElement.caddy()).contains(designPos))
-                            onElement = true;
-                    });
+                    if (!tool_placement_active())
+                        iProjectManager.active_project().root().visit([&](i_element& aElement)
+                        {
+                            if (!onElement && aElement.has_caddy() && !aElement.caddy().effectively_hidden() && design_rect(aElement.caddy()).contains(designPos))
+                                onElement = true;
+                        });
                     if (onElement)
                         break;
                     iProjectManager.active_project().root().select(false, true);
@@ -1741,7 +1859,13 @@ namespace neogfx::DesignStudio
                 }
                 break;
             case mouse_event_type::Moved:
-                if (tMouseSelectorAnchor)
+                if (tMouseSelectorAnchor && tool_placement_active())
+                {
+                    // (placing a tool: the band only)
+                    tMouseSelectorMousePos = eventPos;
+                    iWorkspace.view_stack().update();
+                }
+                else if (tMouseSelectorAnchor)
                 {
                     tMouseSelectorMousePos = eventPos;
                     // (positions compared as design positions so that elements in a window being designed (a nested window) are where they appear)
@@ -1758,7 +1882,30 @@ namespace neogfx::DesignStudio
                 }
                 break;
             case mouse_event_type::ButtonReleased:
-                if (aEvent.is_left_button() && tMouseSelectorAnchor)
+                if (aEvent.is_left_button() && tMouseSelectorAnchor && tool_placement_active())
+                {
+                    // (placing a tool: made where the band is (design coordinates, as elements are compared))
+                    auto& viewStack = iWorkspace.view_stack();
+                    auto const origin = viewStack.to_window_coordinates(point{}) + viewStack.root().window_position();
+                    rect const band{ tMouseSelectorAnchor->min(*tMouseSelectorMousePos) + origin, tMouseSelectorAnchor->max(*tMouseSelectorMousePos) + origin };
+                    tMouseSelectorAnchor = std::nullopt;
+                    tMouseSelectorMousePos = std::nullopt;
+                    auto const tool = selected_tool();
+                    deselect_tool();
+                    if (tool)
+                    {
+                        try
+                        {
+                            iToolboxPresentationModel.create_from_tool(iProjectManager.active_project(), *tool, viewStack, band);
+                        }
+                        catch (...)
+                        {
+                            // can't be made there
+                        }
+                    }
+                    viewStack.update();
+                }
+                else if (aEvent.is_left_button() && tMouseSelectorAnchor)
                 {
                     tMouseSelectorAnchor = std::nullopt;
                     tMouseSelectorMousePos = std::nullopt;
@@ -1788,7 +1935,7 @@ namespace neogfx::DesignStudio
         {
             if (cursor.is_system_cursor() && cursor.system_cursor() == ng::mouse_system_cursor::Arrow)
             {
-                if (!toolboxTree.selection_model().selection().empty())
+                if (tool_placement_active())
                     cursor = ng::mouse_system_cursor::Crosshair;
             }
         });
@@ -1813,14 +1960,152 @@ namespace neogfx::DesignStudio
             iWorkspace.view_stack().update();
         });
 
-        iWorkspace.view_stack().Keyboard([&](const ng::keyboard_event& aEvent)
+        iWorkspace.view_stack().Keyboard([&, deselect_tool](const ng::keyboard_event& aEvent)
         {
-            if (aEvent.type() == ng::keyboard_event_type::KeyPressed && aEvent.scan_code() == ScanCode_ESCAPE && iProjectManager.project_active())
+            if (aEvent.type() != ng::keyboard_event_type::KeyPressed || aEvent.scan_code() != ScanCode_ESCAPE)
+                return;
+            // (placing a tool: Escape deselects it (and ends the band), else it deselects the design surface's elements)
+            if (tool_placement_active())
+            {
+                tMouseSelectorAnchor = std::nullopt;
+                tMouseSelectorMousePos = std::nullopt;
+                deselect_tool();
+                iWorkspace.view_stack().update();
+            }
+            else if (iProjectManager.project_active())
                 iProjectManager.active_project().root().select(false, true);
         });
     }
 
     // File menu (new, open, add .nrc file, save, close, recent projects) and settings; enabling actions and docks for the active project
+    void main_window_ex::init_panes()
+    {
+        // (View|Panes: a checkable item for each pane (checked: shown); a pane's close button hides it (unchecking its item); a dock 
+        // with none of its panes shown is hidden (see update_docks); the panes hidden are remembered (a setting, by their names), as 
+        // is where they are (docked (which dock and in what order) or floating (where)))
+        struct pane_info
+        {
+            ng::dockable* pane;
+            ng::translatable_string text;
+            std::string name;
+        };
+        std::vector<pane_info> const panes{
+            { &iAssets, "Assets"_t, "assets" },
+            { &iToolbox, "Toolbox"_t, "toolbox" },
+            { &iWorkflow, "Workflow"_t, "workflow" },
+            { &iObjects, "Explorer"_t, "explorer" },
+            { &iProperties, "Properties"_t, "properties" } };
+        std::set<std::string> hidden;
+        {
+            std::istringstream names{ hiddenPanes.value<ng::string>(true).to_std_string() };
+            for (std::string name; names >> name; )
+                hidden.insert(name);
+        }
+        auto const remember = [this, panes]()
+        {
+            std::string names;
+            for (auto const& p : panes)
+                if (!p.pane->visible())
+                    names += (names.empty() ? "" : " ") + p.name;
+            hiddenPanes.set_value(ng::string{ names });
+        };
+        {
+            std::map<std::string, std::vector<std::string>> saved;
+            std::istringstream entries{ paneLayout.value<ng::string>(true).to_std_string() };
+            for (std::string entry; entries >> entry; )
+            {
+                std::vector<std::string> fields;
+                std::istringstream parts{ entry };
+                for (std::string field; std::getline(parts, field, ':'); )
+                    fields.push_back(field);
+                if (fields.size() >= 3u)
+                    saved[fields[0]] = fields;
+            }
+            // (docked: in each dock in their saved order (those not saved staying first); floating: where they were)
+            std::vector<std::pair<std::uint32_t, ng::dockable*>> left, right;
+            for (auto const& p : panes)
+                if (auto const s = saved.find(p.name); s != saved.end())
+                    try
+                    {
+                        auto const& fields = s->second;
+                        if (fields[1] == "L" || fields[1] == "R")
+                            (fields[1] == "L" ? left : right).emplace_back(static_cast<std::uint32_t>(std::stoul(fields[2])), p.pane);
+                        else if (fields[1] == "F" && fields.size() == 6u)
+                            p.pane->float_at(ng::rect{ ng::point{ std::stod(fields[2]), std::stod(fields[3]) }, ng::size{ std::stod(fields[4]), std::stod(fields[5]) } });
+                    }
+                    catch (std::exception const&) {}
+            std::ranges::stable_sort(left, {}, &std::pair<std::uint32_t, ng::dockable*>::first);
+            std::ranges::stable_sort(right, {}, &std::pair<std::uint32_t, ng::dockable*>::first);
+            for (auto const& d : left)
+                d.second->dock(iLeftDock);
+            for (auto const& d : right)
+                d.second->dock(iRightDock);
+        }
+        auto const rememberLayout = [this, panes]()
+        {
+            std::ostringstream entries;
+            for (auto const& p : panes)
+            {
+                if (p.pane->is_floating())
+                {
+                    auto const geometry = p.pane->floating_geometry().value();
+                    entries << (entries.tellp() > 0 ? " " : "") << p.name << ":F:" << geometry.x << ":" << geometry.y << ":" << geometry.cx << ":" << geometry.cy;
+                }
+                else if (p.pane->is_docked())
+                {
+                    auto const& dock = p.pane->which_dock();
+                    auto const& items = dock.items();
+                    std::uint32_t index = 0u;
+                    while (index < items.size() && &*items[index] != static_cast<ng::i_dockable*>(p.pane))
+                        ++index;
+                    entries << (entries.tellp() > 0 ? " " : "") << p.name << ":" << (&dock == &iLeftDock ? "L" : "R") << ":" << index;
+                }
+            }
+            paneLayout.set_value(ng::string{ entries.str() });
+        };
+        for (auto const& p : panes)
+        {
+            auto* const pane = p.pane;
+            if (hidden.contains(p.name))
+                pane->hide();
+            auto& action = *iPaneActions.emplace_back(pane, std::make_unique<ng::action>(p.text)).second;
+            action.set_checkable(true);
+            action.set_checked(pane->visible());
+            menuPanes.add_action(action);
+            iSink += action.checked([pane]() { pane->show(); });
+            iSink += action.unchecked([pane]() { pane->hide(); });
+            iSink += pane->visibility_changed([this, pane, &action, remember]()
+            {
+                action.set_checked(pane->visible());
+                remember();
+                update_docks();
+            });
+            auto const placed = [this, rememberLayout]()
+            {
+                rememberLayout();
+                update_docks();
+            };
+            iSink += pane->docked([placed](ng::i_dock&) { placed(); });
+            iSink += pane->floating_changed(placed);
+            iSink += pane->floating_geometry_changed(rememberLayout);
+        }
+    }
+
+    void main_window_ex::update_docks()
+    {
+        // (a dock is shown if any of the panes docked in it are; a floating pane's window if it is)
+        auto const any_shown = [](ng::dock const& aDock)
+        {
+            return std::any_of(aDock.items().begin(), aDock.items().end(), [](auto const& aPane) { return aPane->as_widget().visible(); });
+        };
+        bool const active = iProjectManager.project_active();
+        iLeftDock.show(active && any_shown(iLeftDock));
+        iRightDock.show(active && any_shown(iRightDock));
+        for (auto* pane : { &iAssets, &iToolbox, &iWorkflow, &iObjects, &iProperties })
+            if (pane->is_floating())
+                pane->floating_window().as_widget().show(active && pane->visible());
+    }
+
     void main_window_ex::init_file_actions(main_app& aApp, settings& aSettings, project_manager& aProjectManager)
     {
         auto update_ui = [&]()
@@ -1828,8 +2113,7 @@ namespace neogfx::DesignStudio
             aApp.actionFileClose.enable(aProjectManager.project_active());
             aApp.actionFileAddNrc.enable(aProjectManager.project_active());
             aApp.actionFileSave.enable(aProjectManager.project_active() && aProjectManager.active_project().dirty());
-            iLeftDock.show(aProjectManager.project_active());
-            iRightDock.show(aProjectManager.project_active());
+            update_docks();
         };
 
         update_ui();
@@ -2150,6 +2434,11 @@ namespace neogfx::DesignStudio
         return iSceneToolboxLayout;
     }
 
+    i_layout& main_window_ex::asset_toolbox_layout()
+    {
+        return iAssetsLayout;
+    }
+
     void main_window_ex::show_scene_tabs(bool aScene)
     {
         // (asked for by a scene editor as it is activated: the window it is)
@@ -2295,17 +2584,34 @@ namespace neogfx::DesignStudio
     }
 
     // the perspectives' icons: their SVGs, in their own colours, with a black outline (so seen on a light theme too), 16 dip (made 
-    // for the window's DPI, so not scaled), the chosen one glowing (its checked image); both with room for the glow, so they are the 
-    // same size (else (not the default library's) their element icons, outlined already)
+    // for the window's DPI, so not scaled), with room for the chosen one's glow (made alone, drawn behind it: see init_tool_views) 
+    // (else (not the default library's) their element icons, outlined already)
     void main_window_ex::update_perspective_icons()
     {
         static ng::color const GlowColor{ 0xFF, 0xE0, 0x82 };
         auto const dpiScale = dpi_scale_factor();
-        ng::scalar const extent = std::round(16.0 * dpiScale);
+        // (the buttons' images the toolbar's icon size, as its others' are (so they line up when it wraps): the icon 16 dip (no 
+        // bigger than that) in the middle)
+        ng::scalar iconSize = 24.0;
+        switch (toolbarIconSize.value<toolbar_icon_size>(true))
+        {
+        case toolbar_icon_size::Size8x8: iconSize = 8.0; break;
+        case toolbar_icon_size::Size16x16: iconSize = 16.0; break;
+        case toolbar_icon_size::Size24x24: iconSize = 24.0; break;
+        case toolbar_icon_size::Size32x32: iconSize = 32.0; break;
+        case toolbar_icon_size::Size48x48: iconSize = 48.0; break;
+        case toolbar_icon_size::Size64x64: iconSize = 64.0; break;
+        default: break;
+        }
+        ng::scalar const imageExtent = std::round(iconSize * dpiScale);
+        ng::scalar const extent = std::min(std::round(16.0 * dpiScale), imageExtent);
         ng::scalar const outline = 1.5 * dpiScale;
-        // (a small glow, made brighter, so the buttons are not much bigger than the toolbar's others)
+        // (a small glow, made brighter; drawn by the toolbar around the button's image (see init), its margin beyond it)
         ng::scalar const glow = 2.5 * dpiScale;
         auto const margin = std::ceil(ng::blur_filter{ ng::rect{}, glow }.outset());
+        iPerspectiveGlowMargin = margin;
+        iPerspectiveImageExtent = imageExtent;
+        ng::size const imageExtents{ imageExtent, imageExtent };
         ng::size const iconExtents{ extent, extent };
         // (the element icons' outline: colored_icon's default)
         auto const elementIconOutline = std::ceil(ng::blur_filter{ ng::rect{}, 4.0_dip }.outset());
@@ -2313,21 +2619,24 @@ namespace neogfx::DesignStudio
         {
             auto const& source = iPerspectiveIcons[aPerspective];
             bool const outlined = iPerspectiveIconsOutlined[aPerspective];
-            ng::texture result{ iconExtents + ng::size{ margin * 2.0 }, dpiScale, ng::texture_sampling::Multisample };
+            auto const around = aGlow ? margin : 0.0;
+            ng::texture result{ imageExtents + ng::size{ around * 2.0 }, dpiScale, ng::texture_sampling::Multisample };
             ng::graphics_context gc{ result };
             ng::scoped_render_target srt{ gc };
             ng::rect const all{ ng::point{}, result.extents() };
-            ng::rect target{ ng::point{ margin, margin }, iconExtents };
+            auto const offset = around + (imageExtent - extent) / 2.0;
+            ng::rect target{ ng::point{ offset, offset }, iconExtents };
             if (outlined)
             {
                 // (the icon (within its outline) the size of the target: its outline around it)
-                auto const around = elementIconOutline * extent / std::max<ng::scalar>(source.extents().cx - elementIconOutline * 2.0, 1.0);
-                target = ng::rect{ ng::point{ margin - around, margin - around }, iconExtents + ng::size{ around * 2.0 } };
+                auto const outlineAround = elementIconOutline * extent / std::max<ng::scalar>(source.extents().cx - elementIconOutline * 2.0, 1.0);
+                target = ng::rect{ ng::point{ offset - outlineAround, offset - outlineAround }, iconExtents + ng::size{ outlineAround * 2.0 } };
             }
             if (aGlow)
             {
                 ng::scoped_filter sf{ gc, ng::blur_filter{ all, glow, ng::gain{ 2.0 } } };
                 sf.front_buffer().draw_texture(target, source, GlowColor, ng::shader_effect::ColorizeAlpha);
+                return result;
             }
             if (!outlined)
             {
@@ -2337,15 +2646,22 @@ namespace neogfx::DesignStudio
             gc.draw_texture(target, source);
             return result;
         };
+        iPerspectiveGlows.clear();
         for (std::size_t perspective = 0u; perspective < iPerspectiveActions.size(); ++perspective)
         {
             auto const plain = icon(perspective, false);
             iPerspectiveActions[perspective]->set_image(plain);
-            iPerspectiveActions[perspective]->set_checked_image(icon(perspective, true));
-            auto& image = iPerspectiveButtons[perspective]->image_widget();
-            ng::scoped_units su{ image, ng::units::Pixels };
-            image.set_fixed_size(plain.extents());
+            iPerspectiveActions[perspective]->set_checked_image(plain);
+            iPerspectiveGlows.push_back(icon(perspective, true));
+            if (perspective < iPerspectiveButtons.size())
+            {
+                auto& image = iPerspectiveButtons[perspective]->image_widget();
+                ng::scoped_units su{ image, ng::units::Pixels };
+                image.set_fixed_size(imageExtents);
+            }
         }
+        if (!iPerspectiveButtons.empty())
+            iPerspectiveButtons.front()->parent().update();
     }
 
     void main_window_ex::select_scene_tabs(bool aScene)

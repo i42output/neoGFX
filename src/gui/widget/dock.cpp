@@ -24,9 +24,19 @@
 #include <neogfx/gui/widget/i_dockable.hpp>
 #include <neogfx/gui/layout/horizontal_layout.hpp>
 #include <neogfx/gui/layout/vertical_layout.hpp>
+#include <neogfx/gui/window/i_native_window.hpp>
 
 namespace neogfx
 {
+    namespace
+    {
+        std::vector<dock*>& dock_registry()
+        {
+            static std::vector<dock*> sDocks;
+            return sDocks;
+        }
+    }
+
     dock::dock(i_widget& aParent, dock_area aArea, optional_size const& aInitialSize, optional_size const& aInitialWeight) :
         base_type{ neogfx::decoration_style::Dock | neogfx::decoration_style::Resizable, aParent, 
             ((aArea & dock_area::Vertical) != dock_area::None ? splitter_style::Vertical : splitter_style::Horizontal) | splitter_style::DrawGrip }, 
@@ -51,6 +61,16 @@ namespace neogfx
         init();
     }
 
+    dock::~dock()
+    {
+        std::erase(dock_registry(), this);
+    }
+
+    std::vector<dock*> const& dock::docks()
+    {
+        return dock_registry();
+    }
+
     dock_area dock::area() const
     {
         return iArea;
@@ -70,16 +90,57 @@ namespace neogfx
         return iItems;
     }
 
+    std::optional<std::uint32_t> dock::drop_index(point const& aDesktopPosition) const
+    {
+        if (!effectively_visible() || !has_root() || !root().has_native_window())
+            return {};
+        auto const position = aDesktopPosition - root().native_window().surface_position() - to_window_coordinates(point{});
+        if (!client_rect().contains(position))
+            return {};
+        // (before the first item shown whose middle is beyond the position, else after them all)
+        bool const vertical = (layout().direction() == layout_direction::Vertical);
+        for (std::uint32_t index = 0u; index < iItems.size(); ++index)
+        {
+            auto const& item = iItems[index]->as_widget();
+            if (!item.visible())
+                continue;
+            auto const middle = rect{ item.position(), item.extents() }.center();
+            if ((vertical ? position.y : position.x) < (vertical ? middle.y : middle.x))
+                return index;
+        }
+        return static_cast<std::uint32_t>(iItems.size());
+    }
+
+    void dock::set_drop_indicator(std::optional<std::uint32_t> const& aIndex)
+    {
+        if (iDropIndicator != aIndex)
+        {
+            iDropIndicator = aIndex;
+            update(true);
+        }
+    }
+
     void dock::add(const abstract_item& aItem)
     {
-        iItems.push_back(aItem);
+        add_at(static_cast<std::uint32_t>(iItems.size()), aItem);
+    }
+
+    void dock::add_at(std::uint32_t aIndex, const abstract_item& aItem)
+    {
+        aIndex = std::min<std::uint32_t>(aIndex, static_cast<std::uint32_t>(iItems.size()));
+        // (in the layout, before the widget of the item that follows it)
+        layout_item_index layoutIndex = layout().count();
+        if (aIndex < iItems.size())
+            if (auto const next = layout().find(iItems[aIndex]->as_widget()))
+                layoutIndex = *next;
+        iItems.insert(std::next(iItems.begin(), aIndex), aItem);
         try
         {
-            layout().add(aItem->as_widget());
+            layout().add_at(layoutIndex, aItem->as_widget());
         }
         catch (...)
         {
-            iItems.pop_back();
+            iItems.erase(std::next(iItems.begin(), aIndex));
             throw;
         }
     }
@@ -157,8 +218,41 @@ namespace neogfx
         return result;
     }
 
+    void dock::paint(i_graphics_context& aGc) const
+    {
+        base_type::paint(aGc);
+        if (!iDropIndicator)
+            return;
+        // (a line in the gap where the pane would go: before the first item shown from the index, else after the last shown)
+        bool const vertical = (layout().direction() == layout_direction::Vertical);
+        scalar const gap = std::max<scalar>(vertical ? layout().spacing().cy : layout().spacing().cx, 2.0_dip);
+        scalar const thickness = std::min<scalar>(gap, 3.0_dip);
+        auto const client = client_rect();
+        std::optional<scalar> at;
+        for (std::uint32_t index = *iDropIndicator; index < iItems.size() && !at; ++index)
+            if (iItems[index]->as_widget().visible())
+            {
+                auto const& item = iItems[index]->as_widget();
+                at = (vertical ? item.position().y : item.position().x) - gap / 2.0;
+            }
+        if (!at)
+            for (std::uint32_t index = std::min<std::uint32_t>(*iDropIndicator, static_cast<std::uint32_t>(iItems.size())); index-- > 0u && !at;)
+                if (iItems[index]->as_widget().visible())
+                {
+                    auto const& item = iItems[index]->as_widget();
+                    at = (vertical ? item.position().y + item.extents().cy : item.position().x + item.extents().cx) + gap / 2.0;
+                }
+        if (!at)
+            at = vertical ? client.center().y : client.center().x;
+        auto const line = vertical ?
+            rect{ point{ client.left(), *at - thickness / 2.0 }, size{ client.width(), thickness } } :
+            rect{ point{ *at - thickness / 2.0, client.top() }, size{ thickness, client.height() } };
+        aGc.fill_rect(line, palette_color(color_role::Selection));
+    }
+
     void dock::init()
     {
+        dock_registry().push_back(this);
         parent_layout().set_autoscale(neogfx::autoscale::LockFixedSize);
         iParentLayoutSizePolicyDelegate.emplace(
             get_property(parent_layout(), "SizePolicy"), SizePolicy,

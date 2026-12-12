@@ -91,6 +91,12 @@
         file: resources/scene_editor/orbit.svg?themable=true
         file: resources/scene_editor/frame.svg?themable=true
         file: resources/scene_editor/brush.svg?themable=true
+        file: resources/scene_editor/paint.svg?themable=true
+        file: resources/scene_editor/modeling.svg?themable=true
+        file: resources/scene_editor/import.svg?themable=true
+        file: resources/scene_editor/new_material.svg?themable=true
+        file: resources/scene_editor/rename.svg?themable=true
+        file: resources/scene_editor/brush_cursor.svg
         file: resources/scene_editor/brush_box.png
         file: resources/scene_editor/brush_wedge.png
         file: resources/scene_editor/brush_pyramid.png

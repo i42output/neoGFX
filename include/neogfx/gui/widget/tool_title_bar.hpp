@@ -37,6 +37,10 @@ namespace neogfx
     {
         meta_object(widget<i_title_bar>)
     public:
+        // (dragged with the left button while not the title bar of its window (e.g. a docked pane's): how far (window coordinates) 
+        // since pressed)
+        define_event(Dragged, dragged, point const&)
+    public:
         typedef i_title_bar abstract_type;
     private:
         // the title text defers hit testing to the title bar so that it can be used to drag the window
@@ -53,6 +57,11 @@ namespace neogfx
             {
                 return false;
             };
+            // (a press on the title is the title bar's, so that it can be dragged by it)
+            bool ignore_mouse_events(bool aConsiderAncestors = true) const override
+            {
+                return true;
+            }
         };
     public:
         tool_title_bar(i_standard_layout_container& aContainer, std::string const& aTitle = std::string{});
@@ -65,6 +74,11 @@ namespace neogfx
         image_widget& icon_widget() override;
         const text_widget& title_widget() const override;
         text_widget& title_widget() override;
+    public:
+        // (the buttons (e.g. a pane's: docked, its unpin button floats it; floating, its window's pin button docks it))
+        push_button& pin_button();
+        push_button& unpin_button();
+        push_button& close_button();
     protected:
         neogfx::size_policy size_policy() const override;
         size minimum_size(optional_size const& aAvailableSpace = {}) const override;
@@ -76,6 +90,11 @@ namespace neogfx
     protected:
         neogfx::focus_policy focus_policy() const override;
         void focus_gained(focus_reason aFocusReason) override;
+    protected:
+        void mouse_button_clicked(mouse_button aButton, const point& aPosition, key_modifier aKeyModifier) override;
+        void mouse_button_released(mouse_button aButton, const point& aPosition) override;
+        void mouse_moved(const point& aPosition, key_modifier aKeyModifier) override;
+        void capture_released() override;
     private:
         void update_textures();
         void update_state();
@@ -92,5 +111,6 @@ namespace neogfx
         mutable std::optional<std::pair<color, texture>> iUnpinTexture;
         mutable std::optional<std::pair<color, texture>> iCloseTexture;
         bool iStateActive;
+        std::optional<point> iDragFrom;
     };
 }
