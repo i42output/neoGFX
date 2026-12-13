@@ -489,16 +489,40 @@ namespace neogfx::DesignStudio
                 if (pa && pb)
                     aGc.draw_line(aToGc(*pa), aToGc(*pb), aPen);
             };
-            auto const& features = feature_edges();
-            for (auto const e : features)
-                line(iPoly.position(me::edge_v0(e)), iPoly.position(me::edge_v1(e)), pen{ edgeColor.with_alpha(0.55), 1.0 });
-            // (the selected faces' triangles' edges, the selected edges)
-            if (iMode == mesh_element_mode::Face)
+            // (each vertex projected once, as it is first needed, not once for each edge it is on: projecting isn't cheap (see 
+            // scene_graph_canvas::project) and this is drawn every frame)
+            std::vector<std::optional<point>> projected(iPoly.vertices.size());
+            std::vector<bool> isProjected(iPoly.vertices.size(), false);
+            auto const at = [&](me::vertex_index v) -> std::optional<point> const&
             {
+                if (!isProjected[v])
+                {
+                    isProjected[v] = true;
+                    if (auto const p = aView.project(to_world(iPoly.position(v))))
+                        projected[v] = aToGc(*p);
+                }
+                return projected[v];
+            };
+            auto const vertex_line = [&](me::vertex_index a, me::vertex_index b, pen const& aPen)
+            {
+                auto const& pa = at(a);
+                auto const& pb = at(b);
+                if (pa && pb)
+                    aGc.draw_line(*pa, *pb, aPen);
+            };
+            auto const& features = feature_edges();
+            pen const featurePen{ edgeColor.with_alpha(0.55), 1.0 };
+            for (auto const e : features)
+                vertex_line(me::edge_v0(e), me::edge_v1(e), featurePen);
+            // (the selected faces' triangles' edges, the selected edges)
+            if (iMode == mesh_element_mode::Face && !iGroups.empty())
+            {
+                pen const facePen{ selectedColor.with_alpha(0.5), 1.0 };
                 for (auto const& f : iPoly.faces)
                     if (iGroups.contains(f.group))
                         for (std::uint32_t c = 0u; c < 3u; ++c)
-                            line(iPoly.position(f.corners[c].vertex), iPoly.position(f.corners[(c + 1u) % 3u].vertex), pen{ selectedColor.with_alpha(0.5), 1.0 });
+                            vertex_line(f.corners[c].vertex, f.corners[(c + 1u) % 3u].vertex, facePen);
+                pen const outlinePen{ selectedColor, 2.0 };
                 me::topology const& t = topology();
                 for (auto const e : features)
                 {
@@ -506,17 +530,18 @@ namespace neogfx::DesignStudio
                     for (auto const f : t.edge_faces_of(e))
                         on = on || iGroups.contains(iPoly.faces[f].group);
                     if (on)
-                        line(iPoly.position(me::edge_v0(e)), iPoly.position(me::edge_v1(e)), pen{ selectedColor, 2.0 });
+                        vertex_line(me::edge_v0(e), me::edge_v1(e), outlinePen);
                 }
             }
+            pen const edgePen{ selectedColor, 3.0 };
             for (auto const e : iEdges)
-                line(iPoly.position(me::edge_v0(e)), iPoly.position(me::edge_v1(e)), pen{ selectedColor, 3.0 });
+                vertex_line(me::edge_v0(e), me::edge_v1(e), edgePen);
             if (iMode == mesh_element_mode::Vertex)
                 for (me::vertex_index v = 0u; v < iPoly.vertices.size(); ++v)
-                    if (auto const at = aView.project(to_world(iPoly.position(v))))
+                    if (auto const& p = at(v))
                     {
                         bool const on = iVertices.contains(v);
-                        aGc.fill_circle(aToGc(*at), on ? 4.0_dip : 2.5_dip, on ? selectedColor : edgeColor);
+                        aGc.fill_circle(*p, on ? 4.0_dip : 2.5_dip, on ? selectedColor : edgeColor);
                     }
             if (iLattice)
             {
