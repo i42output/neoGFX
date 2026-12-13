@@ -2692,6 +2692,16 @@ namespace neogfx::DesignStudio
     void main_window_ex::set_focused_widget(ng::i_widget& aWidget, ng::focus_reason aFocusReason)
     {
         main_window::set_focused_widget(aWidget, aFocusReason);
+        // (focus given, by a click, to something outside the workspace (e.g. a text box of a scene editor's inspector, in the Properties 
+        // pane) while a window nested in the workspace (e.g. that scene editor) is active: that window deactivated, so that the keyboard 
+        // is ours (keys go to the active window); n.b. a nested window is deactivated when it loses our focus, but our focus may not have 
+        // been it (e.g. just after it was opened from the Explorer, whose tree had our focus))
+        if (aFocusReason == ng::focus_reason::ClickClient && !aWidget.is_descendent_of(iWorkspace) && ng::service<ng::i_window_manager>().window_activated())
+        {
+            auto& active = ng::service<ng::i_window_manager>().active_window();
+            if (&active != static_cast<ng::i_window*>(this) && active.is_nested() && active.as_widget().is_descendent_of(iWorkspace))
+                active.deactivate();
+        }
         // (focus gone to the workspace (a design surface, or a window nested in it): the Explorer and Properties show the project's
         // elements, unless it went to the scene editor that showed its Scene tabs (as it was activated: before it is given the focus 
         // when clicked))
