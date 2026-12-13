@@ -62,6 +62,7 @@ namespace neogfx
         struct invalid_options : std::runtime_error { invalid_options(std::string const& aReason) : std::runtime_error("Invalid program options: " + aReason) {} };
     public:
         program_options(int argc, char* argv[]);
+        program_options(int argc, char* argv[], boost::program_options::options_description const& aAppOptions);
     public:
         const boost::program_options::variables_map& options() const final;
         bool console() const final;
@@ -102,8 +103,9 @@ namespace neogfx
         struct style_not_found : std::runtime_error { style_not_found() : std::runtime_error("neogfx::app::style_not_found") {} };
         struct style_exists : std::runtime_error { style_exists() : std::runtime_error("neogfx::app::style_exists") {} };
     public:
-        app(const neolib::i_application_info& aAppInfo);
+        app(const neolib::i_application_info& aAppInfo, std::optional<neogfx::program_options> aProgramOptions = {});
         template <typename... Args>
+            requires std::is_constructible_v<neolib::application_info, Args...>
         app(Args&&... aArgs) :
             app{ static_cast<const neolib::i_application_info&>(neolib::application_info{ std::forward<Args>(aArgs)... }) } {}
         ~app();

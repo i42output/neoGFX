@@ -64,7 +64,12 @@ template<> neogfx::i_app& services::start_service<neogfx::i_app>()
 
 namespace neogfx
 {
-    program_options::program_options(int argc, char* argv[])
+    program_options::program_options(int argc, char* argv[]) :
+        program_options{ argc, argv, boost::program_options::options_description{} }
+    {
+    }
+
+    program_options::program_options(int argc, char* argv[], boost::program_options::options_description const& aAppOptions)
     {
         boost::program_options::options_description description{ "Allowed options" };
         description.add_options()
@@ -77,7 +82,9 @@ namespace neogfx
             ("dx", "use DirectX (Direct3D 12) renderer (default: tried, if Vulkan is unavailable, before OpenGL)")
             ("software", "use software renderer (Windows: DirectX on WARP; Linux: Vulkan on a CPU device such as lavapipe)")
             ("turbo", "use turbo mode");
-        boost::program_options::store(boost::program_options::command_line_parser(argc, argv).options(description).allow_unregistered().run(), iOptions);
+        if (!aAppOptions.options().empty())
+            description.add(aAppOptions);
+        boost::program_options::store(boost::program_options::parse_command_line(argc, argv, description), iOptions);
         if (options().count("gl") + options().count("vk") + options().count("dx") + options().count("software") > 1)
             throw invalid_options("more than one renderer specified");
     }
@@ -226,11 +233,11 @@ namespace neogfx
         sFirstInstance.compare_exchange_strong(tp, np);
     }
 
-    app::app(const neolib::i_application_info& aAppInfo)
+    app::app(const neolib::i_application_info& aAppInfo, std::optional<neogfx::program_options> aProgramOptions)
         try :
         neolib::application<object<i_app>>{ aAppInfo },
         iThread{ std::make_unique<app_thread>("neogfx::app", true) },
-        iProgramOptions{ aAppInfo.arguments().argc(), aAppInfo.arguments().argv() },
+        iProgramOptions{ aProgramOptions ? std::move(*aProgramOptions) : neogfx::program_options{ aAppInfo.arguments().argc(), aAppInfo.arguments().argv() } },
         iLoader{ std::make_unique<loader>(iProgramOptions, *this) },
         iName{ aAppInfo.name() },
         iQuitWhenLastWindowClosed{ true },

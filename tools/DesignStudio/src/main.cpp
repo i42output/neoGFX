@@ -49,7 +49,15 @@ int main(int argc, char* argv[])
     std::cout << "------ " << appInfo.name() << " ------" << std::endl;
     std::cout << appInfo.copyright() << std::endl << std::endl;
 
-    ds::app app{ appInfo };
+    // (Design Studio's own options)
+    boost::program_options::options_description appOptions{ "Design Studio options" };
+#ifdef NEOGFX_AUTOMATION
+    appOptions.add_options()
+        ("automation", boost::program_options::value<std::string>()->implicit_value(std::string{}), 
+            "accept automation requests on 127.0.0.1 (optionally =<port>; built with the CMake option NEOGFX_AUTOMATION)");
+#endif
+
+    ds::app app{ appInfo, ng::program_options{ argc, argv, appOptions } };
 
     ng::service<ng::debug::logger>().set_filter_severity(neolib::logger::severity::Error);
 
@@ -57,22 +65,19 @@ int main(int argc, char* argv[])
     // (--automation[=<port>]: driven and inspected from outside (e.g. by an AI agent, through an MCP bridge), on this machine only; 
     // built with the CMake option NEOGFX_AUTOMATION)
     std::unique_ptr<ng::automation> automation;
-    for (int i = 1; i < argc; ++i)
+    if (app.program_options().options().count("automation") == 1)
     {
-        std::string_view const argument{ argv[i] };
-        if (argument == "--automation" || argument.starts_with("--automation="))
+        auto const& portText = app.program_options().options()["automation"].as<std::string>();
+        auto const port = !portText.empty() ? 
+            static_cast<std::uint16_t>(std::strtoul(portText.c_str(), nullptr, 10)) : ng::automation::DefaultPort;
+        try
         {
-            auto const port = argument.size() > 13u ? 
-                static_cast<std::uint16_t>(std::strtoul(std::string{ argument.substr(13u) }.c_str(), nullptr, 10)) : ng::automation::DefaultPort;
-            try
-            {
-                automation = std::make_unique<ng::automation>(port);
-                std::cout << "Automation: listening on 127.0.0.1:" << automation->port() << std::endl;
-            }
-            catch (std::exception const& e)
-            {
-                std::cerr << "Automation: couldn't listen on port " << port << ": " << e.what() << std::endl;
-            }
+            automation = std::make_unique<ng::automation>(port);
+            std::cout << "Automation: listening on 127.0.0.1:" << automation->port() << std::endl;
+        }
+        catch (std::exception const& e)
+        {
+            std::cerr << "Automation: couldn't listen on port " << port << ": " << e.what() << std::endl;
         }
     }
 #endif
