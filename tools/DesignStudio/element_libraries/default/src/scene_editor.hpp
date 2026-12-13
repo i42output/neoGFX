@@ -69,6 +69,8 @@
 #include <neogfx/gui/widget/status_bar.hpp>
 #include <neogfx/gui/widget/text_widget.hpp>
 #include <neogfx/gui/widget/timer.hpp>
+#include <neogfx/gui/widget/progress_bar.hpp>
+#include <neogfx/app/event_processing_context.hpp>
 #include <neogfx/gui/layout/vertical_layout.hpp>
 #include <neogfx/gui/layout/horizontal_layout.hpp>
 #include <neogfx/gfx/scene_graph.hpp>
@@ -1797,6 +1799,65 @@ namespace neogfx::DesignStudio
         return sChanged;
     }
 
+    // a progress bar (in a modal splash centred on aParent, once the work has taken a moment: quick work shows none) while a scene or 
+    // model is opened, or a mesh read to be modelled: set as stages are done (n.b. events are processed (the splash drawn) as it is, 
+    // so the editor must be drawable then); build: a view's entities made (see scene_graph_canvas::build_entities), filling the rest
+    class opening_progress
+    {
+    public:
+        opening_progress(i_window& aParent) :
+            iParent{ aParent },
+            iCursor{ aParent, mouse_system_cursor::Wait },
+            iEpc{ "neogfx::DesignStudio::opening_progress" },
+            iStarted{ std::chrono::steady_clock::now() }
+        {
+        }
+    public:
+        // (aFraction: of the whole, 0 to 1)
+        void set(double aFraction)
+        {
+            auto const now = std::chrono::steady_clock::now();
+            if (!iPopup)
+            {
+                if (now - iStarted < std::chrono::milliseconds{ 250 })
+                    return;
+                iPopup.emplace(iParent, window_style::SplashScreen | window_style::Modal);
+                iPopup->client_layout().set_padding(padding{ 16.0_dip });
+                iProgress.emplace(iPopup->client_layout());
+                iProgress->set_text("Opening %pct%%%"_t);
+                iProgress->text_label().set_size_hint(size_hint{ "Opening 100%"_t }); // (so that the bar doesn't change size as the value does)
+                iProgress->bar_widget().set_minimum_width(320.0_dip);
+                iLastProcessed = {}; // (shown now)
+            }
+            iProgress->set_value(std::round(std::clamp(aFraction, 0.0, 1.0) * 100.0));
+            if (now - iLastProcessed >= std::chrono::milliseconds{ 50 })
+            {
+                iPopup->center_on_parent(); // (sized to fit and centred)
+                iEpc.process_events();
+                iLastProcessed = std::chrono::steady_clock::now();
+            }
+        }
+        // (aFrom: the share of the bar already filled)
+        void build(scene_graph_canvas& aCanvas, double aFrom)
+        {
+            set(aFrom);
+            sink building;
+            building += aCanvas.building([&](std::uint32_t aDone, std::uint32_t aTotal)
+            {
+                set(aFrom + (1.0 - aFrom) * aDone / std::max(aTotal, 1u));
+            });
+            aCanvas.build_entities();
+        }
+    private:
+        i_window& iParent;
+        scoped_mouse_cursor iCursor;
+        event_processing_context iEpc;
+        std::chrono::steady_clock::time_point iStarted;
+        std::chrono::steady_clock::time_point iLastProcessed;
+        std::optional<window> iPopup;
+        std::optional<progress_bar> iProgress;
+    };
+
     class scene_editor : public window
     {
         typedef window base_type;
@@ -3214,6 +3275,8 @@ namespace neogfx::DesignStudio
             auto const files = open_file_dialog(*this, file_dialog_spec{ "Add Model", folder.string() + "/", { "*.gltf", "*.glb" }, "Models (glTF)" }, true);
             if (!files || files->empty())
                 return;
+            // (the models read (see update_display), then the view built)
+            opening_progress progress{ progress_parent() };
             begin_change();
             auto at = new_node_position();
             std::vector<node_index> added;
@@ -3237,6 +3300,7 @@ namespace neogfx::DesignStudio
                 if (!model_has_colliders(n))
                     iModel->node(n).set_extensions(string{ game::with_scene_component(iModel->node(n).extensions().to_std_string(), "collider", true) });
             select(added.back(), added, true);
+            progress.build(iViewport, 0.3);
         }
         node_index add_light()
         {
@@ -3429,9 +3493,12 @@ namespace neogfx::DesignStudio
         // the scene's file, else a new scene (empty: the New Scene command writes its template first)
         void load()
         {
+            // (its file read and the scene set up (the editor isn't drawable until it is), then its view built)
+            std::optional<opening_progress> progress;
             std::shared_ptr<scene_graph::scene_graph_3d> model;
             if (std::filesystem::exists(iPath))
             {
+                progress.emplace(progress_parent());
                 try
                 {
                     neogfx::file::gltf file{ iPath };
@@ -3441,6 +3508,7 @@ namespace neogfx::DesignStudio
                 }
                 catch (std::exception const& e)
                 {
+                    progress = std::nullopt;
                     service<i_surface_manager>().display_error_message("Open Scene"_t, string{ e.what() });
                 }
             }
@@ -3461,6 +3529,13 @@ namespace neogfx::DesignStudio
             rebuild_hierarchy();
             select(std::nullopt);
             update_title();
+            if (progress)
+                progress->build(iViewport, 0.3);
+        }
+        // (the window a progress bar (see opening_progress) is shown over: the one the editor is in, if it is in one)
+        i_window& progress_parent()
+        {
+            return has_parent_window() ? parent_window() : static_cast<i_window&>(*this);
         }
         void save_panel_widths()
         {
@@ -5081,11 +5156,16 @@ namespace neogfx::DesignStudio
                 return fail("Model: the node isn't in the scene");
             iAddBrush.set_checked(false);
             iPaint.set_checked(false);
+            // (the mesh read, then its edges found (see mesh_modeling::feature_edges), not as it is first drawn)
+            opening_progress progress{ progress_parent() };
             iModelingState.emplace(*iModel, *iSelection, iModel->node(*iSelection).mesh(), *world);
             iModelingState->set_mode(mesh_element_mode::Face);
             iModelingPanel->set_mode(mesh_element_mode::Face);
             update_modeling_nodes();
             update_toolbox();
+            progress.set(0.5);
+            iModelingState->feature_edges();
+            progress.set(1.0);
             iViewport.update();
         }
         void stop_modeling()

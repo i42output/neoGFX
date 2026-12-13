@@ -474,6 +474,14 @@
 		<target>打开脚本...</target>
 	</text>
 	<text>
+		<source>Opening %pct%%%</source>
+		<target>正在打开 %pct%%%</target>
+	</text>
+	<text>
+		<source>Opening 100%</source>
+		<target>正在打开 100%</target>
+	</text>
+	<text>
 		<source>Orbit</source>
 		<target>环绕</target>
 	</text>

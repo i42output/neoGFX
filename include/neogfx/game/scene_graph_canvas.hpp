@@ -71,6 +71,8 @@ namespace neogfx::game
     {
     public:
         define_event(Animating, animating)
+        // as the entities are made (see build_entities): the steps done (each node made, each texture decoded), of about how many
+        define_event(Building, building, std::uint32_t, std::uint32_t)
     public:
         // the mask of the scene's colliders' entities (see box_collider_3d::mask)
         static constexpr std::uint64_t SceneColliderMask = 0x8000000000000000ull;
@@ -89,6 +91,10 @@ namespace neogfx::game
         // re-create the entities (done automatically when the graph's revision changes; when a node's mesh changes, which doesn't
         // change the revision, just that node's entities are updated: they are stable, their components replaced)
         void rebuild();
+        // the entities made now, if they are due (they are otherwise made as the scene is next drawn): e.g. so that their making's 
+        // progress can be shown (see Building); n.b. drawn while being made (e.g. as events are processed in a Building handler), it 
+        // is drawn with those made so far
+        void build_entities();
         // a material changed (e.g. by an editor: n.b. that doesn't change the graph's revision): the entities of the nodes whose 
         // meshes use it made again (in place, as when a node's mesh changes: see update_entities), not the whole scene
         void material_changed(neogfx::scene_graph::index aMaterial);
@@ -234,12 +240,17 @@ namespace neogfx::game
         neogfx::scene_graph::index scene_index() const;
         neogfx::scene_graph::index find_camera_node(std::vector<std::optional<mat44>> const& aWorld) const;
         std::optional<game::texture> load_texture(neogfx::scene_graph::index aImage, texture_sampling aSampling);
+        void build_step();
         static mat44 orbit_camera_world(orbit_camera const& aOrbit);
         void advance_animation();
         void begin_orbit();
     private:
         std::shared_ptr<neogfx::scene_graph::i_scene_graph> iGraph;
         std::optional<std::uint64_t> iBuiltRevision;
+        // (being built: see build_entities, Building)
+        bool iBuilding = false;
+        std::uint32_t iBuildSteps = 0u;
+        std::uint32_t iBuildStepCount = 0u;
         // each node's mesh (invalid_index if none) when its entities were built
         std::vector<neogfx::scene_graph::index> iBuiltMeshes;
         std::vector<bool> iHiddenNodes;

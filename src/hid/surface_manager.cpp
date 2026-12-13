@@ -111,6 +111,10 @@ namespace neogfx
         {
             if (!s->is_window() || !aProgenitor.is_owner_of(*s) || !s->as_surface_window().native_window().visible())
                 continue;
+            // (a nested window not yet in its nest (e.g. still being made) isn't anywhere yet)
+            if (s->is_nested_window() && std::none_of(iNests.begin(), iNests.end(), 
+                [&](auto const& n) { return n->has(s->as_surface_window().native_window()); }))
+                continue;
             if (aForMouseEvent)
             {
                 if (!s->as_surface_window().native_window().enabled())

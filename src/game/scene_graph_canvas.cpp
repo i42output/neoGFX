@@ -21,6 +21,8 @@
 
 #include <functional>
 
+#include <neolib/core/scoped.hpp>
+
 #include <neogfx/app/i_resource_manager.hpp>
 #include <neogfx/gfx/i_rendering_engine.hpp>
 #include <neogfx/gfx/i_standard_shader_program.hpp>
@@ -190,10 +192,11 @@ namespace neogfx::game
 
         // the directional light's shadows (see pbr_shadow_bounds) for a scene's bounds (a sphere) seen by a camera (its world
         // transformation and projection), with a perspective projection (otherwise as Scene): Cascaded, cascades fitted to
-        // slices of the camera's view (to the far plane or the far side of the scene, whichever is nearer) spaced
-        // logarithmically (each about seven times as deep as the one before for the default four, the first starting at the
-        // near plane); Camera, one fitted to its view to aDistance (or the far plane or the far side of the scene); Scene, one,
-        // the scene's bounds
+        // slices of the camera's view (to the far plane or the far side of the scene, whichever is nearer), their far sides 
+        // halfway between logarithmic and uniform spacing (the first starting at the near plane: logarithmic alone puts most of 
+        // them (the finest) within a few metres of the camera, where there is often nothing, e.g. an editor's camera above a 
+        // scene, and what is looked at in the coarsest); Camera, one fitted to its view to aDistance (or the far plane or the far 
+        // side of the scene); Scene, one, the scene's bounds
         pbr_shadow_bounds shadow_bounds(vec3 const& aSceneCentre, scalar aSceneRadius, mat44 const& aCameraWorld, mat44 const& aProjection,
             scene_shadow_algorithm aAlgorithm, scalar aDistance)
         {
@@ -236,7 +239,10 @@ namespace neogfx::game
             scalar sliceNear = nearest;
             for (std::uint32_t cascade = 0u; cascade < PbrShadowCascades; ++cascade)
             {
-                auto const sliceFar = first * std::pow(farthest / first, static_cast<scalar>(cascade + 1u) / PbrShadowCascades);
+                auto const fraction = static_cast<scalar>(cascade + 1u) / PbrShadowCascades;
+                auto const logarithmic = first * std::pow(farthest / first, fraction);
+                auto const uniform = nearest + (farthest - nearest) * fraction;
+                auto const sliceFar = (logarithmic + uniform) / 2.0;
                 result.cascades[cascade] = slice(sliceNear, sliceFar);
                 sliceNear = sliceFar;
             }
@@ -393,6 +399,12 @@ namespace neogfx::game
         iBuiltRevision = std::nullopt;
         iTextures.clear();
         update();
+    }
+
+    void scene_graph_canvas::build_entities()
+    {
+        if (has_graph() && iBuiltRevision != graph().revision() && !iBuilding)
+            build();
     }
 
     void scene_graph_canvas::material_changed(sg::index aMaterial)
@@ -809,11 +821,27 @@ namespace neogfx::game
         auto const scene = scene_index();
         if (scene == sg::invalid_index)
             return;
+        neolib::scoped_flag building{ iBuilding };
+        iBuildSteps = 0u;
+        iBuildStepCount = graph().node_count() + graph().image_count();
         auto const world = sg::world_transformations(graph(), scene);
         iBuiltMeshes.assign(graph().node_count(), sg::invalid_index);
         for (sg::index n = 0u; n < graph().node_count(); ++n)
+        {
             build_node(n, world[n]);
+            build_step();
+        }
         build_colliders(world);
+        iBuildSteps = iBuildStepCount;
+        Building.trigger(iBuildSteps, iBuildStepCount);
+    }
+
+    void scene_graph_canvas::build_step()
+    {
+        if (!iBuilding)
+            return;
+        iBuildSteps = std::min(iBuildSteps + 1u, iBuildStepCount);
+        Building.trigger(iBuildSteps, iBuildStepCount);
     }
 
     void scene_graph_canvas::build_colliders(std::vector<std::optional<mat44>> const& aWorld)
@@ -1118,6 +1146,9 @@ namespace neogfx::game
 
     void scene_graph_canvas::update_entities()
     {
+        // (drawn while being built (see build_entities): with the entities made so far)
+        if (iBuilding)
+            return;
         if (!has_graph())
         {
             if (!iEntities.empty())
@@ -1556,6 +1587,7 @@ namespace neogfx::game
         {
             // unsupported image format (only PNG and JPEG are decoded): untextured
         }
+        build_step();
         return result;
     }
 
