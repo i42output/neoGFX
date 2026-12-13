@@ -626,7 +626,8 @@ namespace neogfx
         {
             scoped_units su{ aWidget, units::Pixels };
             auto const nonClient = aWidget.non_client_rect();
-            return rect{ to_real(aWidget, nonClient.top_left()), nonClient.extents() };
+            // (a window's own origin is where it is in what it is nested in, which to_real adds)
+            return rect{ to_real(aWidget, aWidget.is_root() ? point{} : nonClient.top_left()), nonClient.extents() };
         }
         static std::string path_of(i_widget const& aWidget)
         {
