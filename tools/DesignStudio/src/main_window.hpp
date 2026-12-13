@@ -181,6 +181,8 @@ namespace neogfx::DesignStudio
         ng::table_view iPropertyTable;
         ng::tab_page iScenePropertiesTab;
         ng::vertical_layout iScenePropertiesTabLayout;
+        ng::layout_manager<ng::scrollable_widget<>> iSceneProperties; // (scrolled: its size isn't its contents' (see scene_properties_layout))
+        ng::vertical_layout iScenePropertiesLayout;
         ng::i_window const* iSceneWindow = nullptr; // (the window that last showed the Scene tabs (a scene editor, as it was activated))
         ng::tab_page iTranslationsTab;
         ng::vertical_layout iTranslationsTabLayout;

@@ -3975,7 +3975,10 @@ namespace neogfx::DesignStudio
         }
         void init_inspector()
         {
-            iInspector.set_minimum_size(size{ 200.0_dip, 0.0 });
+            // (in its pane beside the view; not in the IDE's Scene tab, where it scrolls: a fixed minimum size there (its height 
+            // too) would squeeze it to the tab's height, cutting it off, rather than it being as tall as it needs to be)
+            if (!scene_editor_ide())
+                iInspector.set_minimum_size(size{ 200.0_dip, 0.0 });
             iName.set_size_policy(size_constraint::Expanding, size_constraint::Minimum);
             for (auto* boxes : { &iTranslation, &iRotation, &iScale })
                 for (auto& box : *boxes)
@@ -3990,7 +3993,7 @@ namespace neogfx::DesignStudio
             // (all the same width, whatever their ranges and steps)
             for (auto* boxes : { &iTranslation, &iRotation, &iScale })
                 for (auto& box : *boxes)
-                    box.set_text_box_size_hint(size_hint{ string{ "-00000.000" } });
+                    box.set_text_box_size_hint(size_hint{ string{ "-000.000" } }); // (narrower than they might hold: room for the inspector's scrollbar)
             // a vertical axis colour bar to the left of each box's text box: x red, y green and z blue
             {
                 color const x{ 230, 64, 64 };

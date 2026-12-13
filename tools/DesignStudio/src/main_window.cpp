@@ -340,6 +340,8 @@ namespace neogfx::DesignStudio
         iPropertyTable{ iPropertiesTabLayout, true, ng::frame_style::NoFrame },
         iScenePropertiesTab{ iProperties.docked_widget<ng::tab_page_container<>>(), "Scene"_t },
         iScenePropertiesTabLayout{ iScenePropertiesTab },
+        iSceneProperties{ iScenePropertiesTabLayout },
+        iScenePropertiesLayout{ iSceneProperties },
         iTranslationsTab{ iProperties.docked_widget<ng::tab_page_container<>>(), "Translations"_t },
         iTranslationsTabLayout{ iTranslationsTab },
         iTranslationLanguageLayout{ iTranslationsTabLayout },
@@ -1185,6 +1187,10 @@ namespace neogfx::DesignStudio
         iPropertyPresentationModel.set_alternating_row_color(true);
         iPropertiesTabLayout.set_padding(ng::padding{});
         iScenePropertiesTabLayout.set_padding(ng::padding{});
+        iScenePropertiesLayout.set_padding(ng::padding{});
+        // (a scene editor's inspector scrolls (a vertical scrollbar when it is taller than the tab), as the Toolbox's scene tools do)
+        iSceneProperties.set_size_policy(ng::size_constraint::Expanding);
+        iSceneProperties.set_minimum_size(ng::size{ 32.0_dip, 32.0_dip });
         auto& propertyTable = iPropertyTable;
         propertyTable.set_minimum_size(ng::size{ 128_dip, 128_dip });
         propertyTable.set_presentation_model(iPropertyPresentationModel);
@@ -2426,7 +2432,7 @@ namespace neogfx::DesignStudio
 
     i_layout& main_window_ex::scene_properties_layout()
     {
-        return iScenePropertiesTabLayout;
+        return iScenePropertiesLayout;
     }
 
     i_layout& main_window_ex::scene_toolbox_layout()
