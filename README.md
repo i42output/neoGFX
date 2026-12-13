@@ -36,7 +36,7 @@ Version | ETA             | Features
 --------|-----------------|---------------------------------------------------
 v0.99   | WID\*           | Windows + Linux OpenGL + Vulkan; widget library feature complete; UI design tool
 v1.00   | WID + 3 months  | Scripting engine
-v1.10   | WID + 6 months  | Android support; physics engine
+v1.10   | WID + 6 months  | Android support
 v1.20   | WID + 12 months | macOS support
 
 \* When It's Done
@@ -88,8 +88,8 @@ Date/Time                       | 0       |
 File Browsers (Native)          | 99      |
 Drag and drop                   | 75      |
 UI/Resource Description (RJSON) | 40      |
-tool: neoGFX Design Studio      | 40      |
-i18n                            | 70      |
+tool: neoGFX Design Studio      | 75      |
+i18n                            | 90      |
 l10n                            | 0       |     
 HID: Game Controllers           | 80      |     Calibration/settings UI; DirectInput button mapping
 Multi-monitor					| 50      |     DPI changes when changing or dragging between monitors
