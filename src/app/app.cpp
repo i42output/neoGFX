@@ -77,12 +77,7 @@ namespace neogfx
             ("dx", "use DirectX (Direct3D 12) renderer (default: tried, if Vulkan is unavailable, before OpenGL)")
             ("software", "use software renderer (Windows: DirectX on WARP; Linux: Vulkan on a CPU device such as lavapipe)")
             ("turbo", "use turbo mode");
-#ifdef NEOGFX_AUTOMATION
-        // (handled by the app (see neogfx::automation); accepted here so that it is not rejected as unknown)
-        description.add_options()
-            ("automation", boost::program_options::value<std::string>()->implicit_value(""s), "accept automation requests on 127.0.0.1 (optionally =<port>)");
-#endif
-        boost::program_options::store(boost::program_options::parse_command_line(argc, argv, description), iOptions);
+        boost::program_options::store(boost::program_options::command_line_parser(argc, argv).options(description).allow_unregistered().run(), iOptions);
         if (options().count("gl") + options().count("vk") + options().count("dx") + options().count("software") > 1)
             throw invalid_options("more than one renderer specified");
     }
