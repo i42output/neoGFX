@@ -27,6 +27,7 @@
 #include <cmath>
 #include <functional>
 #include <optional>
+#include <charconv>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -659,12 +660,22 @@ namespace neogfx
             os << "#" << std::hex << reinterpret_cast<std::uintptr_t>(&aWidget);
             return os.str();
         }
+        // (a number in a widget's path or handle; a malformed one is the request's error)
+        static std::uintptr_t path_number(std::string const& aText, std::string const& aPath, int aBase = 10)
+        {
+            std::uintptr_t value = 0;
+            auto const end = aText.data() + aText.size();
+            auto const [next, error] = std::from_chars(aText.data(), end, value, aBase);
+            if (aText.empty() || error != std::errc{} || next != end)
+                throw request_error{ "bad path (expected <window>:<i>/<j>/... or #<handle>): " + aPath };
+            return value;
+        }
         static i_widget& widget_at(std::string const& aPath)
         {
             if (!aPath.empty() && aPath[0] == '#')
             {
                 // (checked to be a widget that still exists before it is used)
-                auto const address = static_cast<std::uintptr_t>(std::stoull(aPath.substr(1u), nullptr, 16));
+                auto const address = path_number(aPath.substr(1u), aPath, 16);
                 i_widget* found = nullptr;
                 visit_windows({}, [&](i_widget& aWidget)
                 {
@@ -678,12 +689,12 @@ namespace neogfx
             auto const colon = aPath.find(':');
             if (colon == std::string::npos)
                 throw request_error{ "bad path (expected <window>:<i>/<j>/...): " + aPath };
-            i_widget* w = &window_at(std::stoul(aPath.substr(0, colon))).as_widget();
+            i_widget* w = &window_at(path_number(aPath.substr(0, colon), aPath)).as_widget();
             std::string rest = aPath.substr(colon + 1u);
             while (!rest.empty())
             {
                 auto const slash = rest.find('/');
-                auto const index = std::stoul(rest.substr(0, slash));
+                auto const index = path_number(rest.substr(0, slash), aPath);
                 if (index >= w->children().size())
                     throw request_error{ "no widget at " + aPath };
                 w = &*w->children()[index];
