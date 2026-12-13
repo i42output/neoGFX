@@ -425,6 +425,30 @@ namespace neogfx::game
         update();
     }
 
+    void scene_graph_canvas::mesh_changed(sg::index aMesh)
+    {
+        // (a build due anyway: it will read the mesh)
+        if (!has_graph() || iBuiltRevision != graph().revision())
+        {
+            update();
+            return;
+        }
+        auto const scene = scene_index();
+        if (scene == sg::invalid_index)
+            return;
+        auto const& g = graph();
+        std::optional<std::vector<std::optional<mat44>>> world;
+        for (sg::index n = 0u; n < g.node_count() && n < iBuiltMeshes.size(); ++n)
+        {
+            if (iBuiltMeshes[n] != aMesh)
+                continue;
+            if (!world)
+                world = sg::world_transformations(g, scene);
+            build_node(n, (*world)[n]);
+        }
+        update();
+    }
+
     void scene_graph_canvas::set_hidden_nodes(std::vector<bool> aHidden)
     {
         if (iHiddenNodes == aHidden)

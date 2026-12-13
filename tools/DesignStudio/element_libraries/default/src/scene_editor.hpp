@@ -5119,6 +5119,19 @@ namespace neogfx::DesignStudio
                 iViewport.rebuild();
             iViewport.update();
         }
+        // (during a drag or a sculpting stroke: only the edited mesh's vertices moved, the scene not touched, so only that mesh's 
+        // entities made again (not the whole scene, and its textures kept); the rest (colliders, a scene shown with models resolved) 
+        // when it ends (see modeling_released))
+        void modeling_positions_changed()
+        {
+            if (iDisplay != iModel)
+            {
+                modeling_geometry_changed();
+                return;
+            }
+            iPickGeometry = std::nullopt;
+            iViewport.mesh_changed(iModelingState->mesh_index());
+        }
         std::optional<std::pair<vec3, std::array<vec3, 3>>> modeling_gizmo() const
         {
             if (iModelingPanel->sculpt->is_checked() || iTool == tool::Select)
@@ -5236,8 +5249,18 @@ namespace neogfx::DesignStudio
                 d.changed = true;
             }
             m.transform(transformation);
-            m.store_positions(*iModel);
-            modeling_geometry_changed();
+            store_modeling_positions(m);
+        }
+        // (the moved vertices written to the scene: if only their positions changed, without touching it (see 
+        // modeling_positions_changed); else (its topology changed) all of it stored, as usual)
+        void store_modeling_positions(mesh_modeling& aState)
+        {
+            auto const revision = iModel->revision();
+            aState.store_positions(*iModel, iDisplay != iModel);
+            if (iModel->revision() == revision)
+                modeling_positions_changed();
+            else
+                modeling_geometry_changed();
         }
         void modeling_released()
         {
@@ -5308,8 +5331,7 @@ namespace neogfx::DesignStudio
                 d.changed = true;
             }
             me::sculpt(m.mesh(), m.topology(), stroke, at, normal, delta);
-            m.store_positions(*iModel);
-            modeling_geometry_changed();
+            store_modeling_positions(m);
         }
         bool modeling_key(key_code_e aKey, key_modifier aModifiers)
         {

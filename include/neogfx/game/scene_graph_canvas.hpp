@@ -92,6 +92,10 @@ namespace neogfx::game
         // a material changed (e.g. by an editor: n.b. that doesn't change the graph's revision): the entities of the nodes whose 
         // meshes use it made again (in place, as when a node's mesh changes: see update_entities), not the whole scene
         void material_changed(neogfx::scene_graph::index aMaterial);
+        // a mesh's data changed in place (e.g. its vertices moved by an editor, without touching the graph, so its revision is the 
+        // same): the entities of the nodes using it made again (in place), not the whole scene (its textures kept); n.b. not the 
+        // colliders (made again when the graph's revision changes)
+        void mesh_changed(neogfx::scene_graph::index aMesh);
         // nodes added to the graph (appended: its nodes before them unchanged; aRevision: its revision before): their entities 
         // made (and the colliders again), not all of them; if the graph was not built as of aRevision, all made as usual
         void nodes_added(std::uint64_t aRevision);

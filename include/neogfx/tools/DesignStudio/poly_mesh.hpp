@@ -685,6 +685,58 @@ namespace neogfx::DesignStudio::mesh_editing
         return result;
     }
 
+    // A mesh's distinct corners, as a scene mesh's vertices (see to_scene): a corner is distinct by its vertex and its attributes 
+    // (uvs, normal, color, tangent: rounded); numbered in the order first met. Grouped by vertex (each a few: where uv seams or hard 
+    // edges split it), so a corner is compared only with those already met at its vertex: no hashing or ordering.
+    class distinct_corners
+    {
+    private:
+        using key = std::array<std::int64_t, 15>;
+        static constexpr std::uint32_t None = ~0u;
+    public:
+        explicit distinct_corners(poly_mesh const& aPolyMesh) :
+            iFirst(aPolyMesh.vertices.size(), None)
+        {
+        }
+    public:
+        // (those met so far forgotten: e.g. for another element's)
+        void clear()
+        {
+            for (auto const v : iVertices)
+                iFirst[v] = None;
+            iVertices.clear();
+            iNext.clear();
+            iKeys.clear();
+        }
+        // a corner's distinct corner: its index, and whether it is new (met for the first time)
+        std::pair<std::uint32_t, bool> add(corner const& aCorner)
+        {
+            auto const q = [](scalar aValue) { return static_cast<std::int64_t>(std::llround(aValue * 1e6)); };
+            key const k{ q(aCorner.uv.x), q(aCorner.uv.y), q(aCorner.uv1.x), q(aCorner.uv1.y), q(aCorner.normal.x), q(aCorner.normal.y), 
+                q(aCorner.normal.z), q(aCorner.color.x), q(aCorner.color.y), q(aCorner.color.z), q(aCorner.color.w), q(aCorner.tangent.x), 
+                q(aCorner.tangent.y), q(aCorner.tangent.z), q(aCorner.tangent.w) };
+            for (auto index = iFirst[aCorner.vertex]; index != None; index = iNext[index])
+                if (iKeys[index] == k)
+                    return { index, false };
+            auto const index = static_cast<std::uint32_t>(iKeys.size());
+            iKeys.push_back(k);
+            iVertices.push_back(aCorner.vertex);
+            iNext.push_back(iFirst[aCorner.vertex]);
+            iFirst[aCorner.vertex] = index;
+            return { index, true };
+        }
+        // how many distinct corners have been met
+        std::uint32_t count() const
+        {
+            return static_cast<std::uint32_t>(iKeys.size());
+        }
+    private:
+        std::vector<std::uint32_t> iFirst;      ///< (by vertex: its latest distinct corner, else None)
+        std::vector<std::uint32_t> iNext;       ///< (by distinct corner: the one met before it at its vertex, else None)
+        std::vector<vertex_index> iVertices;    ///< (by distinct corner: its vertex)
+        std::vector<key> iKeys;                 ///< (by distinct corner: its attributes)
+    };
+
     // Writes a mesh back over a scene's mesh: one primitive per element that has faces (with its material), its vertices the
     // distinct corners; the attributes the mesh has (normals always: made by recompute_normals beforehand if it had none). The
     // data is appended to the scene's binary buffer; the accessors the mesh used before are left (unused). Morph targets are dropped.
@@ -693,32 +745,23 @@ namespace neogfx::DesignStudio::mesh_editing
         namespace sg = scene_graph;
         auto& mesh = aGraph.mesh(aMesh);
         std::vector<sg::mesh_primitive> primitives;
+        distinct_corners distinct{ aPolyMesh };
         for (std::uint32_t element = 0u; element < std::max<std::size_t>(aPolyMesh.elements.size(), 1u); ++element)
         {
             std::vector<vec3f> positions, normals;
             std::vector<vec2f> uvs, uvs1;
             std::vector<vec4f> colors, tangents, joints, weights;
             std::vector<std::uint32_t> indices;
-            struct corner_key
-            {
-                vertex_index vertex;
-                std::array<std::int64_t, 17> attributes;
-                bool operator<(corner_key const& aOther) const { return std::tie(vertex, attributes) < std::tie(aOther.vertex, aOther.attributes); }
-            };
-            std::map<corner_key, std::uint32_t> distinct;
-            auto const q = [](scalar aValue) { return static_cast<std::int64_t>(std::llround(aValue * 1e6)); };
+            distinct.clear();
             for (auto const& f : aPolyMesh.faces)
             {
                 if (f.element != element)
                     continue;
                 for (auto const& c : f.corners)
                 {
-                    corner_key const key{ c.vertex, { q(c.uv.x), q(c.uv.y), q(c.uv1.x), q(c.uv1.y), q(c.normal.x), q(c.normal.y), q(c.normal.z),
-                        q(c.color.x), q(c.color.y), q(c.color.z), q(c.color.w), q(c.tangent.x), q(c.tangent.y), q(c.tangent.z), q(c.tangent.w), 0, 0 } };
-                    auto existing = distinct.find(key);
-                    if (existing == distinct.end())
+                    auto const [index, isNew] = distinct.add(c);
+                    if (isNew)
                     {
-                        existing = distinct.emplace(key, static_cast<std::uint32_t>(positions.size())).first;
                         auto const& v = aPolyMesh.vertices[c.vertex];
                         positions.push_back(v.position.as<float>());
                         normals.push_back(c.normal.as<float>());
@@ -729,7 +772,7 @@ namespace neogfx::DesignStudio::mesh_editing
                         joints.push_back(v.joints.as<float>());
                         weights.push_back(v.weights.as<float>());
                     }
-                    indices.push_back(existing->second);
+                    indices.push_back(index);
                 }
             }
             if (indices.empty())

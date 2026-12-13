@@ -109,6 +109,7 @@ namespace neogfx::DesignStudio
             iPoly = me::from_scene(aScene, iMesh);
             if (!iPoly.hasNormals)
                 me::recompute_normals(iPoly);
+            iStoredPositionSources.clear();
             clear_selection();
             changed();
         }
@@ -117,10 +118,13 @@ namespace neogfx::DesignStudio
         {
             me::to_scene(iPoly, aScene, iMesh);
             iStoredTopology = topology_stamp();
+            iStoredPositionSources.clear();
             changed();
         }
-        // (only its vertices moved since the last store: their positions written over the scene's (quicker, and no buffer data added))
-        void store_positions(scene_graph::scene_graph_model& aScene)
+        // (only its vertices moved since the last store: their positions written over the scene's (quicker, and no buffer data added); 
+        // aTouch: the scene touched (its revision changed, so all that is built from it is made again), else not (e.g. during a drag, 
+        // for which only the mesh's own entities are made again: see scene_graph_canvas::mesh_changed))
+        void store_positions(scene_graph::scene_graph_model& aScene, bool aTouch = true)
         {
             if (iStoredTopology != topology_stamp())
             {
@@ -129,25 +133,35 @@ namespace neogfx::DesignStudio
             }
             namespace sg = scene_graph;
             auto& mesh = aScene.mesh(iMesh);
-            std::uint32_t primitiveIndex = 0u;
-            for (std::uint32_t element = 0u; element < std::max<std::size_t>(iPoly.elements.size(), 1u); ++element)
+            auto const elementCount = std::max<std::size_t>(iPoly.elements.size(), 1u);
+            if (iStoredPositionSources.size() != elementCount)
             {
-                // (the corners, distinct as to_scene makes them, in the same order)
-                std::vector<vec3f> positions;
-                std::map<std::pair<me::vertex_index, std::array<std::int64_t, 15>>, std::uint32_t> distinct;
-                auto const q = [](scalar aValue) { return static_cast<std::int64_t>(std::llround(aValue * 1e6)); };
-                for (auto const& f : iPoly.faces)
+                // (each element's scene vertices' sources: the corners, distinct as to_scene makes them (see me::distinct_corners), in 
+                // the same order (only their positions change until the next store, so found once, not on every move of a drag))
+                iStoredPositionSources.assign(elementCount, {});
+                me::distinct_corners distinct{ iPoly };
+                for (std::uint32_t element = 0u; element < elementCount; ++element)
                 {
-                    if (f.element != element)
-                        continue;
-                    for (auto const& c : f.corners)
+                    auto& sources = iStoredPositionSources[element];
+                    distinct.clear();
+                    for (auto const& f : iPoly.faces)
                     {
-                        auto const key = std::make_pair(c.vertex, std::array<std::int64_t, 15>{ q(c.uv.x), q(c.uv.y), q(c.uv1.x), q(c.uv1.y), q(c.normal.x),
-                            q(c.normal.y), q(c.normal.z), q(c.color.x), q(c.color.y), q(c.color.z), q(c.color.w), q(c.tangent.x), q(c.tangent.y), q(c.tangent.z), q(c.tangent.w) });
-                        if (distinct.emplace(key, static_cast<std::uint32_t>(positions.size())).second)
-                            positions.push_back(iPoly.position(c.vertex).as<float>());
+                        if (f.element != element)
+                            continue;
+                        for (auto const& c : f.corners)
+                            if (distinct.add(c).second)
+                                sources.push_back(c.vertex);
                     }
                 }
+            }
+            std::uint32_t primitiveIndex = 0u;
+            for (std::uint32_t element = 0u; element < elementCount; ++element)
+            {
+                auto const& sources = iStoredPositionSources[element];
+                std::vector<vec3f> positions;
+                positions.reserve(sources.size());
+                for (auto const v : sources)
+                    positions.push_back(iPoly.position(v).as<float>());
                 if (positions.empty())
                     continue;
                 if (primitiveIndex >= mesh.primitives().size())
@@ -169,7 +183,8 @@ namespace neogfx::DesignStudio
                 a.min() = neolib::vector<scalar>{ lo.x, lo.y, lo.z };
                 a.max() = neolib::vector<scalar>{ hi.x, hi.y, hi.z };
             }
-            aScene.touch();
+            if (aTouch)
+                aScene.touch();
         }
     public:
         // ---- selection ----
@@ -613,6 +628,7 @@ namespace neogfx::DesignStudio
     private:
         node_index iNode;
         scene_graph::index iMesh;
+        std::vector<std::vector<me::vertex_index>> iStoredPositionSources; ///< (see store_positions: found once a store)
         mat44 iWorld;
         mat44 iInverseWorld;
         me::poly_mesh iPoly;
@@ -689,11 +705,11 @@ namespace neogfx::DesignStudio
                 tool(r, "Flip", "flip");
             }
             {
-                auto& r = row(edit);
-                tool(r, "Weld", "weld");
-                auto& within = group(r);
-                tool(within, "Weld within", "weld_distance");
-                weldDistance = &number(within, 0.0, 10.0, 0.001, 0.001);
+                // (welding: the selection's vertices together, or those within a distance of each other)
+                auto& weld = group(row(edit));
+                tool(weld, "Weld", "weld");
+                tool(weld, "Weld within", "weld_distance");
+                weldDistance = &number(weld, 0.0, 10.0, 0.001, 0.001);
             }
             {
                 auto& r = row(edit);
