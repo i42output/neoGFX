@@ -444,7 +444,6 @@ namespace neogfx
         using server_type = neolib::tcp_packet_stream_server<neolib::string_packet>;
         using stream_type = server_type::packet_stream_type;
         struct request_error : std::runtime_error { using std::runtime_error::runtime_error; };
-        struct deferred {}; // (thrown by a method whose reply is sent later (wait, drag))
     public:
         impl(std::uint16_t aPort) :
             iPort{ aPort },
@@ -505,12 +504,13 @@ namespace neogfx
                     noParams.read(empty);
                 }
                 json_value const& p = params != nullptr ? *params : noParams.root();
+                // (no result: the reply is sent later (wait, drag))
                 auto const result = call(aStream, id, *method, p);
-                settle();
-                reply(aStream, id, result);
-            }
-            catch (deferred const&)
-            {
+                if (result)
+                {
+                    settle();
+                    reply(aStream, id, *result);
+                }
             }
             catch (std::exception const& e)
             {
@@ -518,7 +518,7 @@ namespace neogfx
                 reply_error(aStream, id, e.what());
             }
         }
-        std::string call(stream_type& aStream, std::string const& aId, std::string const& aMethod, json_value const& aParams)
+        std::optional<std::string> call(stream_type& aStream, std::string const& aId, std::string const& aMethod, json_value const& aParams)
         {
             if (aMethod == "windows")
                 return windows();
@@ -1038,7 +1038,7 @@ namespace neogfx
         }
         // (pressed at from, moved to to in steps (paced, interval ms apart, so that what is dragged sees time pass, as by hand),
         // released: replied to when done)
-        std::string drag(stream_type& aStream, std::string const& aId, json_value const& aParams)
+        std::optional<std::string> drag(stream_type& aStream, std::string const& aId, json_value const& aParams)
         {
             auto const from = find_param(aParams, "from");
             auto const to = find_param(aParams, "to");
@@ -1069,7 +1069,7 @@ namespace neogfx
             std::string const result = "{\"from\":{\"x\":" + json_number(start.position.x) + ",\"y\":" + json_number(start.position.y) + "},\"to\":{\"x\":" +
                 json_number(end.position.x) + ",\"y\":" + json_number(end.position.y) + "}}";
             run_paced(aStream, aId, std::move(actions), interval, result);
-            throw deferred{};
+            return {};
         }
         std::string move(json_value const& aParams)
         {
@@ -1260,13 +1260,13 @@ namespace neogfx
                     }
                 }, std::chrono::duration<double>{ aIntervalMs / 1000.0 }), done });
         }
-        std::string wait(stream_type& aStream, std::string const& aId, json_value const& aParams)
+        std::optional<std::string> wait(stream_type& aStream, std::string const& aId, json_value const& aParams)
         {
             auto const ms = std::clamp(number_param(aParams, "ms").value_or(100.0), 0.0, 10000.0);
             std::vector<std::function<void()>> nothing;
             nothing.push_back([]() {});
             run_paced(aStream, aId, std::move(nothing), ms, "{}");
-            throw deferred{};
+            return {};
         }
         // (timers whose work is done dropped (not from their own callbacks))
         void prune_timers()
