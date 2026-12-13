@@ -87,7 +87,7 @@ Colour Picker                   | 100     |
 Date/Time                       | 0       |
 File Browsers (Native)          | 99      |
 Drag and drop                   | 75      |
-UI/Resource Description (RJSON) | 40      |
+UI/Resource Description (RJSON) | 85      |
 tool: neoGFX Design Studio      | 75      |
 i18n                            | 90      |
 l10n                            | 0       |     
