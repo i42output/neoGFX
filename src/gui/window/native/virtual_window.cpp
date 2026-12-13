@@ -169,7 +169,8 @@ namespace neogfx
         }
         if (!initialising())
             surface_window().native_surface().invalidate(rect{ surface_position(), surface_extents()});
-        iPosition = aPosition;
+        // (a window is placed on whole pixels: a fractional position or size leaves its frame and its contents a part pixel apart)
+        iPosition = aPosition.round();
         as_widget().move(iPosition);
         if (!initialising())
             surface_window().native_surface().invalidate(rect{ surface_position(), surface_extents() });
@@ -195,7 +196,7 @@ namespace neogfx
         }
         if (!initialising())
             surface_window().native_surface().invalidate(rect{ surface_position(), surface_extents() });
-        iExtents = aExtents;
+        iExtents = aExtents.round();
         as_widget().resize(iExtents);
         if (!initialising())
             surface_window().native_surface().invalidate(rect{ surface_position(), surface_extents() });
