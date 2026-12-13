@@ -192,13 +192,13 @@ namespace neogfx::game
 
         // the directional light's shadows (see pbr_shadow_bounds) for a scene's bounds (a sphere) seen by a camera (its world
         // transformation and projection), with a perspective projection (otherwise as Scene): Cascaded, cascades fitted to
-        // slices of the camera's view (to the far plane or the far side of the scene, whichever is nearer), their far sides 
-        // halfway between logarithmic and uniform spacing (the first starting at the near plane: logarithmic alone puts most of 
-        // them (the finest) within a few metres of the camera, where there is often nothing, e.g. an editor's camera above a 
-        // scene, and what is looked at in the coarsest); Camera, one fitted to its view to aDistance (or the far plane or the far 
-        // side of the scene); Scene, one, the scene's bounds
+        // slices of the camera's view (to the far plane or the far side of the scene, whichever is nearer) spaced
+        // logarithmically (each about seven times as deep as the one before for the default four, the first starting at the
+        // near plane), or blended with uniform spacing by aUniformity (see scene_graph_canvas::shadow_cascade_uniformity); 
+        // Camera, one fitted to its view to aDistance (or the far plane or the far side of the scene); Scene, one, the scene's 
+        // bounds
         pbr_shadow_bounds shadow_bounds(vec3 const& aSceneCentre, scalar aSceneRadius, mat44 const& aCameraWorld, mat44 const& aProjection,
-            scene_shadow_algorithm aAlgorithm, scalar aDistance)
+            scene_shadow_algorithm aAlgorithm, scalar aDistance, scalar aUniformity)
         {
             pbr_shadow_bounds result{ aSceneCentre, aSceneRadius, {}, 1u };
             result.cascades[0] = pbr_shadow_cascade{ aSceneCentre, aSceneRadius };
@@ -242,7 +242,7 @@ namespace neogfx::game
                 auto const fraction = static_cast<scalar>(cascade + 1u) / PbrShadowCascades;
                 auto const logarithmic = first * std::pow(farthest / first, fraction);
                 auto const uniform = nearest + (farthest - nearest) * fraction;
-                auto const sliceFar = (logarithmic + uniform) / 2.0;
+                auto const sliceFar = logarithmic + (uniform - logarithmic) * aUniformity;
                 result.cascades[cascade] = slice(sliceNear, sliceFar);
                 sliceNear = sliceFar;
             }
@@ -663,6 +663,17 @@ namespace neogfx::game
     void scene_graph_canvas::set_shadow_distance(scalar aDistance)
     {
         iShadowDistance = std::max(aDistance, 1e-6);
+        update();
+    }
+
+    scalar scene_graph_canvas::shadow_cascade_uniformity() const
+    {
+        return iShadowCascadeUniformity;
+    }
+
+    void scene_graph_canvas::set_shadow_cascade_uniformity(scalar aUniformity)
+    {
+        iShadowCascadeUniformity = std::clamp(aUniformity, 0.0, 1.0);
         update();
     }
 
@@ -1422,7 +1433,8 @@ namespace neogfx::game
         }
         if (iLighting && iLightingModel == scene_lighting::PhysicallyBased && iShadows && iBounds)
             service<i_rendering_engine>().default_shader_program().pbr_shader().set_pbr_shadows(
-                shadow_bounds(centre, radius * 1.1 /* (room for animation) */, cameraWorld, projection, iShadowAlgorithm, iShadowDistance));
+                shadow_bounds(centre, radius * 1.1 /* (room for animation) */, cameraWorld, projection, iShadowAlgorithm, iShadowDistance, 
+                    iShadowCascadeUniformity));
         if (iEnvironmentBackground)
             service<i_rendering_engine>().default_shader_program().pbr_shader().set_background(
                 pbr_background{ *iEnvironmentBackground, iEnvironmentBackgroundBlur, inverse(projection * inverse(cameraWorld)) });

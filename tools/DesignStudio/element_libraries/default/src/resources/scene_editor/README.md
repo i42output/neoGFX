@@ -12,6 +12,7 @@ resources are themable (see `neogfx::image`).
 | `snap.svg` | Snap | teal (#80CBC4) |
 | `grid.svg` | Show the grid | green (#A5D6A7) |
 | `orbit.svg`, `fly.svg` | The camera's mode (orbit or fly; the button shows the current one) | light blue (#81D4FA) |
+| `shadows_cascaded.svg`, `shadows_camera.svg`, `shadows_scene.svg`, `shadows_off.svg` | The shadows' algorithm (an upright block casting a shadow: in the camera's view, sliced (cascaded), or not; in the whole scene; struck through, without its shadow, for off; the button shows the current one) | deep purple (#B39DDB) |
 | `frame.svg` | Frame the selection | cyan (#80DEEA) |
 | `brush.svg` | Brush mode (a click in the view puts a brush) | orange (#FFCC80) |
 | `spawn_point.svg` | Add a spawn point | red (#EF9A9A) |

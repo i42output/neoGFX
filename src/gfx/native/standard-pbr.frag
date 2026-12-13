@@ -122,7 +122,9 @@ vec4 pbr_shadow_tile(int view)
     return vec4(float(quadrant % 2) * 0.5 + float(local % 4) * 0.125, float(quadrant / 2) * 0.5 + float(local / 4) * 0.125, 0.125, 0.125);
 }
 
-// the fraction of a shadow view's light reaching a position (3x3 percentage closer filtering)
+// the fraction of a shadow view's light reaching a position: 3x3 percentage closer filtering, each of the nine tests bilinear (of
+// the four texels around it, weighted by where it falls between their centres), so that a shadow's edge moves smoothly across a 
+// texel, not in steps of one (serrated); the nine's 4x4 texels each tested once, weighted by how much of the nine it is in
 float pbr_shadow(int view, vec3 position)
 {
     vec4 p = bShadowMatrices[uPbrShadowMatrixBase + uint(view)] * vec4(position, 1.0);
@@ -136,10 +138,16 @@ float pbr_shadow(int view, vec3 position)
     vec2 lo = tile.xy + vec2(texel * 0.5);
     vec2 hi = tile.xy + tile.zw - vec2(texel * 0.5);
     vec2 uv = tile.xy + p.xy * tile.zw;
+    // (the texel centre at or below and left of it, and how far past it it is)
+    vec2 at = uv * PBR_SHADOW_ATLAS_SIZE - 0.5;
+    vec2 base = floor(at);
+    vec2 f = at - base;
+    vec4 wx = vec4(1.0 - f.x, 1.0, 1.0, f.x);
+    vec4 wy = vec4(1.0 - f.y, 1.0, 1.0, f.y);
     float lit = 0.0;
-    for (int y = -1; y <= 1; ++y)
-        for (int x = -1; x <= 1; ++x)
-            lit += p.z <= textureLod(uPbrShadowAtlas, clamp(uv + vec2(x, y) * texel, lo, hi), 0.0).r ? 1.0 : 0.0;
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 4; ++x)
+            lit += wx[x] * wy[y] * (p.z <= textureLod(uPbrShadowAtlas, clamp((base + vec2(float(x) - 0.5, float(y) - 0.5)) * texel, lo, hi), 0.0).r ? 1.0 : 0.0);
     return lit / 9.0;
 }
 

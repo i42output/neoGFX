@@ -89,6 +89,10 @@
         file: resources/scene_editor/grid.svg?themable=true
         file: resources/scene_editor/fly.svg?themable=true
         file: resources/scene_editor/orbit.svg?themable=true
+        file: resources/scene_editor/shadows_cascaded.svg?themable=true
+        file: resources/scene_editor/shadows_camera.svg?themable=true
+        file: resources/scene_editor/shadows_scene.svg?themable=true
+        file: resources/scene_editor/shadows_off.svg?themable=true
         file: resources/scene_editor/frame.svg?themable=true
         file: resources/scene_editor/brush.svg?themable=true
         file: resources/scene_editor/paint.svg?themable=true

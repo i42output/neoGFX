@@ -548,6 +548,8 @@ namespace neogfx::DesignStudio
             set_lighting_model(scene_lighting::PhysicallyBased);
             set_shadows(true);
             set_shadow_algorithm(game::scene_shadow_algorithm::Cascaded);
+            // (the camera usually looks at the scene from a distance: its cascades spaced for that, see shadow_cascade_uniformity)
+            set_shadow_cascade_uniformity(0.5);
             set_environment_background(pbr_background_source::Prefiltered);
             // reversed float depth: the precision for the editor's near plane and distant views (and the grid over the ground)
             service<i_rendering_engine>().set_scene_depth(scene_depth::Reversed);
@@ -2092,6 +2094,7 @@ namespace neogfx::DesignStudio
             iScaleTool{ "Scale"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/scale.svg" },
             iSnap{ "Snap"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/snap.svg" },
             iShowGrid{ "Grid"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/grid.svg" },
+            iShadows{ "Shadows"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/shadows_cascaded.svg" },
             iCameraMode{ "Orbit"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/orbit.svg" },
             iFrame{ "Frame"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/frame.svg" },
             iResetPlayer{ "Reset player"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/spawn_point.svg" },
@@ -3681,11 +3684,39 @@ namespace neogfx::DesignStudio
             iViewport.set_grid(grid());
             iViewport.update();
         }
+        // the cascaded shadows' spacing (see scene_graph_canvas::shadow_cascade_uniformity): the scene's (its "editor" component's 
+        // "shadow_cascade_uniformity", 0 (logarithmic) to 1 (uniform)), if it has one, else 0.5 (for a camera looking at a scene 
+        // from a distance; a scene kilometres across may want less, its nearest shadows being coarser the more)
+        void update_shadows()
+        {
+            scalar uniformity = 0.5;
+            if (auto const editor = editor_component())
+                if (auto const sceneUniformity = editor->number("shadow_cascade_uniformity", std::numeric_limits<double>::quiet_NaN()); std::isfinite(sceneUniformity))
+                    uniformity = std::clamp(sceneUniformity, 0.0, 1.0);
+            iViewport.set_shadow_cascade_uniformity(uniformity);
+        }
+        // the shadows button: showing the shadows' algorithm (or off) and what a click changes them to
+        void update_shadows_button()
+        {
+            auto const algorithm = iViewport.shadow_algorithm();
+            bool const on = iViewport.shadows();
+            iShadows.set_image(string{ !on ? ":/neogfx/DesignStudio/default_nel/resources/scene_editor/shadows_off.svg" :
+                algorithm == game::scene_shadow_algorithm::Cascaded ? ":/neogfx/DesignStudio/default_nel/resources/scene_editor/shadows_cascaded.svg" :
+                algorithm == game::scene_shadow_algorithm::Camera ? ":/neogfx/DesignStudio/default_nel/resources/scene_editor/shadows_camera.svg" :
+                ":/neogfx/DesignStudio/default_nel/resources/scene_editor/shadows_scene.svg" });
+            iShadows.set_tool_tip_text(!on ? "Shadows off (click for cascaded shadows)"_t :
+                algorithm == game::scene_shadow_algorithm::Cascaded ? 
+                    "Cascaded shadows: shadow maps over slices of the view, the finest nearest the camera (click for camera shadows)"_t :
+                algorithm == game::scene_shadow_algorithm::Camera ? 
+                    "Camera shadows: one shadow map following the camera (click for scene shadows)"_t :
+                "Scene shadows: one shadow map covering the whole scene (click for no shadows)"_t);
+        }
         // the scene's "editor" component (on its first root node): the camera and grid to start with
         void apply_editor_component()
         {
             auto const editor = editor_component();
             update_grid();
+            update_shadows();
             if (editor && editor->text("camera") == "fly")
             {
                 // at eye height at the scene's first spawn point, if it has one, else at the edge of the scene looking in
@@ -3802,6 +3833,7 @@ namespace neogfx::DesignStudio
             iToolbar.add_action(iScaleTool);
             iToolbar.add_action(iSnap);
             iToolbar.add_action(iShowGrid);
+            iToolbar.add_action(iShadows);
             iToolbar.add_separator();
             iToolbar.add_action(iCameraMode);
             iToolbar.add_action(iFrame);
@@ -3837,6 +3869,24 @@ namespace neogfx::DesignStudio
             iChooseTool = choose;
             iSink += iSnap.triggered([this]() { iViewport.update(); });
             iSink += iShowGrid.triggered([this]() { iViewport.show_grid(iShowGrid.is_checked()); });
+            iSink += iShadows.triggered([this]()
+            {
+                // (cascaded, camera, scene, off, and round again)
+                if (!iViewport.shadows())
+                {
+                    iViewport.set_shadows(true);
+                    iViewport.set_shadow_algorithm(game::scene_shadow_algorithm::Cascaded);
+                }
+                else if (iViewport.shadow_algorithm() == game::scene_shadow_algorithm::Cascaded)
+                    iViewport.set_shadow_algorithm(game::scene_shadow_algorithm::Camera);
+                else if (iViewport.shadow_algorithm() == game::scene_shadow_algorithm::Camera)
+                    iViewport.set_shadow_algorithm(game::scene_shadow_algorithm::Scene);
+                else
+                    iViewport.set_shadows(false);
+                update_shadows_button();
+                iViewport.update();
+            });
+            update_shadows_button();
             iSink += iCameraMode.triggered([this]()
             {
                 // (fly, and back to the perspective's camera (orbit if it has none): 1PV, 3PV, isometric or orbit)
@@ -5748,8 +5798,9 @@ namespace neogfx::DesignStudio
             // (structural: a component may refer to a model (see update_display))
             end_change(true);
             status_bar().set_message("Game components applied"_t);
-            // (the scene's "editor" component's grid, if that was changed)
+            // (the scene's "editor" component's grid and shadows, if they were changed)
             update_grid();
+            update_shadows();
             iViewport.update();
         }
         static std::string pretty_json(std::string const& aJson)
@@ -6934,6 +6985,7 @@ namespace neogfx::DesignStudio
         neogfx::action iScaleTool;
         neogfx::action iSnap;
         neogfx::action iShowGrid;
+        neogfx::action iShadows;      ///< (shows the shadows' algorithm (or off); switches to the next: see update_shadows_button)
         neogfx::action iCameraMode;   ///< (shows the camera's mode, orbit or fly; switches to the other)
         neogfx::action iFrame;
         neogfx::action iResetPlayer;  ///< (1PV and 3PV: the player put back where it starts (see reset_player))

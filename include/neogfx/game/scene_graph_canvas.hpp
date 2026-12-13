@@ -155,6 +155,13 @@ namespace neogfx::game
         // how far (from the camera) the Camera shadow algorithm's shadow map covers (100 by default)
         scalar shadow_distance() const;
         void set_shadow_distance(scalar aDistance);
+        // how the Cascaded shadow algorithm's slices of the camera's view are spaced: 0 (the default) logarithmically, the finest 
+        // nearest the camera (for a camera near what it looks at, e.g. a game's); 1 uniformly; between, a blend (e.g. 0.5 for a 
+        // camera looking at a scene from a distance, e.g. an editor's, which logarithmic spacing would leave in the coarsest, 
+        // the finest covering the space in front of the camera); n.b. the larger the scene, the coarser a uniform part makes 
+        // the nearest
+        scalar shadow_cascade_uniformity() const;
+        void set_shadow_cascade_uniformity(scalar aUniformity);
         // the environment (see i_pbr_shader::set_environment) drawn as the background (3D, in place of the background colour):
         // from the prefiltered environment texture or the background texture (see i_pbr_shader::set_background_texture), blurred
         // from 0 (sharp) to 1; std::nullopt (the default) for none
@@ -264,6 +271,7 @@ namespace neogfx::game
         bool iShadows = false;
         scene_shadow_algorithm iShadowAlgorithm = scene_shadow_algorithm::Scene;
         scalar iShadowDistance = 100.0;
+        scalar iShadowCascadeUniformity = 0.0;
         std::optional<pbr_background_source> iEnvironmentBackground;
         scalar iEnvironmentBackgroundBlur = 0.0;
         scalar iGlowExtent = 0.25;
