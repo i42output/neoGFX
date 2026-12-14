@@ -22,8 +22,10 @@
 #include <neogfx/neogfx.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <deque>
 #include <vector>
+#include <boost/unordered/unordered_flat_map.hpp>
 
 #include <neogfx/hid/hid_device.hpp>
 #include <neogfx/hid/i_keyboard.hpp>
@@ -63,6 +65,13 @@ namespace neogfx
     public:
         keyboard(const i_string& aName = string{ "Generic Keyboard" });
     public:
+        bool is_key_pressed(scan_code_e aScanCode) const final;
+        key_modifier modifiers() const final;
+    protected:
+        // the device's own key state (is_key_pressed() and modifiers() add simulated keys/modifiers and cache the result)
+        virtual bool do_is_key_pressed(scan_code_e aScanCode) const = 0;
+        virtual key_modifier do_modifiers() const = 0;
+    public:
         key_modifier event_modifiers() const override;
         void set_event_modifiers(key_modifier aModifiers) override;
         void clear_event_modifiers() override;
@@ -100,5 +109,11 @@ namespace neogfx
         std::optional<key_modifier> iEventModifiers;
         key_modifier iSimulatedModifiers = key_modifier::None;
         std::vector<scan_code_e> iSimulatedKeys;
+        // is_key_pressed() and modifiers() results (the native key state can be a system call): cleared on any keyboard event and after 20 ms
+        static constexpr std::chrono::milliseconds KeyStateCacheLifetime{ 20 };
+        mutable boost::unordered_flat_map<scan_code_e, bool> iKeyPressedCache;
+        mutable std::chrono::steady_clock::time_point iKeyPressedCacheTime;
+        mutable std::optional<key_modifier> iModifiersCache;
+        mutable std::chrono::steady_clock::time_point iModifiersCacheTime;
     };
 }

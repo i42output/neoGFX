@@ -110,8 +110,37 @@ namespace neogfx
         return modifiers();
     }
 
+    bool keyboard::is_key_pressed(scan_code_e aScanCode) const
+    {
+        if (is_simulated_key_pressed(aScanCode))
+            return true;
+        auto const now = std::chrono::steady_clock::now();
+        if (!iKeyPressedCache.empty() && now - iKeyPressedCacheTime >= KeyStateCacheLifetime)
+            iKeyPressedCache.clear();
+        if (iKeyPressedCache.empty())
+            iKeyPressedCacheTime = now;
+        auto existing = iKeyPressedCache.find(aScanCode);
+        if (existing == iKeyPressedCache.end())
+            existing = iKeyPressedCache.emplace(aScanCode, do_is_key_pressed(aScanCode)).first;
+        return existing->second;
+    }
+
+    key_modifier keyboard::modifiers() const
+    {
+        auto const now = std::chrono::steady_clock::now();
+        if (iModifiersCache == std::nullopt || now - iModifiersCacheTime >= KeyStateCacheLifetime)
+        {
+            iModifiersCache = do_modifiers();
+            iModifiersCacheTime = now;
+        }
+        return static_cast<key_modifier>(*iModifiersCache | simulated_modifiers());
+    }
+
     void keyboard::set_event_modifiers(key_modifier aModifiers)
     {
+        // n.b. called for every keyboard event (see native_window::handle_event)
+        iKeyPressedCache.clear();
+        iModifiersCache = std::nullopt;
         iEventModifiers = aModifiers;
     }
 

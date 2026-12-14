@@ -161,7 +161,7 @@ namespace neogfx
         // as on Windows, mnemonics are shown while Alt is held, and in menus that are being used with the keyboard
         bool const altHeld = service<i_keyboard>().is_key_pressed(ScanCode_LALT) && has_root() && root().is_active();
         auto const menuItemWidget = (has_parent() && parent().object_type() == object_type::MenuItem) ? 
-            dynamic_cast<i_menu_item_widget const*>(&parent()) : nullptr;
+            static_cast<i_menu_item_widget const*>(&parent()) : nullptr;
         bool const showMnemonics = (menuItemWidget != nullptr ?
             menuItemWidget->menu().showing_mnemonics() || (menuItemWidget->menu().type() == menu_type::MenuBar && altHeld) : altHeld);
         scoped_mnemonics sm{ aGc, showMnemonics };
@@ -743,4 +743,4 @@ namespace neogfx
         iGlyphText = std::monostate{};
         iCacheTexture = std::nullopt;
     }
-}
+}

@@ -56,9 +56,16 @@ namespace neogfx
     scoped_units_context::~scoped_units_context() noexcept(false)
     {
         restore_saved_context();
-        auto existing = std::find_if(scopes_for_this_thread().begin(), scopes_for_this_thread().end(), [&](auto const& e) { return e == this; });
-        if (existing != scopes_for_this_thread().end())
-            scopes_for_this_thread().erase(existing);
+        auto& scopes = scopes_for_this_thread();
+        // n.b. scopes nest, so this is (almost always) the innermost
+        if (!scopes.empty() && scopes.back() == this)
+        {
+            scopes.pop_back();
+            return;
+        }
+        auto existing = std::find_if(scopes.begin(), scopes.end(), [&](auto const& e) { return e == this; });
+        if (existing != scopes.end())
+            scopes.erase(existing);
         else // scoped_units_context instances must be on the stack of the associated thread (i.e. not heap allocated)
             throw std::logic_error("neogfx::scoped_units_context::~scoped_units_context: wrong thread");
     }

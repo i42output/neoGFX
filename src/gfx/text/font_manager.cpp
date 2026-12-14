@@ -1106,9 +1106,11 @@ namespace neogfx
 
     i_optional<font_info> const& font_manager::default_system_font_info(system_font_role aRole) const
     {
-        if (iDefaultSystemFontInfo[aRole] == std::nullopt)
-            iDefaultSystemFontInfo[aRole] = detail::platform_specific::default_system_font_info(aRole);
-        return iDefaultSystemFontInfo[aRole];
+        // n.b. found or not (e.g. no Toolbar font on Windows): looked up once, as the lookup scans every font family
+        auto existing = iDefaultSystemFontInfo.find(aRole);
+        if (existing == iDefaultSystemFontInfo.end())
+            existing = iDefaultSystemFontInfo.emplace(aRole, detail::platform_specific::default_system_font_info(aRole)).first;
+        return existing->second;
     }
 
     const i_fallback_font_info& font_manager::default_fallback_font_info() const
