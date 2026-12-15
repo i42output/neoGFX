@@ -332,7 +332,7 @@ namespace neogfx
     template <typename Base>
     inline void basic_vulkan_shader_program<Base>::update_uniforms(const i_rendering_context& aContext)
     {
-        this->prepare_uniforms(aContext);
+        // n.b. the uniforms have just been prepared (see shader_program::instantiate: activate then update_uniforms)
 
         bool const updateAllUniforms = this->need_full_uniform_update();
 
@@ -361,8 +361,6 @@ namespace neogfx
                             auto* const storage = static_cast<std::uint8_t*>(uniform.storage());
                             if (storage == iScratch.data())
                                 continue;
-                            auto const member = layout.members.find(uniform.name().to_std_string());
-                            std::uint32_t const arrayStride = (member != layout.members.end() ? member->second.arrayStride : 0u);
                             std::visit([&](auto&& v)
                             {
                                 typedef std::decay_t<decltype(v)> data_type;
@@ -382,6 +380,9 @@ namespace neogfx
                                     std::is_same_v<maybe_abstract_t<shader_double_array>, data_type>)
                                 {
                                     // n.b. std140: the elements of an array are each aligned as a vec4
+                                    // (the member is looked up here, not for every uniform: the name makes a std::string)
+                                    auto const member = layout.members.find(uniform.name().to_std_string());
+                                    std::uint32_t const arrayStride = (member != layout.members.end() ? member->second.arrayStride : 0u);
                                     auto const elementSize = sizeof(v[0]);
                                     auto const stride = (arrayStride != 0u ? arrayStride : elementSize);
                                     auto const capacity = (member != layout.members.end() ? member->second.size : static_cast<std::uint32_t>(stride * v.size()));

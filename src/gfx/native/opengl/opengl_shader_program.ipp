@@ -321,7 +321,7 @@ namespace neogfx
     template <typename Base>
     inline void basic_opengl_shader_program<Base>::update_uniforms(const i_rendering_context& aContext)
     {
-        this->prepare_uniforms(aContext);
+        // n.b. the uniforms have just been prepared (see shader_program::instantiate: activate then update_uniforms)
 
         bool const updateAllUniforms = this->need_full_uniform_update();
 

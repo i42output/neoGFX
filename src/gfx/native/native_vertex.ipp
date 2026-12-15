@@ -55,103 +55,114 @@ namespace neogfx
             iVao.emplace();
         else
             iVao->bind();
-        iVertexPositionAttribArray.emplace(
-            false,
-            sizeof(vertex_type),
-            vertex_type::offset::xyz,
-            aShaderProgram,
-            standard_vertex_attribute_name(vertex_buffer_type::Vertices));
-        iVertexColorAttribArray.emplace(
-            false,
-            sizeof(vertex_type),
-            vertex_type::offset::rgba,
-            aShaderProgram,
-            standard_vertex_attribute_name(vertex_buffer_type::Color));
-        if (aShaderProgram.supports(vertex_buffer_type::UV))
-            iVertexTextureCoordAttribArray.emplace(
+        // the attribute arrays persist (in the vertex array) so only need setting up again for a different program, or for
+        // this one about to be relinked (see shader_program::make); a buffer that has grown is handled by buffer_grown
+        bool const setUpAttribArrays = iAttribArraysProgram != &aShaderProgram || aShaderProgram.dirty();
+        if (setUpAttribArrays)
+        {
+            iVertexPositionAttribArray.emplace(
                 false,
                 sizeof(vertex_type),
-                vertex_type::offset::st,
+                vertex_type::offset::xyz,
                 aShaderProgram,
-                standard_vertex_attribute_name(vertex_buffer_type::UV));
-        else
-            iVertexTextureCoordAttribArray = std::nullopt;
-        if (aShaderProgram.supports(vertex_buffer_type::Function0))
-            iVertexFunction0AttribArray.emplace(
+                standard_vertex_attribute_name(vertex_buffer_type::Vertices));
+            iVertexColorAttribArray.emplace(
                 false,
                 sizeof(vertex_type),
-                vertex_type::offset::xyzw,
+                vertex_type::offset::rgba,
                 aShaderProgram,
-                standard_vertex_attribute_name(vertex_buffer_type::Function0));
-        else
-            iVertexFunction0AttribArray = std::nullopt;
-        if (aShaderProgram.supports(vertex_buffer_type::Function1))
-            iVertexFunction1AttribArray.emplace(
-                false,
-                sizeof(vertex_type),
-                vertex_type::offset::abcd,
-                aShaderProgram,
-                standard_vertex_attribute_name(vertex_buffer_type::Function1));
-        else
-            iVertexFunction1AttribArray = std::nullopt;
-        if (aShaderProgram.supports(vertex_buffer_type::Function2))
-            iVertexFunction2AttribArray.emplace(
-                false,
-                sizeof(vertex_type),
-                vertex_type::offset::efgh,
-                aShaderProgram,
-                standard_vertex_attribute_name(vertex_buffer_type::Function2));
-        else
-            iVertexFunction2AttribArray = std::nullopt;
-        if (aShaderProgram.supports(vertex_buffer_type::Function3))
-            iVertexFunction3AttribArray.emplace(
-                false,
-                sizeof(vertex_type),
-                vertex_type::offset::ijkl,
-                aShaderProgram,
-                standard_vertex_attribute_name(vertex_buffer_type::Function3));
-        else
-            iVertexFunction3AttribArray = std::nullopt;
-        if (aShaderProgram.supports(vertex_buffer_type::Function4))
-            iVertexFunction4AttribArray.emplace(
-                false,
-                sizeof(vertex_type),
-                vertex_type::offset::mnop,
-                aShaderProgram,
-                standard_vertex_attribute_name(vertex_buffer_type::Function4));
-        else
-            iVertexFunction4AttribArray = std::nullopt;
-        if (aShaderProgram.supports(vertex_buffer_type::Function5))
-            iVertexFunction5AttribArray.emplace(
-                false,
-                sizeof(vertex_type),
-                vertex_type::offset::abcd2,
-                aShaderProgram,
-                standard_vertex_attribute_name(vertex_buffer_type::Function5));
-        else
-            iVertexFunction5AttribArray = std::nullopt;
-        if (aShaderProgram.supports(vertex_buffer_type::Function6))
-            iVertexFunction6AttribArray.emplace(
-                false,
-                sizeof(vertex_type),
-                vertex_type::offset::efgh2,
-                aShaderProgram,
-                standard_vertex_attribute_name(vertex_buffer_type::Function6));
-        else
-            iVertexFunction6AttribArray = std::nullopt;
-        if (aShaderProgram.supports(vertex_buffer_type::Debug))
-            iVertexDebugAttribArray.emplace(
-                false,
-                sizeof(vertex_type),
-                vertex_type::offset::debug,
-                aShaderProgram,
-                standard_vertex_attribute_name(vertex_buffer_type::Debug));
-        else
-            iVertexDebugAttribArray = std::nullopt;
+                standard_vertex_attribute_name(vertex_buffer_type::Color));
+            if (aShaderProgram.supports(vertex_buffer_type::UV))
+                iVertexTextureCoordAttribArray.emplace(
+                    false,
+                    sizeof(vertex_type),
+                    vertex_type::offset::st,
+                    aShaderProgram,
+                    standard_vertex_attribute_name(vertex_buffer_type::UV));
+            else
+                iVertexTextureCoordAttribArray = std::nullopt;
+            if (aShaderProgram.supports(vertex_buffer_type::Function0))
+                iVertexFunction0AttribArray.emplace(
+                    false,
+                    sizeof(vertex_type),
+                    vertex_type::offset::xyzw,
+                    aShaderProgram,
+                    standard_vertex_attribute_name(vertex_buffer_type::Function0));
+            else
+                iVertexFunction0AttribArray = std::nullopt;
+            if (aShaderProgram.supports(vertex_buffer_type::Function1))
+                iVertexFunction1AttribArray.emplace(
+                    false,
+                    sizeof(vertex_type),
+                    vertex_type::offset::abcd,
+                    aShaderProgram,
+                    standard_vertex_attribute_name(vertex_buffer_type::Function1));
+            else
+                iVertexFunction1AttribArray = std::nullopt;
+            if (aShaderProgram.supports(vertex_buffer_type::Function2))
+                iVertexFunction2AttribArray.emplace(
+                    false,
+                    sizeof(vertex_type),
+                    vertex_type::offset::efgh,
+                    aShaderProgram,
+                    standard_vertex_attribute_name(vertex_buffer_type::Function2));
+            else
+                iVertexFunction2AttribArray = std::nullopt;
+            if (aShaderProgram.supports(vertex_buffer_type::Function3))
+                iVertexFunction3AttribArray.emplace(
+                    false,
+                    sizeof(vertex_type),
+                    vertex_type::offset::ijkl,
+                    aShaderProgram,
+                    standard_vertex_attribute_name(vertex_buffer_type::Function3));
+            else
+                iVertexFunction3AttribArray = std::nullopt;
+            if (aShaderProgram.supports(vertex_buffer_type::Function4))
+                iVertexFunction4AttribArray.emplace(
+                    false,
+                    sizeof(vertex_type),
+                    vertex_type::offset::mnop,
+                    aShaderProgram,
+                    standard_vertex_attribute_name(vertex_buffer_type::Function4));
+            else
+                iVertexFunction4AttribArray = std::nullopt;
+            if (aShaderProgram.supports(vertex_buffer_type::Function5))
+                iVertexFunction5AttribArray.emplace(
+                    false,
+                    sizeof(vertex_type),
+                    vertex_type::offset::abcd2,
+                    aShaderProgram,
+                    standard_vertex_attribute_name(vertex_buffer_type::Function5));
+            else
+                iVertexFunction5AttribArray = std::nullopt;
+            if (aShaderProgram.supports(vertex_buffer_type::Function6))
+                iVertexFunction6AttribArray.emplace(
+                    false,
+                    sizeof(vertex_type),
+                    vertex_type::offset::efgh2,
+                    aShaderProgram,
+                    standard_vertex_attribute_name(vertex_buffer_type::Function6));
+            else
+                iVertexFunction6AttribArray = std::nullopt;
+            if (aShaderProgram.supports(vertex_buffer_type::Debug))
+                iVertexDebugAttribArray.emplace(
+                    false,
+                    sizeof(vertex_type),
+                    vertex_type::offset::debug,
+                    aShaderProgram,
+                    standard_vertex_attribute_name(vertex_buffer_type::Debug));
+            else
+                iVertexDebugAttribArray = std::nullopt;
+        }
         if (aShaderProgram.type() == shader_program_type::Standard)
             static_cast<i_standard_vertex_shader&>(aShaderProgram.vertex_shader()).set_transformation_matrix(iTransformation);
         vertex_buffer::attach_shader(aContext, aShaderProgram);
-        update_attrib_arrays();
+        if (setUpAttribArrays || iAttribArraysProgramHandle != aShaderProgram.handle())
+        {
+            update_attrib_arrays();
+            iAttribArraysProgram = &aShaderProgram;
+            iAttribArraysProgramHandle = aShaderProgram.handle();
+        }
     }
 
     template <typename V>

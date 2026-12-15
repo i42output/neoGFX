@@ -21,6 +21,7 @@
 
 #include <numeric>
 
+#include <neolib/core/scoped.hpp>
 #include <neolib/task/thread.hpp>
 
 #include <neogfx/app/i_app.hpp>
@@ -363,7 +364,8 @@ namespace neogfx
 
         ++iFrameCounter;
 
-        iRendering = true;
+        // (cleared below, before validating; the guard clears it should an exception escape)
+        neolib::scoped_flag renderingFlag{ iRendering };
         iLastFrameTime = now;
 
         surface_window().rendering()();
@@ -372,10 +374,13 @@ namespace neogfx
 
         do_render();
 
-        surface_window().native_window().display();
-
+        // painting has finished before the frame is displayed: displaying it can show and activate the window for the first
+        // time (see windows::window::display), and the events that sends are handled synchronously and can invalidate (e.g.
+        // the title bar's active state), which must neither throw update_while_painting nor be thrown away by validate()
         iRendering = false;
         validate();
+
+        surface_window().native_window().display();
 
         surface_window().rendering_finished()();
 

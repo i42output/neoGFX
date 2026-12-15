@@ -1467,7 +1467,9 @@ namespace neogfx
 
     VkPipeline vulkan_graphics_backend::pipeline(vulkan_program& aProgram, vulkan_vertex_input_layout const& aVertexInput)
     {
-        vulkan_pipeline_key key;
+        // (reused: a key made for each draw allocated (and freed) its vertex input's vectors; every member is assigned below)
+        thread_local vulkan_pipeline_key tKey;
+        auto& key = tKey;
         key.vertexInput = aVertexInput;
         key.colorFormat = (iColor != nullptr ? iColor->format : VK_FORMAT_UNDEFINED);
         key.depthStencilFormat = (iDepthStencil != nullptr ? iDepthStencil->format : VK_FORMAT_UNDEFINED);

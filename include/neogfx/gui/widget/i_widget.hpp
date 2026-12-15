@@ -82,6 +82,7 @@ namespace neogfx
         struct no_children : std::logic_error { no_children() : std::logic_error("neogfx::i_widget::no_children") {} };
         struct not_child : std::logic_error { not_child() : std::logic_error("neogfx::i_widget::not_child") {} };
         struct no_update_rect : std::logic_error { no_update_rect() : std::logic_error("neogfx::i_widget::no_update_rect") {} };
+        struct update_while_painting : std::logic_error { update_while_painting() : std::logic_error("neogfx::i_widget::update_while_painting") {} };
         struct widget_not_entered : std::logic_error { widget_not_entered() : std::logic_error("neogfx::i_widget::widget_not_entered") {} };
         struct widget_cannot_capture : std::logic_error { widget_cannot_capture() : std::logic_error("neogfx::i_widget::widget_cannot_capture") {} };
         struct widget_not_focused : std::logic_error { widget_not_focused() : std::logic_error("neogfx::i_widget::widget_not_focused") {} };

@@ -656,6 +656,9 @@ namespace neogfx
     template <typename T>
     void vulkan_texture<T>::bind(std::uint32_t aTextureUnit) const
     {
+        // already bound there (the backend's binding being what is drawn with): nothing to do
+        if (iBoundTextureUnit == aTextureUnit && backend().bound_texture(aTextureUnit) == iImage.get())
+            return;
         if (iBoundTextureUnit.has_value())
         {
             if (iBoundTextureUnit.value() == aTextureUnit)

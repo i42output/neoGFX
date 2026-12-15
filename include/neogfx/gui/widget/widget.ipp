@@ -30,6 +30,7 @@
 #include <neogfx/gui/layout/i_layout.hpp>
 #include <neogfx/hid/i_surface_manager.hpp>
 #include <neogfx/hid/i_surface_window.hpp>
+#include <neogfx/hid/i_native_surface.hpp>
 
 namespace neogfx
 {
@@ -1260,6 +1261,10 @@ namespace neogfx
 #endif // NEOGFX_DEBUG
         if (!can_update())
             return false;
+        // an area invalidated while the surface is being painted would be thrown away when the painting finishes (see
+        // native_surface::render)
+        if (surface().has_native_surface() && surface().native_surface().is_rendering())
+            throw update_while_painting();
         if (aUpdateRect.empty())
             return false;
         surface().invalidate_surface(to_window_coordinates(aUpdateRect));
@@ -1275,9 +1280,13 @@ namespace neogfx
     template <WidgetInterface Interface>
     inline rect widget<Interface>::update_rect() const
     {
-        if (!requires_update())
+        // (worked out once while rendering: see render_ex)
+        if (iUpdateRect != invalid)
+            return *iUpdateRect;
+        auto const nonClientRect = non_client_rect();
+        if (!surface().has_invalidated_areas() || !surface().is_area_invalid(nonClientRect))
             throw no_update_rect();
-        return to_client_coordinates(surface().invalid_area(non_client_rect()));
+        return to_client_coordinates(surface().invalid_area(nonClientRect));
     }
 
     template <WidgetInterface Interface>
@@ -1324,8 +1333,13 @@ namespace neogfx
 
         iDefaultNonClientClipRect = invalid;
         iDefaultClientClipRect = invalid;
+        iUpdateRect = invalid;
 
         const rect updateRect = update_rect();
+        // the same for each pass (render_non_client, render and render_non_client_after), so worked out once; n.b. an area
+        // invalidated while rendering (e.g. by the widget's own paint) is not added to it
+        iUpdateRect = updateRect;
+        neolib::scoped_cleanup forgetUpdateRect{ [&]() { iUpdateRect = invalid; } };
         const rect nonClientClipRect = default_clip_rect(true).intersection(updateRect);
 
 #ifdef NEOGFX_DEBUG
@@ -1968,13 +1982,15 @@ namespace neogfx
     template <WidgetInterface Interface>
     inline bool widget<Interface>::has_focus() const
     {
-        return widget::has_root() && widget::root().is_active() && widget::root().has_focused_widget() && &widget::root().focused_widget() == this;
+        // (whether the window is active is asked last: it can be a system call, and most widgets are not the focused one)
+        return widget::has_root() && widget::root().has_focused_widget() && &widget::root().focused_widget() == this && widget::root().is_active();
     }
 
     template <WidgetInterface Interface>
     inline bool widget<Interface>::child_has_focus() const
     {
-        return widget::has_root() && widget::root().is_active() && widget::root().has_focused_widget() && widget::root().focused_widget().is_descendent_of(*this);
+        // (whether the window is active is asked last: see has_focus)
+        return widget::has_root() && widget::root().has_focused_widget() && widget::root().focused_widget().is_descendent_of(*this) && widget::root().is_active();
     }
 
     template <WidgetInterface Interface>

@@ -74,6 +74,7 @@ namespace neogfx
         using typename base_type::no_children;
         using typename base_type::not_child;
         using typename base_type::no_update_rect;
+        using typename base_type::update_while_painting;
         using typename base_type::widget_not_entered;
         using typename base_type::widget_cannot_capture;
         using typename base_type::widget_not_focused;
@@ -404,6 +405,7 @@ namespace neogfx
         ref_ptr<i_layout> iLayout;
         mutable cache<rect> iDefaultNonClientClipRect;
         mutable cache<rect> iDefaultClientClipRect;
+        mutable cache<rect> iUpdateRect; // (see render_ex)
         optional_point iCapturePosition;
         std::int32_t iLayer;
         optional_view iView;

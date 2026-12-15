@@ -2368,21 +2368,47 @@ namespace neogfx
         if (drawGlyphCache.empty())
             return;
 
-        // the glyph effect filters use our current origin, so each sub-batch is drawn at its own origin
+        // the glyph effect filters (and their filter region), a gradient paper's bounding box and the adornments' lines use our
+        // current origin, so a sub-batch with any of these is drawn at its own origin; other glyphs carry their own origin in
+        // their meshes (see draw_meshes), so they are drawn together whatever their origins (one draw per stage, not per widget)
+        auto const uses_current_origin = [](draw_glyph const& aGlyph)
+            {
+                if (aGlyph.appearance != nullptr)
+                {
+                    auto const& appearance = *aGlyph.appearance;
+                    if (appearance.effect() || appearance.effect2() || appearance.being_filtered() ||
+                        (appearance.paper() && std::holds_alternative<gradient>(*appearance.paper())))
+                        return true;
+                }
+                auto const& glyphChar = *aGlyph.glyphChar;
+                return underline(glyphChar) || strike(glyphChar) || (aGlyph.showMnemonics && neogfx::mnemonic(glyphChar));
+            };
+
         auto const savedOrigin = iFastState.origin;
         auto restoreOrigin = [&]() { iFastState.origin = savedOrigin; };
         neolib::scoped_cleanup<decltype(restoreOrigin)> sco{ restoreOrigin };
 
         auto start = drawGlyphCache.begin();
+        bool runUsesOrigin = uses_current_origin(*start);
+        bool runMixesOrigins = false;
         for (auto next = std::next(start); next != drawGlyphCache.end(); ++next)
         {
-            if (start->origin != next->origin ||
+            bool const nextUsesOrigin = uses_current_origin(*next);
+            bool const otherOrigin = runMixesOrigins || start->origin != next->origin;
+            if ((otherOrigin && (runUsesOrigin || nextUsesOrigin)) ||
                 !graphics_operation::batchable(*start->glyphText, *next->glyphText, *start->glyphChar, *next->glyphChar) ||
                 !graphics_operation::batchable(*start->appearance, *next->appearance))
             {
                 iFastState.origin = start->origin;
                 draw_glyphs(&*start, &*next);
                 start = next;
+                runUsesOrigin = nextUsesOrigin;
+                runMixesOrigins = false;
+            }
+            else
+            {
+                runUsesOrigin = runUsesOrigin || nextUsesOrigin;
+                runMixesOrigins = otherOrigin;
             }
         }
         if (start != drawGlyphCache.end())

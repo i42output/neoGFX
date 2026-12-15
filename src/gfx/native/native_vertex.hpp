@@ -210,6 +210,9 @@ namespace neogfx
         native_buffer<vertex_type> iBuffer;
         optional_mat44 iTransformation;
         std::optional<native_vertex_array> iVao;
+        // the program (and its link) the attribute arrays were last set up for (see attach_shader)
+        i_shader_program const* iAttribArraysProgram = nullptr;
+        void* iAttribArraysProgramHandle = nullptr;
         std::optional<native_vertex_attrib_array<vertex_type, decltype(vertex_type::xyz)>> iVertexPositionAttribArray;
         std::optional<native_vertex_attrib_array<vertex_type, decltype(vertex_type::rgba)>> iVertexColorAttribArray;
         std::optional<native_vertex_attrib_array<vertex_type, decltype(vertex_type::st)>> iVertexTextureCoordAttribArray;
