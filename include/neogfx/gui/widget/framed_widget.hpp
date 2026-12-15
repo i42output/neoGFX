@@ -137,6 +137,7 @@ namespace neogfx
     public:
         dimension line_width() const;
         dimension effective_frame_width() const;
+        bool frame_filled() const; // the frame fills the inside of its rect with the background colour
     private:
         frame_style iStyle;
         dimension iLineWidth;

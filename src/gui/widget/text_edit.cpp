@@ -1644,6 +1644,12 @@ namespace neogfx
         return to_units(*this, su.saved_units(), result + padding_adjust());
     }
 
+    void text_edit::paint_non_client(i_graphics_context& aGc) const
+    {
+        neolib::scoped_flag paperAsBackground{ iPaperAsBackground };
+        framed_scrollable_widget::paint_non_client(aGc);
+    }
+
     void text_edit::paint(i_graphics_context& aGc) const
     {
 #ifdef NEOGFX_DEBUG
@@ -1662,8 +1668,10 @@ namespace neogfx
         }
 
         scoped_scissor scissor{ aGc, clipRect };
-        if (default_style().character().paper_color() != neolib::none)
-            aGc.fill_rect(client_rect(), to_brush(default_style().character().paper_color()));
+        auto const& paper = default_style().character().paper_color();
+        // a frame that fills has already filled with a paper colour (see palette_color): filling the client rect would cover a rounded frame's corners
+        if (paper != neolib::none && !(frame_filled() && std::holds_alternative<color>(paper)))
+            aGc.fill_rect(client_rect(), to_brush(paper));
 
         auto const top = vertical_scrollbar().position();
 
@@ -1725,6 +1733,9 @@ namespace neogfx
 
     color text_edit::palette_color(color_role aColorRole) const
     {
+        if (aColorRole == color_role::Background && iPaperAsBackground && 
+            std::holds_alternative<color>(default_style().character().paper_color()))
+            return std::get<color>(default_style().character().paper_color());
         if (has_palette_color(aColorRole))
             return framed_scrollable_widget::palette_color(aColorRole);
         if (aColorRole == color_role::Background)
@@ -2341,6 +2352,7 @@ namespace neogfx
 
     color text_edit::frame_color() const
     {
+        neolib::scoped_flag backgroundNotPaper{ iPaperAsBackground, false };
         if (has_frame_color())
             return framed_scrollable_widget::frame_color();
         else if (has_focus())

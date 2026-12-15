@@ -42,7 +42,7 @@ namespace neogfx
 
         const rect frameRect{ point{ 0.0, 0.0 }, base_type::as_widget().non_client_rect().extents() };
 
-        if (!has_frame_radius())
+        if (!has_frame_radius())    
             base_type::paint_non_client(aGc);
 
         // a maximized nested window fills its nest so has no frame
@@ -71,12 +71,10 @@ namespace neogfx
             [[fallthrough]];
         case frame_style::SolidFrame:
             {
-                bool const hasBackgroundColor = base_type::as_widget().has_background_color();
-                bool const backgroundIsTransparent = base_type::as_widget().background_is_transparent();
-                auto const fill = (iStyle != frame_style::WindowFrame && (hasBackgroundColor || !backgroundIsTransparent) ?
-                    brush{ base_type::as_widget().background_color().with_combined_alpha(
-                        base_type::as_widget().has_background_opacity() ?
-                            base_type::as_widget().background_opacity() : 1.0) } :
+                auto const fill = (frame_filled() ?
+                    brush{ self.background_color().with_combined_alpha(
+                        self.has_background_opacity() ?
+                            self.background_opacity() : 1.0) } :
                     brush{});
                 if (!has_frame_radius())
                     aGc.draw_rect(frameRect, pen{ frame_color(), effective_frame_width(), false }, fill);
@@ -161,6 +159,16 @@ namespace neogfx
     {
         iFrameRadius = aFrameRadius;
         base_type::as_widget().update(true);
+    }
+
+    template <Widget Base>
+    inline bool framed_widget<Base>::frame_filled() const
+    {
+        // a maximized nested window fills its nest so has no frame
+        auto const& self = base_type::as_widget();
+        if (self.is_root() && self.root().is_nested() && self.root().is_maximized())
+            return false;
+        return iStyle == frame_style::SolidFrame && (self.has_background_color() || !self.background_is_transparent());
     }
 
     template <Widget Base>

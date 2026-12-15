@@ -637,6 +637,7 @@ namespace neogfx
         size maximum_size(optional_size const& aAvailableSpace = optional_size{}) const override;
         neogfx::padding padding() const override;
     public:
+        void paint_non_client(i_graphics_context& aGc) const override;
         void paint(i_graphics_context& aGc) const override;
     public:
         color palette_color(color_role aColorRole) const override;
@@ -878,6 +879,7 @@ namespace neogfx
         basic_point<std::optional<dimension>> iCursorHint;
         widget_timer iAnimator;
         mutable bool iHasAnimations = false;
+        mutable bool iPaperAsBackground = false; // set while the frame is painted: background_color() is the paper colour
         std::unique_ptr<dragger> iDragger;
         std::unique_ptr<neogfx::context_menu> iMenu;
         std::uint32_t iSuppressTextChangedNotification;
