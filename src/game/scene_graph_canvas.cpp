@@ -715,8 +715,13 @@ namespace neogfx::game
                     aGc.flush();
                     target.set_logical_coordinate_system(system);
                 }
-                // animation is sampled now, as the frame is rendered, rather than when a timer happened to fire
-                Animating();
+                // animation is sampled now, as the frame is rendered, rather than when a timer happened to fire; what its handlers
+                // change (e.g. the camera view) is drawn in this frame (it is read by update_entities, below), so the updates they
+                // ask for (made while painting, which would throw update_while_painting) are not made (see update)
+                {
+                    neolib::scoped_flag animating{ iAnimating };
+                    Animating();
+                }
                 advance_animation();
                 update_entities();
             }
@@ -1486,6 +1491,13 @@ namespace neogfx::game
     {
         iCameraView = aView;
         update();
+    }
+
+    bool scene_graph_canvas::update(const rect& aUpdateRect)
+    {
+        if (iAnimating)
+            return false;
+        return canvas::update(aUpdateRect);
     }
 
     mat44 const& scene_graph_canvas::last_camera_world() const

@@ -202,6 +202,10 @@ namespace neogfx::game
         bool animation_paused() const;
         void set_animation_paused(bool aPaused);
     public:
+        using canvas::update;
+        // (an update asked for by an Animating handler, which is called as the frame is drawn, is not made: see init)
+        bool update(const rect& aUpdateRect) override;
+    public:
         bool mouse_wheel_scrolled(mouse_wheel aWheel, const point& aPosition, delta aDelta, key_modifier aKeyModifier) override;
         void mouse_button_clicked(mouse_button aButton, const point& aPosition, key_modifier aKeyModifier) override;
         void mouse_button_double_clicked(mouse_button aButton, const point& aPosition, key_modifier aKeyModifier) override;
@@ -300,6 +304,8 @@ namespace neogfx::game
         std::chrono::steady_clock::time_point iAnimationClock;
         scalar iAnimationTime = 0.0;
         bool iAnimationPaused = false;
+        // (Animating being triggered: see update)
+        bool iAnimating = false;
         sink iSink;
     };
 }
