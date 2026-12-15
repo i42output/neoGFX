@@ -359,6 +359,21 @@ namespace neogfx
         base_type::paint(aGc);
         if (presentation_model().updating())
             return;
+        // cell_rect needs the items' display rect, the cell spacing and the column widths for every part of every cell, and working
+        // them out each time (a header's total width sums every column's width and spacing, through units conversions) was most of
+        // painting's cost; none of them can change while painting, so they are worked out once
+        iPaintingItemDisplayRect = item_display_rect();
+        iPaintingCellSpacing = presentation_model().cell_spacing(*this);
+        iPaintingColumnWidths.clear();
+        for (std::uint32_t col = 0u; col < presentation_model().columns(); ++col)
+            iPaintingColumnWidths.push_back(column_width(col));
+        auto const endPainting = [&]()
+            {
+                iPaintingItemDisplayRect = std::nullopt;
+                iPaintingCellSpacing = std::nullopt;
+                iPaintingColumnWidths.clear();
+            };
+        neolib::scoped_cleanup<decltype(endPainting)> sc{ endPainting };
         auto first = first_visible_item(aGc);
         bool finished = false;
         rect clipRect = default_clip_rect().intersection(item_display_rect());
@@ -1476,15 +1491,28 @@ namespace neogfx
     rect item_view::cell_rect(item_presentation_model_index const& aItemIndex, cell_part aPart) const
     {
         graphics_context gc{ *this, graphics_context::type::Unattached };
-        switch(aPart)
+        return cell_rect(aItemIndex, gc, aPart);
+    }
+
+    rect item_view::cell_rect(item_presentation_model_index const& aItemIndex, i_graphics_context& aGc, cell_part aPart) const
+    {
+        // (the caller's graphics context is used throughout, rather than a new one made for each part: while painting, cell_rect
+        // is asked for every part of every cell)
+        switch (aPart)
         {
         case cell_part::Background:
         case cell_part::Base:
             {
-                size const cellSpacing = presentation_model().cell_spacing(*this);
+                // (while painting, worked out once: see paint)
+                size const cellSpacing = iPaintingCellSpacing ? *iPaintingCellSpacing : presentation_model().cell_spacing(*this);
+                rect const displayRect = iPaintingItemDisplayRect ? *iPaintingItemDisplayRect : item_display_rect();
+                auto const columnWidth = [&](std::uint32_t aColumn)
+                    {
+                        return aColumn < iPaintingColumnWidths.size() ? iPaintingColumnWidths[aColumn] : column_width(aColumn);
+                    };
                 coordinate y = presentation_model().item_position(aItemIndex, *this);
                 dimension const h = presentation_model().item_height(aItemIndex, *this);
-                coordinate const indent = presentation_model().indent(aItemIndex, gc);
+                coordinate const indent = presentation_model().indent(aItemIndex, aGc);
                 coordinate x = indent;
                 if (aPart == cell_part::Background && aItemIndex.column() == 0)
                     x = 0.0;
@@ -1500,7 +1528,7 @@ namespace neogfx
                     {
                         x -= horizontal_scrollbar().position();
                         y -= vertical_scrollbar().position();
-                        rect result{ point{x, y} + item_display_rect().top_left(), size{ column_width(col), h } };
+                        rect result{ point{x, y} + displayRect.top_left(), size{ columnWidth(col), h } };
                         switch (aPart)
                         {
                         case cell_part::Background:
@@ -1519,39 +1547,23 @@ namespace neogfx
                         {
                             // (the last column's cells extend to the right of the items' area if they don't reach it but aren't cut short 
                             // by it if they go beyond it (e.g. the column has been resized wider than the view, which is scrolled across it))
-                            result.cx = std::max(result.cx, item_display_rect().right() - result.x);
+                            result.cx = std::max(result.cx, displayRect.right() - result.x);
                             // (a row's background can extend to the right of the view even if its columns don't)
                             if (aPart == cell_part::Background && extend_row_background())
                                 result.cx = std::max(result.cx, client_rect(false).right() - result.x);
                         }
                         return result;
                     }
-                    x += column_width(col);
+                    x += columnWidth(col);
                 }
                 throw i_item_presentation_model::bad_index();
             }
-        default:
-            return cell_rect(aItemIndex, gc, aPart);
-        }
-    }
-        
-    rect item_view::cell_rect(item_presentation_model_index const& aItemIndex, i_graphics_context& aGc, cell_part aPart) const
-    {
-        switch (aPart)
-        {
-        case cell_part::Background:
-        case cell_part::Base:
-            {
-                auto cellRect = cell_rect(aItemIndex, aPart);
-                return cellRect;
-            }
-            break;
         case cell_part::CheckBox:
             {
                 auto const& cellCheckBoxSize = presentation_model().cell_check_box_size(aItemIndex, aGc);
                 if (!cellCheckBoxSize)
                     throw invalid_cell_part();
-                auto cellRect = cell_rect(aItemIndex);
+                auto cellRect = cell_rect(aItemIndex, aGc);
                 cellRect.indent(point{ presentation_model().cell_padding(*this).left, std::ceil((cellRect.cy - cellCheckBoxSize->cy) / 2.0) });
                 cellRect.extents() = *cellCheckBoxSize;
                 return cellRect;
@@ -1562,7 +1574,7 @@ namespace neogfx
                 auto const& cellTreeExpanderSize = presentation_model().cell_tree_expander_size(aItemIndex, aGc);
                 if (!cellTreeExpanderSize)
                     throw invalid_cell_part();
-                auto cellRect = cell_rect(aItemIndex);
+                auto cellRect = cell_rect(aItemIndex, aGc);
                 cellRect.indent(point{ presentation_model().cell_padding(*this).left, std::ceil((cellRect.cy - cellTreeExpanderSize->cy) / 2.0) });
                 cellRect.extents() = *cellTreeExpanderSize;
                 cellRect.x -= presentation_model().cell_tree_expander_size(aItemIndex, aGc)->cx;
@@ -1574,7 +1586,7 @@ namespace neogfx
                 auto const& cellImageSize = presentation_model().cell_image_size(aItemIndex);
                 if (!cellImageSize)
                     throw invalid_cell_part();
-                auto cellRect = cell_rect(aItemIndex);
+                auto cellRect = cell_rect(aItemIndex, aGc);
                 cellRect.indent(point{ presentation_model().cell_padding(*this).left, std::ceil((cellRect.cy - cellImageSize->cy) / 2.0) });
                 cellRect.extents() = *cellImageSize;
                 auto const& cellCheckBoxSize = presentation_model().cell_check_box_size(aItemIndex, aGc);
@@ -1585,7 +1597,7 @@ namespace neogfx
             break;
         case cell_part::Text:
             {
-                auto cellRect = cell_rect(aItemIndex);
+                auto cellRect = cell_rect(aItemIndex, aGc);
                 auto const& glyphText = presentation_model().cell_glyph_text(aItemIndex);
                 auto const textHeight = std::max(glyphText.extents().cy,
                     (presentation_model().cell_font(aItemIndex) == std::nullopt ? presentation_model().default_font() : *presentation_model().cell_font(aItemIndex)).height());
@@ -1602,7 +1614,7 @@ namespace neogfx
             break;
         case cell_part::Editor:
             {
-                auto cellRect = cell_rect(aItemIndex);
+                auto cellRect = cell_rect(aItemIndex, aGc);
                 auto const& cellCheckBoxSize = presentation_model().cell_check_box_size(aItemIndex, aGc);
                 if (cellCheckBoxSize)
                     cellRect.indent(point{ cellCheckBoxSize->cx + presentation_model().cell_spacing(aGc).cx, 0.0 });
@@ -1617,7 +1629,7 @@ namespace neogfx
                     // (no further right than the items' area or, if the column goes beyond it (e.g. resized wider than the view), the 
                     // column: as wide as the column)
                     cellRect.cx += presentation_model().cell_spacing(aGc).cx;
-                    auto const limit = std::max(item_display_rect().right(), cell_rect(aItemIndex).right());
+                    auto const limit = std::max(item_display_rect().right(), cell_rect(aItemIndex, aGc).right());
                     cellRect.cx = std::min(cellRect.cx, limit - cellRect.x);
                 }
                 return cellRect;

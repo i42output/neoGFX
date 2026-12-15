@@ -777,9 +777,9 @@ namespace neogfx
             return;
         }
         for (auto const& binding : texture_bindings().unbound)
-            if (static_cast<reserved_texture_unit>(binding.first()) > reserved_texture_unit::RESERVED_LAST)
+            if (static_cast<reserved_texture_unit>(binding.first) > reserved_texture_unit::RESERVED_LAST)
             {
-                bind(binding.first());
+                bind(binding.first);
                 return;
             }
         throw std::logic_error("neogfx::opengl_texture::bind: texture bindings pool exhausted");
@@ -795,12 +795,12 @@ namespace neogfx
                 auto existingPoolEntry = texture_bindings().bound.find(iBoundTextureUnit.value());
                 if (existingPoolEntry != texture_bindings().bound.end())
                 {
-                    if (existingPoolEntry->second() == this)
+                    if (existingPoolEntry->second == this)
                     {
                         do_bind(aTextureUnit);
                         return;
                     }
-                    existingPoolEntry->second()->unbind();
+                    existingPoolEntry->second->unbind();
                 }
             }
             else
@@ -839,7 +839,7 @@ namespace neogfx
         glCheck(glActiveTexture(GL_TEXTURE0 + iBoundTextureUnit.value()));
         glCheck(glBindTexture(to_gl_enum(sampling()), static_cast<GLuint>(iPreviouslyBoundTexture.value())));
         auto existingPoolEntry = texture_bindings().bound.find(iBoundTextureUnit.value());
-        if (existingPoolEntry != texture_bindings().bound.end() && existingPoolEntry->second() == this)
+        if (existingPoolEntry != texture_bindings().bound.end() && existingPoolEntry->second == this)
             texture_bindings().bound.erase(existingPoolEntry);
         texture_bindings().unbound.emplace(iBoundTextureUnit.value(), nullptr);
         iBoundTextureUnit = std::nullopt;

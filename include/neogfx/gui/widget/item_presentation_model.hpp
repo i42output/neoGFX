@@ -531,6 +531,18 @@ namespace neogfx
         {
             if (iCellSpacing == std::nullopt)
             {
+                // (the default is the same for the same units and pixel density, and is asked for for every part of every cell
+                // (e.g. by item_height), so it is kept rather than worked out (through several length conversions) each time)
+                auto const currentUnits = scoped_units::current_units();
+                std::optional<dimension> ppi;
+                if (attached())
+                {
+                    i_units_context const& attachmentContext = attachment();
+                    if (attachmentContext.device_metrics_available())
+                        ppi = attachmentContext.device_metrics().ppi();
+                }
+                if (ppi && iDefaultCellSpacing && iDefaultCellSpacing->units == currentUnits && iDefaultCellSpacing->ppi == *ppi)
+                    return iDefaultCellSpacing->spacing;
                 std::optional<scoped_units> su;
                 if (attached())
                     su.emplace(attachment(), scoped_units::current_units());
@@ -539,6 +551,8 @@ namespace neogfx
                     result.cx = from_px<dimension>(to_px<std::uint32_t>(result.cx) + 1u);
                 if (to_px<std::uint32_t>(result.cy) % 2u == 1u)
                     result.cy = from_px<dimension>(to_px<std::uint32_t>(result.cy) + 1u);
+                if (ppi)
+                    iDefaultCellSpacing = default_cell_spacing{ currentUnits, *ppi, result };
                 return result;
             }
             return units_converter(aUnitsContext).from_device_units(*iCellSpacing);
@@ -1522,6 +1536,13 @@ namespace neogfx
         bool iSortable;
         sink iItemModelSink;
         optional_size iCellSpacing;
+        struct default_cell_spacing
+        {
+            neogfx::units units;
+            dimension ppi;
+            size spacing;
+        };
+        mutable std::optional<default_cell_spacing> iDefaultCellSpacing;
         optional_padding iCellPadding;
         container_type iRows;
         mutable row_map_type iRowMap;

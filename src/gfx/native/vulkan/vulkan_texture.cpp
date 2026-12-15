@@ -645,9 +645,9 @@ namespace neogfx
             return;
         }
         for (auto const& binding : vulkan_texture_bindings().unbound)
-            if (static_cast<reserved_texture_unit>(binding.first()) > reserved_texture_unit::RESERVED_LAST)
+            if (static_cast<reserved_texture_unit>(binding.first) > reserved_texture_unit::RESERVED_LAST)
             {
-                bind(binding.first());
+                bind(binding.first);
                 return;
             }
         throw std::logic_error("neogfx::vulkan_texture::bind: texture bindings pool exhausted");
@@ -666,12 +666,12 @@ namespace neogfx
                 auto existingPoolEntry = vulkan_texture_bindings().bound.find(iBoundTextureUnit.value());
                 if (existingPoolEntry != vulkan_texture_bindings().bound.end())
                 {
-                    if (existingPoolEntry->second() == this)
+                    if (existingPoolEntry->second == this)
                     {
                         do_bind(aTextureUnit);
                         return;
                     }
-                    existingPoolEntry->second()->unbind();
+                    existingPoolEntry->second->unbind();
                 }
             }
             else
@@ -708,7 +708,7 @@ namespace neogfx
         if (vulkan_graphics_backend::instance() != nullptr)
             backend().bind_texture(iBoundTextureUnit.value(), iPreviouslyBoundTexture);
         auto existingPoolEntry = vulkan_texture_bindings().bound.find(iBoundTextureUnit.value());
-        if (existingPoolEntry != vulkan_texture_bindings().bound.end() && existingPoolEntry->second() == this)
+        if (existingPoolEntry != vulkan_texture_bindings().bound.end() && existingPoolEntry->second == this)
             vulkan_texture_bindings().bound.erase(existingPoolEntry);
         vulkan_texture_bindings().unbound.emplace(iBoundTextureUnit.value(), nullptr);
         iBoundTextureUnit = std::nullopt;

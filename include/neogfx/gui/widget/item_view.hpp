@@ -222,6 +222,10 @@ namespace neogfx
             }
         };
         mutable std::unordered_map<item_presentation_model_index, elided_cell_text, item_index_hash> iElidedCellText;
+        // (what cell_rect needs for every cell, worked out once while painting: see paint)
+        mutable std::optional<rect> iPaintingItemDisplayRect;
+        mutable std::optional<size> iPaintingCellSpacing;
+        mutable std::vector<dimension> iPaintingColumnWidths;
         ref_ptr<i_item_model> iModel;
         ref_ptr<i_item_presentation_model> iPresentationModel;
         ref_ptr<i_item_selection_model> iSelectionModel;

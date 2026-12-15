@@ -21,6 +21,8 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <unordered_map>
+
 #include <neogfx/core/geometrical.hpp>
 #include <neogfx/gfx/i_image.hpp>
 #include <neogfx/gfx/shader_array.hpp>
@@ -35,8 +37,8 @@ namespace neogfx
     // n.b. as opengl_texture (see texture_binding_pool)
     struct vulkan_texture_binding_pool
     {
-        neolib::unordered_flat_map<std::uint32_t, i_texture const *> unbound = { { 20u, nullptr }, { 21u, nullptr }, { 22u, nullptr }, { 23u, nullptr }, { 24u, nullptr }, { 25u, nullptr }, { 26u, nullptr }, { 27u, nullptr }, { 28u, nullptr }, { 29u, nullptr } };
-        neolib::unordered_flat_map<std::uint32_t, i_texture const *> bound;
+        std::unordered_map<std::uint32_t, i_texture const *> unbound = { { 20u, nullptr }, { 21u, nullptr }, { 22u, nullptr }, { 23u, nullptr }, { 24u, nullptr }, { 25u, nullptr }, { 26u, nullptr }, { 27u, nullptr }, { 28u, nullptr }, { 29u, nullptr } };
+        std::unordered_map<std::uint32_t, i_texture const *> bound;
     };
 
     inline vulkan_texture_binding_pool& vulkan_texture_bindings()
