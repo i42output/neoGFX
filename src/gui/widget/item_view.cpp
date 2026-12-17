@@ -47,6 +47,17 @@ namespace neogfx
         {
             return (aModel.cell_flags(aIndex) & item_cell_flags::EditableOnInputEvent) == item_cell_flags::EditableOnInputEvent;
         }
+
+        // the height of the row last asked for by cell_rect while an item view paints: every part of every cell of a row asks for it, 
+        // and working it out (every cell of the row, through units conversions) each time was most of cell_rect's cost (kept here 
+        // rather than in the view so that the view's header is unchanged)
+        struct painting_row_height
+        {
+            item_view const* view = nullptr;
+            std::uint32_t row = 0u;
+            dimension height = 0.0;
+        };
+        thread_local painting_row_height tPaintingRowHeight;
     }
 
     item_view::item_view(frame_style aFrameStyle, neogfx::scrollbar_style aScrollbarStyle) :
@@ -372,6 +383,8 @@ namespace neogfx
                 iPaintingItemDisplayRect = std::nullopt;
                 iPaintingCellSpacing = std::nullopt;
                 iPaintingColumnWidths.clear();
+                if (tPaintingRowHeight.view == this)
+                    tPaintingRowHeight = {};
             };
         neolib::scoped_cleanup<decltype(endPainting)> sc{ endPainting };
         auto first = first_visible_item(aGc);
@@ -1511,7 +1524,15 @@ namespace neogfx
                         return aColumn < iPaintingColumnWidths.size() ? iPaintingColumnWidths[aColumn] : column_width(aColumn);
                     };
                 coordinate y = presentation_model().item_position(aItemIndex, *this);
-                dimension const h = presentation_model().item_height(aItemIndex, *this);
+                dimension h;
+                if (iPaintingItemDisplayRect && tPaintingRowHeight.view == this && tPaintingRowHeight.row == aItemIndex.row())
+                    h = tPaintingRowHeight.height;
+                else
+                {
+                    h = presentation_model().item_height(aItemIndex, *this);
+                    if (iPaintingItemDisplayRect)
+                        tPaintingRowHeight = { this, static_cast<std::uint32_t>(aItemIndex.row()), h };
+                }
                 coordinate const indent = presentation_model().indent(aItemIndex, aGc);
                 coordinate x = indent;
                 if (aPart == cell_part::Background && aItemIndex.column() == 0)

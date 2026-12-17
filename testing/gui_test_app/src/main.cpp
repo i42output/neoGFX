@@ -404,34 +404,50 @@ int main(int argc, char* argv[])
         window.button7.clicked([&app]() { app.actionMute.toggle(); });
         window.button8.clicked([&app]() { if (app.actionContacts.is_enabled()) app.actionContacts.disable(); else app.actionContacts.enable(); });
         prng.seed(3);
-//        auto transitionPrng = prng;
-//        std::vector<ng::transition_id> transitions;
+        auto transitionPrng = prng;
+        std::vector<ng::transition_id> transitions;
+        std::vector<ng::push_button*> bouncingButtons;
         for (std::uint32_t i = 0; i < 10; ++i)
         {
             auto& button = window.layout3.emplace<ng::push_button>(std::string(1, 'A' + i));
             ng::color randomColor = ng::color{ prng(255), prng(255), prng(255) };
             button.set_base_color(randomColor);
             button.clicked([&, randomColor]() { window.textEdit.set_palette_color(ng::color_role::Background, randomColor.same_lightness_as(app.current_style().palette().color(ng::color_role::Background))); });
-//            transitions.push_back(ng::service<ng::i_animator>().add_transition(button.Position, ng::easing::OutBounce, transitionPrng.get(1.0, 2.0), false));
+            button.Position.set_transition(ng::service<ng::i_animator>(), ng::easing::OutBounce, transitionPrng.get(1.0, 2.0), false);
+            transitions.push_back(button.Position.transition().id());
+            bouncingButtons.push_back(&button);
         }
-//        ng::event<> startAnimation;
-//        startAnimation([&window, &transitions, &transitionPrng]()
-//        {
-//            for (auto t : transitions)
-//                ng::service<ng::i_animator>().transition(t).reset(true, true);
-//            for (auto i = 0u; i < window.layout3.count(); ++i)
-//            {
-//                auto& button = window.layout3.get_widget_at(i);
-//                auto finalPosition = button.position();
-//                button.set_position(ng::point{ finalPosition.x, finalPosition.y - transitionPrng.get(600.0, 800.0) }.ceil());
-//                button.set_position(finalPosition);
-//            }
-//        });
-//        window.mainWindow.Window([&startAnimation](const ng::window_event& aEvent)
-//        { 
-//            if (aEvent.type() == ng::window_event_type::Resized)
-//                startAnimation.async_trigger(); 
-//        });
+        ng::event<> startAnimation;
+        startAnimation([&bouncingButtons, &transitions, &transitionPrng]()
+        {
+            for (auto t : transitions)
+                ng::service<ng::i_animator>().transition(t).reset(true, true);
+            for (auto button : bouncingButtons)
+            {
+                // (set_position is public through the widget interface)
+                ng::i_widget& widget = *button;
+                ng::point finalPosition;
+                {
+                    // the high starting position is set without a transition so that the transition is from it to the final position
+                    // (suppressing also ends any transition in progress, at its end, which is the final position)
+                    ng::scoped_property_transition_suppression noTransition{ button->Position };
+                    finalPosition = widget.position();
+                    widget.set_position(ng::point{ finalPosition.x, finalPosition.y - transitionPrng.get(600.0, 800.0) }.ceil());
+                }
+                widget.set_position(finalPosition);
+            }
+        });
+        // the buttons bounce once resizing has stopped and layout has settled: a layout that moves a button during its bounce 
+        // restarts its transition from where it was last laid out, replacing the bounce with a small move
+        neolib::callback_timer bounceTimer{ app.thread(), [&startAnimation](neolib::callback_timer&)
+        {
+            startAnimation.trigger();
+        }, std::chrono::milliseconds{ 250 }, false };
+        window.mainWindow.Window([&bounceTimer](const ng::window_event& aEvent)
+        { 
+            if (aEvent.type() == ng::window_event_type::Resized)
+                bounceTimer.reset();
+        });
         auto showHideTabs = [&window]()
         {
             if (window.checkTriState.is_checked())

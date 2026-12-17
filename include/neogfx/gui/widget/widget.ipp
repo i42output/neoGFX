@@ -1241,7 +1241,8 @@ namespace neogfx
     template <WidgetInterface Interface>
     inline bool widget<Interface>::can_update() const
     {
-        return widget::has_root() && widget::root().has_native_surface() && !effectively_hidden() && !layout_items_in_progress();
+        return widget::has_root() && widget::root().has_native_surface() && 
+            !effectively_hidden() && !layout_items_in_progress() && !surface().native_surface().is_rendering();
     }
 
     template <WidgetInterface Interface>
@@ -1261,10 +1262,6 @@ namespace neogfx
 #endif // NEOGFX_DEBUG
         if (!can_update())
             return false;
-        // an area invalidated while the surface is being painted would be thrown away when the painting finishes (see
-        // native_surface::render)
-        if (surface().has_native_surface() && surface().native_surface().is_rendering())
-            throw update_while_painting();
         if (aUpdateRect.empty())
             return false;
         surface().invalidate_surface(to_window_coordinates(aUpdateRect));

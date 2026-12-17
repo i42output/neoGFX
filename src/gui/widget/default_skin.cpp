@@ -29,6 +29,38 @@
 
 namespace neogfx
 {
+    namespace
+    {
+        // a two colour gradient, kept for the colours most recently asked for: a button's face is such a gradient and making one 
+        // (a new object in the gradient manager) for every paint of every button was most of the cost of painting a button
+        gradient const& two_color_gradient(color const& aStart, color const& aEnd)
+        {
+            struct entry
+            {
+                color start;
+                color end;
+                gradient value;
+            };
+            std::size_t constexpr Capacity = 32u;
+            // (never destroyed: a gradient releases itself through the gradient manager, which may already be gone at exit)
+            static std::vector<entry>& sEntries = *new std::vector<entry>{};
+            static std::size_t sNext = 0u;
+            for (auto const& e : sEntries)
+                if (e.start == aStart && e.end == aEnd)
+                    return e.value;
+            if (sEntries.size() < Capacity)
+            {
+                sEntries.reserve(Capacity);
+                sEntries.push_back(entry{ aStart, aEnd, gradient{ aStart, aEnd } });
+                return sEntries.back().value;
+            }
+            auto& e = sEntries[sNext];
+            sNext = (sNext + 1u) % Capacity;
+            e = entry{ aStart, aEnd, gradient{ aStart, aEnd } };
+            return e.value;
+        }
+    }
+
     inline color default_border_color(i_widget const& aWidget)
     {
         auto const result = aWidget.container_background_color().mid(aWidget.palette_color(color_role::Base));
@@ -120,7 +152,7 @@ namespace neogfx
                 aAppearance.borderRadii.value().second,
                 outline,
                 !spotColor ? 
-                    brush{ gradient{ colorStart, colorEnd } } :
+                    brush{ two_color_gradient(colorStart, colorEnd) } :
                     brush{ faceColor });
         }
         else
@@ -143,19 +175,19 @@ namespace neogfx
                     aGc.draw_path(
                         outlinePath, 
                         outline,
-                        !spotColor ? brush{ gradient{ colorStart, colorEnd } } : brush{ faceColor });
+                        !spotColor ? brush{ two_color_gradient(colorStart, colorEnd) } : brush{ faceColor });
                 }
                 break;
             case push_button_style::Toolbar:
             case push_button_style::TitleBar:
                 if (!spotColor)
-                    aGc.fill_path(outlinePath, gradient{ colorStart.with_lightness(colorStart.to_hsl().lightness() + 0.1), colorEnd });
+                    aGc.fill_path(outlinePath, two_color_gradient(colorStart.with_lightness(colorStart.to_hsl().lightness() + 0.1), colorEnd));
                 else
                     aGc.fill_path(outlinePath, faceColor);
                 break;
             case push_button_style::ItemViewHeader:
                 if (!spotColor)
-                    aGc.fill_path(outlinePath, gradient{ colorStart, colorEnd });
+                    aGc.fill_path(outlinePath, two_color_gradient(colorStart, colorEnd));
                 else
                     aGc.fill_path(outlinePath, faceColor);
                 break;

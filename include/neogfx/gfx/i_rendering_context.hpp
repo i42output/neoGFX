@@ -88,6 +88,9 @@ namespace neogfx
 
     using render_batch = std::ranges::subrange<queue_batch_item const*>;
 
+    // whether two queue items can be drawn by the same batch
+    bool batchable(queue_batch_item const& aLeft, queue_batch_item const& aRight, bool aStencilBasedInvalidation);
+
     class i_rendering_context_filter
     {
     public:

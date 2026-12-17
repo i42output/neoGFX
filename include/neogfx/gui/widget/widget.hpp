@@ -74,7 +74,6 @@ namespace neogfx
         using typename base_type::no_children;
         using typename base_type::not_child;
         using typename base_type::no_update_rect;
-        using typename base_type::update_while_painting;
         using typename base_type::widget_not_entered;
         using typename base_type::widget_cannot_capture;
         using typename base_type::widget_not_focused;

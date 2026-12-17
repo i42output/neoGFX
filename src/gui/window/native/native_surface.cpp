@@ -376,7 +376,7 @@ namespace neogfx
 
         // painting has finished before the frame is displayed: displaying it can show and activate the window for the first
         // time (see windows::window::display), and the events that sends are handled synchronously and can invalidate (e.g.
-        // the title bar's active state), which must neither throw update_while_painting nor be thrown away by validate()
+        // the title bar's active state), which must not be refused (see widget::can_update) nor thrown away by validate()
         iRendering = false;
         validate();
 

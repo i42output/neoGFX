@@ -1537,6 +1537,9 @@ namespace neogfx
                         }
                         result = wndproc(hwnd, msg, wparam, lparam);
                         self.handle_event(window_event{ window_event_type::Resizing, self.surface_extents() }.with_external_cause(!self.iInMoveResizeCall));
+                        // the extents are updated here, ahead of WM_WINDOWPOSCHANGED, which so finds them unchanged and does not queue Resized: 
+                        // queue it here instead (or a window resized by dragging its frame is never Resized)
+                        self.push_event(window_event{ window_event_type::Resized, *self.iExtents }.with_external_cause(!self.iInMoveResizeCall));
                     }
                 }
                 break;

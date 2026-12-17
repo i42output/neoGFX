@@ -43,6 +43,13 @@ namespace neogfx
         std::optional<rendering_context_fast_state> lastFastState;
         std::optional<rendering_context_slow_state> lastSlowState;
 
+        // the transformations in force (see optimise_rendering_queue): while any is, where an operation draws is not known from its
+        // arguments and origin
+        bool transformSet = false;
+        std::uint32_t transformDepth = 0u;
+        bool viewportSet = false;
+        bool viewTransformationSet = false;
+
         rendering_context_fast_state const* intern_state(rendering_context_fast_state const& aFastState)
         {
             auto it = std::lower_bound(fastStateIndex.begin(), fastStateIndex.end(), aFastState,
@@ -141,8 +148,10 @@ namespace neogfx
 
             iOptimisedQueueExtant = true;
 
-            iRenderQueueContext.fastState.reserve(iQueue.size() + 1u);
-            iRenderQueueContext.fastStateIndex.reserve(iQueue.size() + 1u);
+            // (queue items point into these so they must not reallocate: a queue entry can add two fast states, its own and the same
+            // without its clip region (see optimise_rendering_queue))
+            iRenderQueueContext.fastState.reserve(iQueue.size() * 2u + 1u);
+            iRenderQueueContext.fastStateIndex.reserve(iQueue.size() * 2u + 1u);
             iRenderQueueContext.slowState.reserve(iQueue.size() + 1u);
             iRenderQueueContext.slowStateIndex.reserve(iQueue.size() + 1u);
 
@@ -158,6 +167,10 @@ namespace neogfx
                 iRenderQueueContext.clipRegionStack.clear();
                 iRenderQueueContext.lastFastState.reset();
                 iRenderQueueContext.lastSlowState.reset();
+                iRenderQueueContext.transformSet = false;
+                iRenderQueueContext.transformDepth = 0u;
+                iRenderQueueContext.viewportSet = false;
+                iRenderQueueContext.viewTransformationSet = false;
             }
 
             iRenderQueueContext.fastState.clear();

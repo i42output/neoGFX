@@ -535,23 +535,6 @@ namespace neogfx
             }
     }
 
-    inline bool batchable(queue_batch_item const& aLeft, queue_batch_item const& aRight, bool aStencilBasedInvalidation)
-    {
-        if (aLeft.fastState->clipRegion != aRight.fastState->clipRegion)
-        {
-            if (aLeft.fastState->clipRegion && aRight.fastState->clipRegion)
-            {
-                if (aLeft.fastState->clipRegion->intersects(*aRight.fastState->clipRegion))
-                    return false;
-                else if (!aStencilBasedInvalidation)
-                    return false;
-            }
-            else
-                return false;
-        }
-        return batchable(*aLeft, *aRight);
-    }
-
     void native_rendering_context::flush(graphics_operation::operation_type aOperationType)
     {
         if (iInFlush)
@@ -580,6 +563,74 @@ namespace neogfx
             enqueue(op);
 
         tail.clear();
+    }
+
+    namespace
+    {
+        // a path's vertices: the shape shader draws the path (whose points are in the shape SSBO) within the rectangle they cover; 
+        // the shader's shape (see draw_path) and any gradient must already be set
+        void add_path(native_rendering_context& aContext, native_triangle_renderer& aRenderer, const ssbo_range& aPath, path_shape aPathShape, 
+            const rect& aBoundingRect, const pen& aPen, const brush& aFill, scalar aOpacity)
+        {
+            switch (aPathShape)
+            {
+            case path_shape::Polygon:
+            {
+                auto boundingRect = aBoundingRect.inflated(aPen.width() * 2.0) + aContext.origin();
+                auto boundingRectVertices = rect_vertices<vec3f>(boundingRect, mesh_type::Triangles);
+                auto const function = to_function(aContext, aPen.color(), boundingRect);
+
+                for (auto const& v : boundingRectVertices)
+                    aRenderer.push_back({ v,
+                        std::holds_alternative<color>(aFill) ?
+                            static_variant_cast<color>(aFill).as<float>() :
+                            vec4f{ 0.0f, 0.0f, 0.0f, std::holds_alternative<std::monostate>(aFill) ? 0.0f : 1.0f },
+                        {},
+                        function,
+                        vec4u32{ aPath.first, aPath.last }.as<float>(),
+                        vec4{ aContext.origin().to_vec3() }.as<float>(),
+                        vec4{
+                            aPen.width() ? aPen.secondary_color().has_value() ? 2.0 : 1.0 : 0.0,
+                            !aContext.logical_operation_active() ?
+                                aPen.anti_aliased() ?
+                                    0.5 : 0.0 :
+                                0.0,
+                            aPen.secondary_width(),
+                            aPen.width() }.as<float>(),
+                        std::holds_alternative<color>(aPen.color()) ?
+                            static_variant_cast<color>(aPen.color()).as<float>() :
+                            vec4f{ 0.0f, 0.0f, 0.0f, std::holds_alternative<std::monostate>(aPen.color()) ? 0.0f : 1.0f },
+                        aPen.secondary_color().value_or(vec4{}).with_combined_alpha(aOpacity).as<float>() });
+            }
+            break;
+            case path_shape::LineStrip:
+            {
+                if (!aPen.width())
+                    break;
+                auto boundingRect = aBoundingRect.inflated(std::max(aPen.width(), 1.0)) + aContext.origin();
+                auto boundingRectVertices = rect_vertices<vec3f>(boundingRect, mesh_type::Triangles);
+                auto const function = to_function(aContext, aPen.color(), boundingRect);
+
+                for (auto const& v : boundingRectVertices)
+                    aRenderer.push_back({ v,
+                        std::holds_alternative<color>(aPen.color()) ?
+                            static_variant_cast<color>(aPen.color()).as<float>() :
+                            vec4f{ 0.0f, 0.0f, 0.0f, std::holds_alternative<std::monostate>(aPen.color()) ? 0.0f : 1.0f },
+                        {},
+                        function,
+                        vec4u32{ aPath.first, aPath.last }.as<float>(),
+                        vec4{ aContext.origin().to_vec3() }.as<float>(),
+                        vec4{
+                            0.0,
+                            !aContext.logical_operation_active() && aPen.anti_aliased() ? 0.5 : 0.0,
+                            0.0,
+                            aPen.width() }.as<float>() });
+            }
+            break;
+            default:
+                throw std::logic_error("native_rendering_context::draw_path: path shape not yet implemented");
+            }
+        }
     }
 
     void native_rendering_context::flush()
@@ -778,11 +829,42 @@ namespace neogfx
                 }
                 break;
             case graphics_operation::DrawPath:
-                for (auto op = opBatch.cbegin(); op != opBatch.cend(); ++op)
+                for (auto op = opBatch.cbegin(); op != opBatch.cend();)
                 {
-                    update_state(*op);
-                    auto const& args = static_variant_cast<const graphics_operation::draw_path&>(**op);
-                    draw_path(args.path, args.shape, args.boundingRect, args.pen, args.fill);
+                    // consecutive paths of the same shape without gradients (a gradient is shader state) are drawn together
+                    auto const together = [](graphics_operation::draw_path const& aPath)
+                        {
+                            return (aPath.shape == path_shape::Polygon || aPath.shape == path_shape::LineStrip) &&
+                                !std::holds_alternative<gradient>(aPath.fill) && !std::holds_alternative<gradient>(aPath.pen.color());
+                        };
+                    auto const& first = static_variant_cast<const graphics_operation::draw_path&>(**op);
+                    auto next = std::next(op);
+                    if (together(first))
+                        while (next != opBatch.cend() &&
+                            together(static_variant_cast<const graphics_operation::draw_path&>(**next)) &&
+                            static_variant_cast<const graphics_operation::draw_path&>(**next).shape == first.shape)
+                            ++next;
+                    if (std::next(op) == next)
+                    {
+                        update_state(*op);
+                        draw_path(first.path, first.shape, first.boundingRect, first.pen, first.fill);
+                    }
+                    else
+                    {
+                        update_state(*op);
+                        use_shader_program usp{ *this, rendering_engine().default_shader_program(), iFastState.opacity };
+                        neolib::scoped_flag snap{ iSnapToPixelUsesOffset, false };
+                        rendering_engine().default_shader_program().shape_shader().set_shape(
+                            first.shape == path_shape::Polygon ? shader_shape::Polygon : shader_shape::LineStrip);
+                        native_triangle_renderer triangleRenderer{ as_vertex_provider<>(*this), *this, static_cast<std::size_t>(2u * 3u * (next - op)) };
+                        for (auto path = op; path != next; ++path)
+                        {
+                            update_state(*path);
+                            auto const& args = static_variant_cast<const graphics_operation::draw_path&>(**path);
+                            add_path(*this, triangleRenderer, args.path, args.shape, args.boundingRect, args.pen, args.fill, iFastState.opacity);
+                        }
+                    }
+                    op = next;
                 }
                 break;
             case graphics_operation::DrawShape:
@@ -800,12 +882,48 @@ namespace neogfx
                 draw_glyphs(opBatch);
                 break;
             case graphics_operation::DrawMesh:
-                // todo: use draw_meshes
-                for (auto op = opBatch.cbegin(); op != opBatch.cend(); ++op)
+                for (auto op = opBatch.cbegin(); op != opBatch.cend();)
                 {
-                    update_state(*op);
-                    auto const& args = static_variant_cast<const graphics_operation::draw_mesh&>(**op);
-                    draw_mesh(args.mesh, args.material, args.transformation, args.filter);
+                    // consecutive meshes with the same transformation and without a filter are drawn together (see draw_meshes)
+                    auto const& first = static_variant_cast<const graphics_operation::draw_mesh&>(**op);
+                    auto next = std::next(op);
+                    if (!first.filter)
+                        while (next != opBatch.cend() &&
+                            !static_variant_cast<const graphics_operation::draw_mesh&>(**next).filter &&
+                            static_variant_cast<const graphics_operation::draw_mesh&>(**next).transformation == first.transformation)
+                            ++next;
+                    if (std::next(op) == next)
+                    {
+                        update_state(*op);
+                        draw_mesh(first.mesh, first.material, first.transformation, first.filter);
+                    }
+                    else
+                    {
+                        thread_local std::vector<game::mesh_filter> tMeshFilters;
+                        thread_local std::vector<game::mesh_renderer> tMeshRenderers;
+                        thread_local std::vector<mesh_drawable> tMeshDrawables;
+                        tMeshFilters.clear();
+                        tMeshRenderers.clear();
+                        tMeshDrawables.clear();
+                        for (auto mesh = op; mesh != next; ++mesh)
+                        {
+                            auto const& args = static_variant_cast<const graphics_operation::draw_mesh&>(**mesh);
+                            tMeshFilters.push_back(game::mesh_filter{ { args.mesh }, {}, {} });
+                            tMeshRenderers.push_back(game::mesh_renderer{ args.material, {}, true, 0, true, {} });
+                        }
+                        // (the drawables point into the filters and renderers so are made once those are complete; each has its 
+                        // own origin)
+                        for (auto mesh = op; mesh != next; ++mesh)
+                        {
+                            update_state(*mesh);
+                            auto const index = static_cast<std::size_t>(mesh - op);
+                            tMeshDrawables.emplace_back(origin(), tMeshFilters[index], tMeshRenderers[index]);
+                        }
+                        optional_ecs_render_lock ignore;
+                        draw_meshes(ignore, as_vertex_provider<>(*this), tMeshRenderers.front().layer, 
+                            tMeshDrawables.data(), tMeshDrawables.data() + tMeshDrawables.size(), first.transformation);
+                    }
+                    op = next;
                 }
                 break;
             }
@@ -859,8 +977,13 @@ namespace neogfx
     {
         if (iFastState.generation != aQbi.fastState->generation)
         {
+            // the origin is not device state (it is added to the vertices) so a change of origin alone (e.g. between the items of a 
+            // batch drawn by different widgets) needs nothing reapplied
+            bool const originOnly = iFastState.clipRegion == aQbi.fastState->clipRegion &&
+                iFastState.scissorCounter == aQbi.fastState->scissorCounter && iFastState.opacity == aQbi.fastState->opacity;
             iFastState = *aQbi.fastState;
-            invalidate_fast_state();
+            if (!originOnly)
+                invalidate_fast_state();
         }
 
         if (iSlowState.generation != aQbi.slowState->generation)
@@ -1955,83 +2078,26 @@ namespace neogfx
         switch (aPathShape)
         {
         case path_shape::Polygon:
-        {
             if (std::holds_alternative<gradient>(aFill))
                 rendering_engine().default_shader_program().gradient_shader().set_gradient(*this, static_variant_cast<const gradient&>(aFill));
             else if (std::holds_alternative<gradient>(aPen.color()))
                 rendering_engine().default_shader_program().gradient_shader().set_gradient(*this, static_variant_cast<const gradient&>(aPen.color()));
-
             rendering_engine().default_shader_program().shape_shader().set_shape(shader_shape::Polygon);
-
-            {
-                native_triangle_renderer triangleRenderer{ as_vertex_provider<>(*this), *this, static_cast<std::size_t>(2u * 3u) };
-
-                auto boundingRect = aBoundingRect.inflated(aPen.width() * 2.0) + origin();
-                auto boundingRectVertices = rect_vertices<vec3f>(boundingRect, mesh_type::Triangles);
-                auto const function = to_function(*this, aPen.color(), boundingRect);
-
-                for (auto const& v : boundingRectVertices)
-                    triangleRenderer.push_back({ v,
-                        std::holds_alternative<color>(aFill) ?
-                            static_variant_cast<color>(aFill).as<float>() :
-                            vec4f{ 0.0f, 0.0f, 0.0f, std::holds_alternative<std::monostate>(aFill) ? 0.0f : 1.0f },
-                        {},
-                        function,
-                        vec4u32{ aPath.first, aPath.last }.as<float>(),
-                        vec4{ origin().to_vec3() }.as<float>(),
-                        vec4{
-                            aPen.width() ? aPen.secondary_color().has_value() ? 2.0 : 1.0 : 0.0,
-                            !logical_operation_active() ?
-                                aPen.anti_aliased() ?
-                                    0.5 : 0.0 :
-                                0.0,
-                            aPen.secondary_width(),
-                            aPen.width() }.as<float>(),
-                        std::holds_alternative<color>(aPen.color()) ?
-                            static_variant_cast<color>(aPen.color()).as<float>() :
-                            vec4f{ 0.0f, 0.0f, 0.0f, std::holds_alternative<std::monostate>(aPen.color()) ? 0.0f : 1.0f },
-                        aPen.secondary_color().value_or(vec4{}).with_combined_alpha(iFastState.opacity).as<float>() });
-            }
-        }
-        break;
+            break;
         case path_shape::LineStrip:
-        {
             // (stroked as one shape (see the shape shader's draw_line_strip): where its segments meet or overlap each pixel is drawn once)
             if (!aPen.width())
-                break;
-
+                return;
             if (std::holds_alternative<gradient>(aPen.color()))
                 rendering_engine().default_shader_program().gradient_shader().set_gradient(*this, static_variant_cast<const gradient&>(aPen.color()));
-
             rendering_engine().default_shader_program().shape_shader().set_shape(shader_shape::LineStrip);
-
-            {
-                native_triangle_renderer triangleRenderer{ as_vertex_provider<>(*this), *this, static_cast<std::size_t>(2u * 3u) };
-
-                auto boundingRect = aBoundingRect.inflated(std::max(aPen.width(), 1.0)) + origin();
-                auto boundingRectVertices = rect_vertices<vec3f>(boundingRect, mesh_type::Triangles);
-                auto const function = to_function(*this, aPen.color(), boundingRect);
-
-                for (auto const& v : boundingRectVertices)
-                    triangleRenderer.push_back({ v,
-                        std::holds_alternative<color>(aPen.color()) ?
-                            static_variant_cast<color>(aPen.color()).as<float>() :
-                            vec4f{ 0.0f, 0.0f, 0.0f, std::holds_alternative<std::monostate>(aPen.color()) ? 0.0f : 1.0f },
-                        {},
-                        function,
-                        vec4u32{ aPath.first, aPath.last }.as<float>(),
-                        vec4{ origin().to_vec3() }.as<float>(),
-                        vec4{
-                            0.0,
-                            !logical_operation_active() && aPen.anti_aliased() ? 0.5 : 0.0,
-                            0.0,
-                            aPen.width() }.as<float>() });
-            }
-        }
-        break;
+            break;
         default:
             throw std::logic_error("native_rendering_context::draw_path: path shape not yet implemented");
         }
+
+        native_triangle_renderer triangleRenderer{ as_vertex_provider<>(*this), *this, static_cast<std::size_t>(2u * 3u) };
+        add_path(*this, triangleRenderer, aPath, aPathShape, aBoundingRect, aPen, aFill, iFastState.opacity);
     }
 
     void native_rendering_context::draw_shapes(const render_batch& aDrawShapeOps)
