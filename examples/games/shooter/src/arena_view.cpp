@@ -63,6 +63,9 @@ namespace shooter
         set_lighting_model(neogfx::scene_lighting::PhysicallyBased);
         set_shadows(true);
         set_shadow_algorithm(neogfx::game::scene_shadow_algorithm::Cascaded);
+        // (cascades spaced half logarithmically, half evenly: spaced logarithmically from the near plane (5 cm), two of the four
+        // would cover less than the 2 m to the nearest ground in view, leaving one, with 20 cm texels, for everything beyond 11 m)
+        set_shadow_cascade_uniformity(0.5);
         set_focus_policy(neogfx::focus_policy::ClickFocus);
         set_background_color(color{ 0x9C, 0xC4, 0xE4 });
         build_scene();
