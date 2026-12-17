@@ -2944,8 +2944,8 @@ namespace neogfx
             auto atlas = std::make_unique<vulkan_image>();
             atlas->format = atlasFormat;
             atlas->aspect = VK_IMAGE_ASPECT_DEPTH_BIT;
-            atlas->width = static_cast<std::uint32_t>(scene_shadow_atlas::AtlasSize);
-            atlas->height = static_cast<std::uint32_t>(scene_shadow_atlas::AtlasSize);
+            atlas->width = static_cast<std::uint32_t>(scene_shadow_atlas::AtlasWidth);
+            atlas->height = static_cast<std::uint32_t>(scene_shadow_atlas::AtlasHeight);
             atlas->sampler = vulkan_sampler_state{ false, false, false, VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE };
             VkImageCreateInfo imageInfo{ VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO };
             imageInfo.imageType = VK_IMAGE_TYPE_2D;

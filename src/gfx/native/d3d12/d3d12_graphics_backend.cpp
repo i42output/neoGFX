@@ -3040,8 +3040,8 @@ namespace neogfx
             atlas->format = DXGI_FORMAT_D32_FLOAT;
             atlas->srvFormat = DXGI_FORMAT_R32_FLOAT;
             atlas->depthStencil = true;
-            atlas->width = static_cast<std::uint32_t>(scene_shadow_atlas::AtlasSize);
-            atlas->height = static_cast<std::uint32_t>(scene_shadow_atlas::AtlasSize);
+            atlas->width = static_cast<std::uint32_t>(scene_shadow_atlas::AtlasWidth);
+            atlas->height = static_cast<std::uint32_t>(scene_shadow_atlas::AtlasHeight);
             atlas->sampler = d3d12_sampler_state{ false, false, false, D3D12_TEXTURE_ADDRESS_MODE_CLAMP };
             auto const heap = heap_properties(D3D12_HEAP_TYPE_DEFAULT);
             auto const desc = texture_desc(atlas->width, atlas->height, DXGI_FORMAT_R32_TYPELESS, 1u, 1u, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);

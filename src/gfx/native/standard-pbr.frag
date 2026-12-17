@@ -10,13 +10,13 @@
 #define PBR_ENVIRONMENT_SPECULAR_BANDS 6.0
 #define PBR_ENVIRONMENT_IRRADIANCE_BAND 6.0
 #define PBR_ENVIRONMENT_BRDF_BAND 7.0
-// the shadow map atlas (see native_rendering_context::draw_scene_meshes): views 0 to 3 (the directional light's cascades,
-// nearest the camera first) are 1024 square tiles in the bottom left quarter (or, if there is just one, all of it); views 4 to
-// 51 (six cube faces for each of up to eight point lights) are 512 square tiles in the other quarters; n.b. each view's depth
-// bias is in its matrix
-#define PBR_SHADOW_ATLAS_SIZE 4096.0
+// the shadow map atlas (see native_rendering_context::draw_scene_meshes and scene_shadow_atlas), 4096 wide and 8192 tall: views
+// 0 to 3 (the directional light's cascades, nearest the camera first) are 2048 square tiles in its bottom half (or, if there is
+// just one, a 2048 square tile in its bottom left corner); views 4 to 51 (six cube faces for each of up to eight point lights)
+// are 512 square tiles in three quarters of its top half; n.b. each view's depth bias is in its matrix
+#define PBR_SHADOW_ATLAS_SIZE vec2(4096.0, 8192.0)
 #define PBR_SHADOW_CASCADES 4
-#define PBR_SHADOW_CASCADE_SIZE 1024.0
+#define PBR_SHADOW_CASCADE_SIZE 2048.0
 
 // the vertices' texture coordinates (TexCoord) are glTF's (v flipped): transformed by each texture's coordinate transform (scale
 // xy, offset zw; e.g. a glTF texture transform), wrapped (uPbrTextureWrap: 0 clamp to edge, 1 repeat, 2 mirrored repeat) then
@@ -113,18 +113,25 @@ vec2 pbr_environment_brdf(float nDotV, float roughness)
 vec4 pbr_shadow_tile(int view)
 {
     if (view == 0 && uPbrDirectionalShadows == 1)
-        return vec4(0.0, 0.0, 0.5, 0.5);
+        return vec4(0.0, 0.0, 0.5, 0.25);
     if (view < PBR_SHADOW_CASCADES)
-        return vec4(float(view % 2) * 0.25, float(view / 2) * 0.25, 0.25, 0.25);
+        return vec4(float(view % 2) * 0.5, float(view / 2) * 0.25, 0.5, 0.25);
     int face = view - PBR_SHADOW_CASCADES;
-    int quadrant = 1 + face / 16;
+    int quarter = face / 16;
     int local = face % 16;
-    return vec4(float(quadrant % 2) * 0.5 + float(local % 4) * 0.125, float(quadrant / 2) * 0.5 + float(local / 4) * 0.125, 0.125, 0.125);
+    return vec4(float(quarter % 2) * 0.5 + float(local % 4) * 0.125, 0.5 + float(quarter / 2) * 0.25 + float(local / 4) * 0.0625, 0.125, 0.0625);
 }
 
-// the fraction of a shadow view's light reaching a position: 3x3 percentage closer filtering, each of the nine tests bilinear (of
-// the four texels around it, weighted by where it falls between their centres), so that a shadow's edge moves smoothly across a 
-// texel, not in steps of one (serrated); the nine's 4x4 texels each tested once, weighted by how much of the nine it is in
+// a texel's weight in pbr_shadow's filter (0 to 5 across, f how far past the second's centre it is)
+float pbr_shadow_weight(int i, float f)
+{
+    return i == 0 ? 1.0 - f : (i == 5 ? f : 1.0);
+}
+
+// the fraction of a shadow view's light reaching a position: 5x5 percentage closer filtering, each of the 25 tests bilinear (of
+// the four texels around it, weighted by where it falls between their centres), so that a shadow's edge moves smoothly across a
+// texel, not in steps of one (serrated); the 25's 6x6 texels each tested once, weighted by how much of the 25 it is in, fetched
+// four at a time (gathered)
 float pbr_shadow(int view, vec3 position)
 {
     vec4 p = bShadowMatrices[uPbrShadowMatrixBase + uint(view)] * vec4(position, 1.0);
@@ -134,21 +141,29 @@ float pbr_shadow(int view, vec3 position)
     if (p.x < 0.0 || p.x > 1.0 || p.y < 0.0 || p.y > 1.0 || p.z > 1.0)
         return 1.0;
     vec4 tile = pbr_shadow_tile(view);
-    float texel = 1.0 / PBR_SHADOW_ATLAS_SIZE;
-    vec2 lo = tile.xy + vec2(texel * 0.5);
-    vec2 hi = tile.xy + tile.zw - vec2(texel * 0.5);
+    vec2 texel = 1.0 / PBR_SHADOW_ATLAS_SIZE;
+    // (a gather's corner (between its four texels) kept a texel inside the tile, so that its texels are)
+    vec2 lo = tile.xy + texel;
+    vec2 hi = tile.xy + tile.zw - texel;
     vec2 uv = tile.xy + p.xy * tile.zw;
     // (the texel centre at or below and left of it, and how far past it it is)
     vec2 at = uv * PBR_SHADOW_ATLAS_SIZE - 0.5;
     vec2 base = floor(at);
     vec2 f = at - base;
-    vec4 wx = vec4(1.0 - f.x, 1.0, 1.0, f.x);
-    vec4 wy = vec4(1.0 - f.y, 1.0, 1.0, f.y);
     float lit = 0.0;
-    for (int y = 0; y < 4; ++y)
-        for (int x = 0; x < 4; ++x)
-            lit += wx[x] * wy[y] * (p.z <= textureLod(uPbrShadowAtlas, clamp((base + vec2(float(x) - 0.5, float(y) - 0.5)) * texel, lo, hi), 0.0).r ? 1.0 : 0.0);
-    return lit / 9.0;
+    for (int y = 0; y < 3; ++y)
+        for (int x = 0; x < 3; ++x)
+        {
+            // texels base - 2 + 2x and the next across, and the same up: gathered (w lower left, z lower right, y upper right,
+            // x upper left)
+            vec4 depths = textureGather(uPbrShadowAtlas, clamp((base + vec2(float(2 * x - 1), float(2 * y - 1))) * texel, lo, hi));
+            float left = pbr_shadow_weight(2 * x, f.x);
+            float right = pbr_shadow_weight(2 * x + 1, f.x);
+            float lower = pbr_shadow_weight(2 * y, f.y);
+            float upper = pbr_shadow_weight(2 * y + 1, f.y);
+            lit += dot(vec4(left * upper, right * upper, right * lower, left * lower), vec4(greaterThanEqual(depths, vec4(p.z))));
+        }
+    return lit / 25.0;
 }
 
 // the fraction of the directional light reaching a position (with a surface normal): from the first (nearest the camera, so
@@ -156,7 +171,7 @@ float pbr_shadow(int view, vec3 position)
 // cascade's texels (against acne); lit beyond the last
 float pbr_directional_shadow(vec3 position, vec3 normal)
 {
-    float margin = 2.0 / (uPbrDirectionalShadows == 1 ? PBR_SHADOW_CASCADE_SIZE * 2.0 : PBR_SHADOW_CASCADE_SIZE);
+    float margin = 3.0 / PBR_SHADOW_CASCADE_SIZE;
     for (int cascade = 0; cascade < uPbrDirectionalShadows; ++cascade)
     {
         vec4 p = bShadowMatrices[uPbrShadowMatrixBase + uint(cascade)] * vec4(position, 1.0);

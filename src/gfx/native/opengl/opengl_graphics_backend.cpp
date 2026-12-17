@@ -62,7 +62,8 @@ namespace neogfx
 
     namespace scene_shadows
     {
-        constexpr GLsizei AtlasSize = scene_shadow_atlas::AtlasSize;
+        constexpr GLsizei AtlasWidth = scene_shadow_atlas::AtlasWidth;
+        constexpr GLsizei AtlasHeight = scene_shadow_atlas::AtlasHeight;
 
         // the depth only program, FBO and atlas (created when first needed; n.b. one GL context)
         struct resources
@@ -204,7 +205,7 @@ namespace neogfx
             sResources.textureTransform = glGetUniformLocation(program, "uTextureTransform");
             sResources.textureWrap = glGetUniformLocation(program, "uTextureWrap");
             glCheck(glCreateTextures(GL_TEXTURE_2D, 1, &sResources.atlas));
-            glCheck(glTextureStorage2D(sResources.atlas, 1, GL_DEPTH_COMPONENT32F, AtlasSize, AtlasSize));
+            glCheck(glTextureStorage2D(sResources.atlas, 1, GL_DEPTH_COMPONENT32F, AtlasWidth, AtlasHeight));
             glCheck(glTextureParameteri(sResources.atlas, GL_TEXTURE_MIN_FILTER, GL_NEAREST));
             glCheck(glTextureParameteri(sResources.atlas, GL_TEXTURE_MAG_FILTER, GL_NEAREST));
             glCheck(glTextureParameteri(sResources.atlas, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE));

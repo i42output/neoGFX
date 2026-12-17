@@ -88,16 +88,20 @@ namespace neogfx
     // texture's wrap transform, the alpha cutoff and the wrapping
     using scene_shadow_alpha_test = std::tuple<i_texture const*, vec4f, float, texture_wrap, texture_wrap>;
 
-    // the shadow map atlas (see standard-pbr.frag): views 0 to 3 (the directional light's cascades, nearest the camera first)
-    // are 1024 square tiles in the bottom left quarter (or, if there is just one, all of it); views 4 to 51 (six cube faces
-    // for each of up to eight point lights) are 512 square tiles in the other quarters
+    // the shadow map atlas (see standard-pbr.frag), 4096 wide and 8192 tall: views 0 to 3 (the directional light's cascades,
+    // nearest the camera first) are 2048 square tiles in its bottom half (or, if there is just one, a 2048 square tile in its
+    // bottom left corner); views 4 to 51 (six cube faces for each of up to eight point lights) are 512 square tiles in three
+    // quarters of its top half
     namespace scene_shadow_atlas
     {
-        constexpr std::int32_t AtlasSize = 4096;
+        constexpr std::int32_t AtlasWidth = 4096;
+        constexpr std::int32_t AtlasHeight = 8192;
         constexpr std::int32_t DirectionalSize = 2048;
         constexpr std::uint32_t Cascades = 4u;
-        constexpr std::int32_t CascadeSize = 1024;
+        constexpr std::int32_t CascadeSize = 2048;
         constexpr std::int32_t FaceSize = 512;
+        constexpr std::int32_t FaceQuarterSize = 2048;
+        constexpr std::int32_t FacesTop = 4096;
         constexpr std::uint32_t MaxShadowCastingPointLights = 8u;
 
         inline std::array<std::int32_t, 4> tile(std::uint32_t aView, std::uint32_t aDirectionalViews)
@@ -110,11 +114,11 @@ namespace neogfx
                     static_cast<std::int32_t>(aView / 2u) * CascadeSize,
                     CascadeSize, CascadeSize };
             auto const face = aView - Cascades;
-            auto const quadrant = 1u + face / 16u;
+            auto const quarter = face / 16u;
             auto const local = face % 16u;
             return {
-                static_cast<std::int32_t>((quadrant % 2u) * DirectionalSize + (local % 4u) * FaceSize),
-                static_cast<std::int32_t>((quadrant / 2u) * DirectionalSize + (local / 4u) * FaceSize),
+                static_cast<std::int32_t>((quarter % 2u) * FaceQuarterSize + (local % 4u) * FaceSize),
+                FacesTop + static_cast<std::int32_t>((quarter / 2u) * FaceQuarterSize + (local / 4u) * FaceSize),
                 FaceSize, FaceSize };
         }
     }

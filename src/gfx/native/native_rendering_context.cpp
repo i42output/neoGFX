@@ -3921,7 +3921,7 @@ namespace neogfx
             {
                 auto centre = bounds.cascades[cascade].centre + originOffset;
                 auto const radius = std::max(bounds.cascades[cascade].radius, 1e-3);
-                // (a single cascade has the whole of the directional light's quarter of the atlas)
+                // (a single cascade has a tile of its own size: see scene_shadow_atlas)
                 auto const texel = 2.0 * radius / static_cast<scalar>(directionalViews == 1u ? scene_shadows::DirectionalSize : scene_shadows::CascadeSize);
                 // stable (no shimmering as the camera moves): the centre moved to a whole number of the cascade's texels
                 // across the light's view
