@@ -35,6 +35,8 @@ namespace fantasy_mmo
         constexpr scalar StepHeight = 0.5;
         constexpr scalar CombatTime = 6.0;
         constexpr scalar EventLife = 1.5;
+        constexpr scalar HearingFactor = 0.5;   // (a monster hears the hero, unseen, within this much of its aggro radius...)
+        constexpr scalar QuietSpeed = 0.5;      // (...when it's moving faster than this (metres a second), or fighting)
     }
 
     world::world(neogames::scene::level const& aLevel, hero_class aClass, std::uint32_t aSeed) :
@@ -154,6 +156,13 @@ namespace fantasy_mmo
         return std::hypot(aA.x - aB.x, aA.z - aB.z);
     }
 
+    bool world::line_of_sight(vec3 const& aFrom, vec3 const& aTo) const
+    {
+        auto const toTarget = aTo - aFrom;
+        auto const distance = toTarget.magnitude();
+        return distance < 1e-6 || !iLevel.raycast(aFrom, toTarget, distance).has_value();
+    }
+
     int world::roll(int aMin, int aMax, float aScale)
     {
         auto const value = std::uniform_int_distribution<int>{ aMin, std::max(aMin, aMax) }(iRandom);
@@ -235,6 +244,8 @@ namespace fantasy_mmo
         m.yaw = unit(iRandom) * 2.0 * std::numbers::pi;
         m.hp = m.maxHp;
         m.state = monster_state::Idle;
+        m.path.clear();
+        m.repathIn = 0.0;
         m.idleFor = 1.0 + unit(iRandom) * 4.0;
         m.wanderTo = std::nullopt;
         m.attackIn = 0.0;
@@ -376,7 +387,8 @@ namespace fantasy_mmo
         {
             // (into range of its target)
             auto const& t = iMonsters[*h.target];
-            if (flat_distance(h.feet, t.feet) > cls.attackRange + t.def->radius + HeroRadius - 0.1)
+            if (flat_distance(h.feet, t.feet) > cls.attackRange + t.def->radius + HeroRadius - 0.1 ||
+                !line_of_sight(h.feet + vec3{ 0.0, 1.2, 0.0 }, t.feet + vec3{ 0.0, t.def->height * 0.6, 0.0 }))
                 wish = hero_way_to(t.feet, aDelta);
             else
                 h.approach = false;
@@ -400,6 +412,8 @@ namespace fantasy_mmo
             h.yaw = std::atan2(-wish.x, -wish.z);
         auto const before = h.feet;
         walk(h.feet, h.grounded, iHeroFall, wish, cls.speed, HeroRadius, HeroHeight, aDelta, false);
+        if (aDelta > 0.0)
+            h.velocity = (h.feet - before) / aDelta;
         // (walking into something: give up walking to a point)
         if (h.moveTo && iHeroPath.empty() && wish.magnitude() > 0.0 && flat_distance(before, h.feet) < cls.speed * aDelta * 0.1)
             h.moveTo = std::nullopt;
@@ -427,6 +441,33 @@ namespace fantasy_mmo
         return toward.magnitude() > 1e-6 ? toward.normalized() : vec3{};
     }
 
+    vec3 world::monster_way_to(monster& aMonster, vec3 const& aGoal, bool aDirect, scalar aDelta)
+    {
+        auto& m = aMonster;
+        if (aDirect || !iNavigation)
+        {
+            // (a way is found as soon as it's needed again)
+            m.path.clear();
+            m.repathIn = 0.0;
+        }
+        else
+        {
+            m.repathIn -= aDelta;
+            if (m.repathIn <= 0.0)
+            {
+                m.repathIn = 0.5;
+                m.path.clear();
+                if (auto path = iNavigation->path(m.feet, aGoal))
+                    m.path = std::move(*path);
+            }
+            while (m.path.size() > 1u && flat_distance(m.feet, m.path.front()) < 0.3)
+                m.path.erase(m.path.begin());
+        }
+        auto const next = m.path.empty() ? aGoal : m.path.front();
+        vec3 const toward{ next.x - m.feet.x, 0.0, next.z - m.feet.z };
+        return toward.magnitude() > 1e-6 ? toward.normalized() : vec3{};
+    }
+
     void world::hero_combat(scalar, input const&)
     {
         auto& h = iHero;
@@ -441,6 +482,9 @@ namespace fantasy_mmo
         if (!h.moveTo)
             h.yaw = std::atan2(-(t.feet.x - h.feet.x), -(t.feet.z - h.feet.z));
         if (h.attackIn > 0.0 || in_safe_zone(h.feet))
+            return;
+        // (not through walls)
+        if (!line_of_sight(h.feet + vec3{ 0.0, 1.2, 0.0 }, t.feet + vec3{ 0.0, t.def->height * 0.6, 0.0 }))
             return;
         h.attackIn = cls.attackInterval;
         h.combatFor = CombatTime;
@@ -470,6 +514,8 @@ namespace fantasy_mmo
                 return "No target";
             if (flat_distance(h.feet, iMonsters[*h.target].feet) > a.range + iMonsters[*h.target].def->radius + HeroRadius)
                 return "Out of range";
+            if (!line_of_sight(h.feet + vec3{ 0.0, 1.2, 0.0 }, iMonsters[*h.target].feet + vec3{ 0.0, iMonsters[*h.target].def->height * 0.6, 0.0 }))
+                return "Not in line of sight";
             break;
         case ability_target::Point:
             if (!aCursor)
@@ -678,7 +724,11 @@ namespace fantasy_mmo
         {
         case monster_state::Idle:
         case monster_state::Wander:
-            if (heroFair && toHero < m.def->aggroRadius)
+            // (it notices the hero if it can see it, or hear it (nearer, through walls: a hero standing still, out of combat, is
+            // silent))
+            if (heroFair && toHero < m.def->aggroRadius && ((toHero < m.def->aggroRadius * HearingFactor &&
+                (std::hypot(h.velocity.x, h.velocity.z) > QuietSpeed || h.combatFor > 0.0)) ||
+                line_of_sight(m.feet + vec3{ 0.0, m.def->height * 0.6, 0.0 }, h.feet + vec3{ 0.0, 1.2, 0.0 })))
             {
                 m.state = monster_state::Chase;
                 break;
@@ -717,15 +767,22 @@ namespace fantasy_mmo
             }
             {
                 auto const reach = m.def->attackRange + m.def->radius + HeroRadius;
-                if (toHero > reach * 0.9)
-                    wish = vec3{ h.feet.x - m.feet.x, 0.0, h.feet.z - m.feet.z }.normalized();
+                // (it attacks only what it can see: out of sight, it goes round what is in the way)
+                auto const from = m.feet + vec3{ 0.0, m.def->height * 0.6, 0.0 };
+                auto const at = h.feet + vec3{ 0.0, 1.2, 0.0 };
+                bool const sees = line_of_sight(from, at);
+                if (toHero > reach * 0.9 || !sees)
+                    wish = monster_way_to(m, h.feet, sees, aDelta);
                 else if (m.attackIn <= 0.0)
                 {
                     m.attackIn = m.def->attackInterval;
-                    add_event(event{ event::kind::Effect, m.feet + vec3{ 0.0, m.def->height * 0.6, 0.0 }, h.feet + vec3{ 0.0, 1.2, 0.0 }, 0, m.def->attack, true });
+                    add_event(event{ event::kind::Effect, from, at, 0, m.def->attack, true });
                     damage_hero(roll(m.def->minDamage, m.def->maxDamage, level_scale(m.level)), m);
                 }
-                m.yaw = std::atan2(-(h.feet.x - m.feet.x), -(h.feet.z - m.feet.z));
+                if (sees || wish.magnitude() == 0.0)
+                    m.yaw = std::atan2(-(h.feet.x - m.feet.x), -(h.feet.z - m.feet.z));
+                else
+                    m.yaw = std::atan2(-wish.x, -wish.z);
             }
             break;
         case monster_state::Return:

@@ -176,7 +176,16 @@ namespace shooter
     match::input arena_view::read_input(scalar aDelta)
     {
         auto const& keyboard = neogfx::service<neogfx::i_keyboard>();
-        auto key = [&](neogfx::scan_code_e aScanCode) { return keyboard.is_key_pressed(aScanCode); };
+        // (the keyboard's state is the system's: keys count only while this view has the focus, in the active window; losing it
+        // frees the mouse and stops firing and looking, whose button releases may now go elsewhere)
+        bool const focused = has_focus();
+        if (!focused)
+        {
+            set_mouse_look(false);
+            iFiring = false;
+            iLooking = false;
+        }
+        auto key = [&](neogfx::scan_code_e aScanCode) { return focused && keyboard.is_key_pressed(aScanCode); };
         if (key(neogfx::ScanCode_F1) && !iHelpKey)
             iHelpFor = iHelpFor > 0.0 ? 0.0 : 1e9;
         iHelpKey = key(neogfx::ScanCode_F1);

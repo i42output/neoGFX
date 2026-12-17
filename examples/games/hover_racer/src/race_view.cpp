@@ -1195,7 +1195,9 @@ namespace hover_racer
     controls race_view::read_controls()
     {
         auto const& keyboard = ng::service<ng::i_keyboard>();
-        auto key = [&](ng::scan_code_e aScanCode) { return keyboard.is_key_pressed(aScanCode); };
+        // (the keyboard's state is the system's: keys count only while the race's window is the active one)
+        bool const active = has_root() && root().is_active();
+        auto key = [&](ng::scan_code_e aScanCode) { return active && keyboard.is_key_pressed(aScanCode); };
 
         controls result;
         result.throttle = (key(ng::ScanCode_UP) || key(ng::ScanCode_W)) ? 1.0 : 0.0;

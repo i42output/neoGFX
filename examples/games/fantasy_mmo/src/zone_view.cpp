@@ -251,7 +251,9 @@ namespace fantasy_mmo
     world::input zone_view::read_input(scalar aDelta)
     {
         auto const& keyboard = neogfx::service<neogfx::i_keyboard>();
-        auto key = [&](neogfx::scan_code_e aScanCode) { return keyboard.is_key_pressed(aScanCode); };
+        // (the keyboard's state is the system's: keys count only while this view has the focus, in the active window)
+        bool const focused = has_focus();
+        auto key = [&](neogfx::scan_code_e aScanCode) { return focused && keyboard.is_key_pressed(aScanCode); };
         // (keys acted on when pressed)
         auto pressed = [&](std::size_t aIndex, neogfx::scan_code_e aScanCode)
         {

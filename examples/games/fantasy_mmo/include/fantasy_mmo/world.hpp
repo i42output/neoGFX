@@ -100,6 +100,8 @@ namespace fantasy_mmo
             scalar stunFor = 0.0;
             scalar slowFor = 0.0;
             scalar slowFactor = 1.0;
+            std::vector<vec3> path;                 // (the way round what is between it and the hero, when chasing it out of sight)
+            scalar repathIn = 0.0;
             scalar respawnIn = 0.0;                 // dead while positive
             bool alive() const { return respawnIn <= 0.0; }
         };
@@ -166,6 +168,10 @@ namespace fantasy_mmo
         void think(monster& aMonster, scalar aDelta);
         // the direction to walk in to get to aGoal (round walls), along its path (found again when the goal moves)
         vec3 hero_way_to(vec3 const& aGoal, scalar aDelta);
+        // the direction for a monster to walk in to get to aGoal: straight there if aDirect, else round walls along its path
+        vec3 monster_way_to(monster& aMonster, vec3 const& aGoal, bool aDirect, scalar aDelta);
+        // is nothing in the level between two points (so that an attack from one can reach the other)?
+        bool line_of_sight(vec3 const& aFrom, vec3 const& aTo) const;
         void walk(vec3& aFeet, bool& aGrounded, scalar& aFall, vec3 aWish, scalar aSpeed, scalar aRadius, scalar aHeight, scalar aDelta, bool aAvoidSafeZones);
         void damage_monster(std::size_t aMonster, int aAmount, visual aEffect, vec3 const& aFrom);
         void damage_hero(int aAmount, monster const& aFrom);
