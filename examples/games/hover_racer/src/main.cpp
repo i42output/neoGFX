@@ -18,17 +18,37 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <hover_racer/hover_racer.hpp>
 
+#include <filesystem>
+
 #include <neogfx/app/app.hpp>
 #include <neogfx/gui/window/window.hpp>
 #include <neogfx/hid/i_surface_manager.hpp>
 
+// (the app and its window, as designed in Design Studio: hover_racer.dsproj, src/hover_racer.nrc)
+#include "hover_racer.ui.hpp"
 #include <hover_racer/race_view.hpp>
 
 using namespace ng::unit_literals;
+using namespace neogfx::string_literals;
+
+namespace
+{
+    // the circuits (see circuit): those in the source tree (so that edits made in Design Studio are raced without building
+    // again), else those installed beside the program
+    std::filesystem::path find_circuits(char const* aProgram)
+    {
+#ifdef HOVER_RACER_ASSETS_DIR
+        std::filesystem::path const source{ HOVER_RACER_ASSETS_DIR };
+        if (std::filesystem::exists(source))
+            return source;
+#endif
+        return std::filesystem::absolute(std::filesystem::path{ aProgram }).parent_path() / "assets" / "hover_racer";
+    }
+}
 
 int main(int argc, char* argv[])
 {
-    ng::app app(argc, argv, "neoGFX Example Game - Hover Racer");
+    hover_racer::main_app app{ argc, argv, "neoGFX Example Game - Hover Racer" };
 
     try
     {
@@ -37,15 +57,17 @@ int main(int argc, char* argv[])
 
         (void)ng::font::load_from_file(":/hover_racer/resources/Audiowide-Regular.ttf");
 
-        std::optional<ng::window> windowObject;
+        // (the window as designed, or, full screen, one in the video mode asked for)
+        std::optional<hover_racer::main_window> designedWindow;
+        std::optional<ng::window> fullScreenWindow;
         if (!app.program_options().full_screen())
-            windowObject.emplace(ng::size{ 1280_dip, 720_dip });
+            designedWindow.emplace();
         else
-            windowObject.emplace(ng::video_mode{ *app.program_options().full_screen() });
+            fullScreenWindow.emplace(ng::video_mode{ *app.program_options().full_screen() });
 
-        auto& window = *windowObject;
+        ng::window& window = designedWindow ? static_cast<ng::window&>(*designedWindow) : *fullScreenWindow;
 
-        hover_racer::race_view raceView{ window.client_layout() };
+        hover_racer::race_view raceView{ window.client_layout(), find_circuits(argv[0]) };
 
         if (!app.program_options().full_screen())
         {

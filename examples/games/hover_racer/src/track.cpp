@@ -25,113 +25,6 @@ namespace hover_racer
 {
     namespace
     {
-        struct circuit
-        {
-            std::string name;
-            std::string description;
-            // (x, y, z): +y up, -z "north"
-            std::vector<vec3> controlPoints;
-            // the start line is at the spline point nearest this
-            vec3 start;
-            // boost pads (on straights): where (as a fraction of the lap) and lateral offset
-            std::vector<std::pair<scalar, scalar>> boostPads;
-            std::vector<track::water_area> water;
-        };
-
-        // "Neon Eight": a figure of eight; the first crossing (the bridge) is 16m above the second (the underpass)
-        std::vector<vec3> const sNeonEight =
-        {
-            vec3{  300.0,  0.0,  230.0 },
-            vec3{  150.0,  0.0,  150.0 },  // start/finish straight (through the underpass)
-            vec3{    0.0,  0.0,    0.0 },  // underpass
-            vec3{ -150.0,  0.0, -150.0 },
-            vec3{ -300.0,  3.0, -245.0 },
-            vec3{ -470.0,  8.0, -215.0 },
-            vec3{ -575.0, 12.0,  -70.0 },  // climbing left hand sweeper
-            vec3{ -560.0, 16.0,   95.0 },
-            vec3{ -430.0, 19.0,  215.0 },
-            vec3{ -270.0, 19.0,  205.0 },
-            vec3{ -150.0, 17.0,  150.0 },
-            vec3{    0.0, 16.0,    0.0 },  // bridge
-            vec3{  150.0, 13.0, -150.0 },
-            vec3{  290.0,  9.0, -235.0 },
-            vec3{  440.0,  5.0, -215.0 },
-            vec3{  550.0,  2.0,  -95.0 },  // right hand hairpin
-            vec3{  575.0,  0.0,   55.0 },
-            vec3{  510.0,  0.0,  190.0 },
-            vec3{  425.0,  0.0,  190.0 },  // chicane
-            vec3{  365.0,  0.0,  250.0 }
-        };
-
-        // "Docklands": flat and technical (clockwise), round the docks: esses, and a hairpin at the end of a spur into the infield
-        std::vector<vec3> const sDocklands =
-        {
-            vec3{  380.0,  0.0,  250.0 },
-            vec3{  150.0,  0.0,  262.0 },  // start/finish straight
-            vec3{ -120.0,  0.0,  255.0 },
-            vec3{ -290.0,  0.0,  225.0 },  // right hander
-            vec3{ -345.0,  0.0,  140.0 },
-            vec3{ -320.0,  1.0,   40.0 },  // esses
-            vec3{ -370.0,  2.0,  -50.0 },
-            vec3{ -340.0,  3.0, -150.0 },
-            vec3{ -270.0,  4.0, -225.0 },
-            vec3{ -140.0,  5.0, -255.0 },
-            vec3{   10.0,  5.0, -215.0 },  // kink
-            vec3{  130.0,  4.0, -255.0 },
-            vec3{  280.0,  3.0, -245.0 },
-            vec3{  360.0,  2.0, -175.0 },  // right hander
-            vec3{  350.0,  1.0, -100.0 },
-            vec3{  250.0,  0.0,  -75.0 },
-            vec3{  130.0,  0.0,  -70.0 },  // spur into the infield
-            vec3{   50.0,  0.0,  -40.0 },  // hairpin
-            vec3{   60.0,  0.0,   20.0 },
-            vec3{  150.0,  0.0,   40.0 },
-            vec3{  300.0,  0.0,   55.0 },
-            vec3{  420.0,  0.0,  120.0 },
-            vec3{  440.0,  0.0,  200.0 }
-        };
-
-        // "Skyline": fast and high (anticlockwise): a long climbing sweep to 36m, an S-bend and a hairpin on the way back down
-        std::vector<vec3> const sSkyline =
-        {
-            vec3{ -500.0,  2.0,  250.0 },
-            vec3{ -200.0,  0.0,  282.0 },
-            vec3{  100.0,  6.0,  272.0 },  // start/finish straight, climbing
-            vec3{  350.0, 15.0,  230.0 },
-            vec3{  560.0, 23.0,  120.0 },
-            vec3{  625.0, 29.0,  -40.0 },  // left hand sweeper
-            vec3{  560.0, 34.0, -200.0 },
-            vec3{  380.0, 36.0, -290.0 },
-            vec3{  170.0, 35.0, -285.0 },
-            vec3{   60.0, 32.0, -160.0 },
-            vec3{  -80.0, 29.0, -110.0 },  // S-bend
-            vec3{ -230.0, 29.0, -200.0 },
-            vec3{ -400.0, 26.0, -200.0 },
-            vec3{ -580.0, 21.0, -110.0 },
-            vec3{ -720.0, 16.0,  -10.0 },
-            vec3{ -770.0, 14.0,   70.0 },  // hairpin
-            vec3{ -720.0, 11.0,  140.0 },
-            vec3{ -620.0,  6.0,  200.0 }
-        };
-
-        // Docklands' docks: two basins in the infield joined by a cut, and a canal from the southern one under the start/finish
-        // straight to the river
-        std::vector<track::water_area> const sDocklandsWater =
-        {
-            { -230.0, -175.0,  290.0, -115.0 },  // north basin
-            { -250.0,   95.0,  300.0,  212.0 },  // south basin
-            { -150.0, -115.0, -110.0,   95.0 },  // cut
-            {  110.0,  212.0,  160.0,  330.0 },  // canal
-            { -7000.0, 330.0, 7000.0, 1100.0 }   // river
-        };
-
-        std::vector<circuit> const sCircuits =
-        {
-            { "NEON EIGHT", "a figure of eight, crossing itself on a bridge", sNeonEight, vec3{ 165.0, 0.0, 160.0 }, { { 0.07, 0.0 }, { 0.24, -5.0 }, { 0.47, 5.0 }, { 0.585, 0.0 }, { 0.86, -4.0 } }, {} },
-            { "DOCKLANDS", "flat and technical, round the docks: esses and a hairpin", sDocklands, vec3{ 200.0, 0.0, 260.0 }, { { 0.04, 0.0 }, { 0.12, -5.0 }, { 0.505, 4.0 }, { 0.77, 0.0 }, { 0.96, -4.0 } }, sDocklandsWater },
-            { "SKYLINE", "fast and high: a long climb, an S-bend and a hairpin", sSkyline, vec3{ -330.0, 0.0, 268.0 }, { { 0.06, 0.0 }, { 0.2, -5.0 }, { 0.42, 5.0 }, { 0.73, 0.0 }, { 0.93, -4.0 } }, {} }
-        };
-
         vec3 catmull_rom(vec3 const& p0, vec3 const& p1, vec3 const& p2, vec3 const& p3, scalar t)
         {
             // centripetal parameterisation
@@ -164,26 +57,22 @@ namespace hover_racer
         }
     }
 
-    track::track(layout aLayout) :
-        iLayout{ aLayout }
+    track::track(hover_racer::circuit const& aCircuit) :
+        iName{ aCircuit.name },
+        iDescription{ aCircuit.description },
+        iWater{ aCircuit.water }
     {
-        auto const& c = sCircuits[static_cast<std::size_t>(aLayout)];
-        build(c.controlPoints, c.start, c.boostPads);
-    }
-
-    track::layout track::which() const
-    {
-        return iLayout;
+        build(aCircuit.controlPoints, aCircuit.start, aCircuit.boostPads);
     }
 
     std::string const& track::name() const
     {
-        return sCircuits[static_cast<std::size_t>(iLayout)].name;
+        return iName;
     }
 
     std::string const& track::description() const
     {
-        return sCircuits[static_cast<std::size_t>(iLayout)].description;
+        return iDescription;
     }
 
     scalar track::length() const
@@ -263,7 +152,7 @@ namespace hover_racer
 
     std::vector<track::water_area> const& track::water() const
     {
-        return sCircuits[static_cast<std::size_t>(iLayout)].water;
+        return iWater;
     }
 
     scalar track::ground_level() const
@@ -274,7 +163,7 @@ namespace hover_racer
         return lowest - 3.0;
     }
 
-    void track::build(std::vector<vec3> const& aControlPoints, vec3 const& aStart, std::vector<std::pair<scalar, scalar>> const& aBoostPads)
+    void track::build(std::vector<vec3> const& aControlPoints, vec3 const& aStart, std::vector<vec3> const& aBoostPads)
     {
         // densely sample the spline...
         std::size_t const n = aControlPoints.size();
@@ -352,9 +241,17 @@ namespace hover_racer
             sample.right = sample.tangent.cross(sample.up).normalized();
         }
 
-        // boost pads, on straights
+        // boost pads, on straights: at the sample nearest each (in order round the lap), offset across the deck as it is
         iBoostPads.clear();
-        for (auto const& [fraction, x] : aBoostPads)
-            iBoostPads.push_back(boost_pad{ std::round(fraction * iLength / SampleSpacing) * SampleSpacing, x, 10.0, 2.75 });
+        for (auto const& pad : aBoostPads)
+        {
+            std::size_t nearest = 0u;
+            for (std::size_t i = 1u; i < sampleCount; ++i)
+                if ((iSamples[i].position - pad).magnitude() < (iSamples[nearest].position - pad).magnitude())
+                    nearest = i;
+            auto const& sample = iSamples[nearest];
+            iBoostPads.push_back(boost_pad{ static_cast<scalar>(nearest) * SampleSpacing, (pad - sample.position).dot(sample.right), 10.0, 2.75 });
+        }
+        std::sort(iBoostPads.begin(), iBoostPads.end(), [](boost_pad const& aLeft, boost_pad const& aRight) { return aLeft.s < aRight.s; });
     }
 }

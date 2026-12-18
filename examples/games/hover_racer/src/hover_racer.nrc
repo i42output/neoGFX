@@ -10,4 +10,20 @@
             resources/neogfx_evening.hdr
         ]
     }
+
+    ui: {
+        main_app: {
+            app: {
+                id: hoverRacerApp
+                name: "neoGFX Hover Racer"
+            }
+        }
+        main_window: {
+            window: {
+                id: mainWindow
+                title: "neoGFX Hover Racer"
+                default_size: [ 1280dip 720dip ]
+            }
+        }
+    }
 }

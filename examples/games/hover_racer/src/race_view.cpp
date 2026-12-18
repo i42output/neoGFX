@@ -552,8 +552,10 @@ namespace hover_racer
         }
     }
 
-    race_view::race_view(ng::i_layout& aLayout) :
+    race_view::race_view(ng::i_layout& aLayout, std::filesystem::path const& aCircuits) :
         ng::scene_graph_canvas{ aLayout },
+        iCircuits{ read_circuits(aCircuits) },
+        iTrack{ iCircuits[iCircuit] },
         iRace{ iTrack }
     {
         set_size_policy(ng::size_constraint::Expanding);
@@ -630,10 +632,11 @@ namespace hover_racer
         build_scene();
     }
 
-    void race_view::set_track(hover_racer::track::layout aLayout)
+    void race_view::set_track(std::size_t aCircuit)
     {
+        iCircuit = aCircuit;
         // n.b. in place: the race refers to it
-        iTrack = hover_racer::track{ aLayout };
+        iTrack = hover_racer::track{ iCircuits[iCircuit] };
         build_scene();
         // (a race paused in the menus can't carry on on another track)
         iSuspended = false;
@@ -1339,9 +1342,8 @@ namespace hover_racer
         }
         if (iMenuSelection == 0 && (aLeft || aRight || aSelect))
         {
-            auto const count = static_cast<std::size_t>(hover_racer::track::layout::COUNT);
-            auto const current = static_cast<std::size_t>(iTrack.which());
-            set_track(static_cast<hover_racer::track::layout>(aLeft ? (current + count - 1) % count : (current + 1) % count));
+            auto const count = iCircuits.size();
+            set_track(aLeft ? (iCircuit + count - 1) % count : (iCircuit + 1) % count);
         }
         else if (iMenuSelection == 1 && (aLeft || aRight || aSelect))
         {

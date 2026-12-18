@@ -23,6 +23,8 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <string>
 #include <vector>
 
+#include <hover_racer/circuit.hpp>
+
 namespace hover_racer
 {
     // A closed circuit: a centripetal Catmull-Rom spline through control points, resampled at equal arc length.
@@ -47,28 +49,12 @@ namespace hover_racer
             scalar length;
             scalar halfWidth;
         };
-        // water (docks, a river) on the ground beside and under the circuit: an axis aligned rectangle (x, z)
-        struct water_area
-        {
-            scalar minX;
-            scalar minZ;
-            scalar maxX;
-            scalar maxZ;
-        };
-        // the circuits
-        enum class layout
-        {
-            NeonEight,  // a figure of eight, crossing itself on a bridge
-            Docklands,  // flat and technical: hairpins and a chicane
-            Skyline,    // fast and hilly, looping over itself
-            COUNT
-        };
+        using water_area = hover_racer::water_area;
     public:
         static constexpr scalar SampleSpacing = 2.0;
     public:
-        explicit track(layout aLayout = layout::NeonEight);
+        explicit track(hover_racer::circuit const& aCircuit);
     public:
-        layout which() const;
         std::string const& name() const;
         std::string const& description() const;
         scalar length() const;
@@ -91,9 +77,11 @@ namespace hover_racer
         // height of the ground plane (the world below the circuit)
         scalar ground_level() const;
     private:
-        void build(std::vector<vec3> const& aControlPoints, vec3 const& aStart, std::vector<std::pair<scalar, scalar>> const& aBoostPads);
+        void build(std::vector<vec3> const& aControlPoints, vec3 const& aStart, std::vector<vec3> const& aBoostPads);
     private:
-        layout iLayout;
+        std::string iName;
+        std::string iDescription;
+        std::vector<water_area> iWater;
         scalar iLength = 0.0;
         scalar iHalfWidth = 11.0;
         std::vector<frame> iSamples;

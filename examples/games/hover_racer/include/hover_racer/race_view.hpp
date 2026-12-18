@@ -21,6 +21,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <hover_racer/hover_racer.hpp>
 
 #include <chrono>
+#include <filesystem>
 #include <optional>
 #include <memory>
 #include <vector>
@@ -42,7 +43,8 @@ namespace hover_racer
     class race_view : public ng::scene_graph_canvas
     {
     public:
-        race_view(ng::i_layout& aLayout);
+        // the circuits: the scenes in aCircuits (a folder; see circuit), read once
+        race_view(ng::i_layout& aLayout, std::filesystem::path const& aCircuits);
         ~race_view();
     private:
         struct craft_nodes
@@ -109,7 +111,7 @@ namespace hover_racer
         void apply_time_of_day();
         // settings that change the scene (it is built again; a new track also ends a race and restarts the demo)
         void set_time_of_day(time_of_day aTime);
-        void set_track(hover_racer::track::layout aLayout);
+        void set_track(std::size_t aCircuit);
         void build_scene();
         void build_track();
         void build_scenery();
@@ -132,6 +134,8 @@ namespace hover_racer
         // F3: the frame rate and times (as fantasy_mmo's zone_view)
         void paint_statistics(ng::i_graphics_context& aGc) const;
     private:
+        std::vector<hover_racer::circuit> iCircuits;
+        std::size_t iCircuit = 0u;
         hover_racer::track iTrack;
         hover_racer::race iRace;
         std::unique_ptr<neogfx_physics> iPhysics;   ///< (the engine integrating the race, if not the race itself)

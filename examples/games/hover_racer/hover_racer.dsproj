@@ -1,0 +1,10 @@
+{
+    nrc: [
+        "src/hover_racer.nrc"
+    ]
+    scenes: [
+        "assets/neon_eight.gltf"
+        "assets/docklands.gltf"
+        "assets/skyline.gltf"
+    ]
+}
