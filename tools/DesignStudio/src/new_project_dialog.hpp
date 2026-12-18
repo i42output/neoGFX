@@ -20,6 +20,10 @@
 #pragma once
 
 #include <neogfx/tools/DesignStudio/DesignStudio.hpp>
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
 #include <neogfx/gui/dialog/dialog.hpp>
 #include <neogfx/gui/widget/radio_button.hpp>
 #include <neogfx/gui/widget/label.hpp>
@@ -41,6 +45,20 @@ namespace neogfx::DesignStudio
     public:
         new_project_dialog_ex(i_widget& aParent);
         ~new_project_dialog_ex();
+    public:
+        // the new project's files made from the project type's template (resources/templates) in a folder of its name in its location 
+        // (n.b. none of them is there already: see TryAccept): its project file (.dsproj), CMakeLists.txt, .nrc file and source code 
+        // and, for a game, its first scene; returns the path of the project file
+        std::string create_project() const;
+        bool is_game() const;
+        // the project type's perspective (its App element type: see main_window_ex::find_perspective)
+        std::string perspective() const;
+    private:
+        std::filesystem::path project_folder() const;
+        std::map<std::string, std::string> template_values() const;
+        // the template's files: what they are written as (in the project's folder) and their contents
+        std::vector<std::pair<std::filesystem::path, std::string>> project_files() const;
+        std::filesystem::path scene_file() const;
     public:
         naming_convention namingConvention;
     };

@@ -1128,6 +1128,10 @@ namespace neogfx::DesignStudio
         {
             return iId;
         }
+        void set_id(neolib::i_string const& aId) override
+        {
+            iId = aId;
+        }
     public:
         i_element const& root() const override
         {

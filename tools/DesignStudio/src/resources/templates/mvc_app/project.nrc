@@ -1,0 +1,47 @@
+{
+    namespace: "%NAMESPACE%"
+
+    ui: {
+        %class:main app%: {
+            app: {
+                id: %local:main application%
+                name: "%NAME%"
+                action: {
+                    id: %local:action add item%
+                    text: "&Add Item"
+                }
+                action: {
+                    id: %local:action remove item%
+                    text: "&Remove Item"
+                }
+            }
+        }
+        %class:main window%: {
+            window: {
+                id: %local:application window%
+                title: "%NAME%"
+                default_size: [ 1280dip 720dip ]
+                menu_bar: {
+                    id: %local:application menu%
+                    menu: {
+                        title: "&File"
+                        action: %local:main application%.actionFileExit
+                    }
+                    menu: {
+                        title: "&Edit"
+                        action: %local:main application%.%local:action add item%
+                        action: %local:main application%.%local:action remove item%
+                    }
+                }
+                status_bar: {
+                    id: %local:application status%
+                }
+                vertical_layout: {
+                    table_view: {
+                        id: %local:item table%
+                    }
+                }
+            }
+        }
+    }
+}

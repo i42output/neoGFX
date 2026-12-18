@@ -1054,6 +1054,7 @@ namespace neogfx
 
     void item_view::items_updated()
     {
+        iHoverCell = std::nullopt; // (the row it was in may have been removed)
         layout_items(true);
         update();
         update_cell_widgets();

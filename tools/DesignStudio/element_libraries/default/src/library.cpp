@@ -74,6 +74,24 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 namespace neogfx::DesignStudio
 {
+    // a project's source files (source_file elements: edited as scripts are) are in its code element, or in groups (that can be nested) in it
+    struct code {};
+    struct code_group {};
+
+    template <>
+    struct element_traits<code>
+    {
+        typedef i_element base;
+        static constexpr bool needsCaddy = false;
+    };
+
+    template <>
+    struct element_traits<code_group>
+    {
+        typedef i_element base;
+        static constexpr bool needsCaddy = false;
+    };
+
     namespace
     {
         // an icon in its own colours (e.g. the perspectives': see resources/perspectives) with a black outline (as colored_icon's, 
@@ -107,6 +125,8 @@ namespace neogfx::DesignStudio
         { "scripting_languages" },
         { "sticky_note" },
         { "code" },
+        { "code_group" },
+        { "source_file" },
         { "script" },
         { "scene" },
         { "console" },
@@ -385,6 +405,9 @@ namespace neogfx::DesignStudio
             MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(3D_FPS_game, app)
             MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(3D_top_down_game, app)
             MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(scene, scene_editor)
+            MAKE_ELEMENT_FACTORY_FUNCTION(code)
+            MAKE_ELEMENT_FACTORY_FUNCTION(code_group)
+            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(source_file, script_widget)
             MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(script, script_widget)
             MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(node, node_widget)
             MAKE_ELEMENT_FACTORY_FUNCTION(action)
@@ -451,6 +474,8 @@ namespace neogfx::DesignStudio
             { "scripting_languages", DesignStudio::element_group::Workflow },
             { "console", DesignStudio::element_group::Workflow },
             { "code", DesignStudio::element_group::Code },
+            { "code_group", DesignStudio::element_group::Code },
+            { "source_file", DesignStudio::element_group::SourceFile },
             { "script", DesignStudio::element_group::Script },
             { "node", DesignStudio::element_group::Node },
             { "user_interface", DesignStudio::element_group::UserInterface },
@@ -574,6 +599,20 @@ namespace neogfx::DesignStudio
                 [](texture& aTexture)
                 {
                     aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/logic.png" }, color::DeepSkyBlue);
+                }
+            },
+            {
+                "code_group",
+                [](texture& aTexture)
+                {
+                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/folder.png" }, color::DeepSkyBlue);
+                }
+            },
+            {
+                "source_file",
+                [](texture& aTexture)
+                {
+                    aTexture = colored_icon(image{ ":/neogfx/DesignStudio/default_nel/resources/cpp.png" }, color::DeepSkyBlue);
                 }
             },
             {

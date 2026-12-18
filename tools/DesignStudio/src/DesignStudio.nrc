@@ -5,6 +5,29 @@
         file: resources/neoGFX.png
         file: resources/logo_i42.png
         file: resources/DesignStudio.zh-CN.xneol
+        files: [
+            resources/templates/CMakeLists.txt
+            resources/templates/app/main.cpp
+            resources/templates/app/project.nrc
+            resources/templates/dialog_app/main.cpp
+            resources/templates/dialog_app/project.nrc
+            resources/templates/empty/main.cpp
+            resources/templates/empty/project.nrc
+            resources/templates/fps_game/game_view.cpp
+            resources/templates/fps_game/game_view.hpp
+            resources/templates/game/game_view.cpp
+            resources/templates/game/game_view.hpp
+            resources/templates/game/main.cpp
+            resources/templates/game/project.dsproj
+            resources/templates/game/project.nrc
+            resources/templates/mvc_app/item_controller.cpp
+            resources/templates/mvc_app/item_controller.hpp
+            resources/templates/mvc_app/item_list.cpp
+            resources/templates/mvc_app/item_list.hpp
+            resources/templates/mvc_app/main.cpp
+            resources/templates/mvc_app/project.nrc
+            resources/templates/project.dsproj
+        ]
     }
 
     ui: {

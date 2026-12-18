@@ -1,0 +1,10 @@
+{
+    nrc: [
+        "src/%TARGET%.nrc"
+    ]
+    code: [%SOURCES%
+    ]
+    scenes: [
+        "assets/%TARGET%.gltf"
+    ]
+}

@@ -749,6 +749,7 @@ namespace neogfx
         }
     public:
         void clear();
+        char32_t character_at(position_type aPosition) const { return iText[aPosition]; }
         std::size_t paragraph_count() const;
         void delete_paragraph(std::size_t aParagraphIndex);
         i_string const& text() const;

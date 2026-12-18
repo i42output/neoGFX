@@ -40,13 +40,11 @@ namespace neogfx::DesignStudio
     // { "camera": "fly" | "orbit", "grid": <metres> }, the camera and grid the editor starts with.
     //
     //   Empty     a ground and a sun
-    //   FPS       a team deathmatch blockout: ground, cover, red and blue spawn points; the editor's fly camera at eye height
-    //   TopDown   a zone: ground, a player spawn point and monster spawns; the editor's camera looking down at it
+    //   Game      a new game's first scene: a cube and a sun
     enum class scene_template
     {
         Empty,
-        FPS,
-        TopDown
+        Game
     };
 
     namespace scene_template_detail
@@ -546,17 +544,7 @@ namespace neogfx::DesignStudio
             return n;
         }
 
-        // a node facing aYaw (radians about +y; 0 faces -z)
-        inline scene_graph::index marker(scene_graph::scene_graph_3d& aScene, scene_graph::index aParent, std::string const& aName,
-            vec3 const& aPosition, scalar aYaw, std::string const& aComponents)
-        {
-            auto const n = aScene.add_node(aName, aPosition, scene_graph::scene_graph_3d::axis_angle(vec3{ 0.0, 1.0, 0.0 }, aYaw),
-                vec3{ 1.0, 1.0, 1.0 }, aParent);
-            aScene.node(n).set_extensions(components(aComponents));
-            return n;
-        }
-
-        inline void sun(scene_graph::scene_graph_3d& aScene, scene_graph::index aParent)
+        inline void sun(scene_graph::scene_graph_3d& aScene, scene_graph::index aParent, scalar aHeight)
         {
             scene_graph::light sunLight{ scene_graph::light_type::Directional, vec3{ 1.0, 0.96, 0.88 }, 3.0 };
             sunLight.set_name("sun");
@@ -565,7 +553,7 @@ namespace neogfx::DesignStudio
             auto const rotation = scene_graph::scene_graph_3d::multiply(
                 scene_graph::scene_graph_3d::axis_angle(vec3{ 0.0, 1.0, 0.0 }, std::numbers::pi / 6.0),
                 scene_graph::scene_graph_3d::axis_angle(vec3{ 1.0, 0.0, 0.0 }, -std::numbers::pi * 55.0 / 180.0));
-            auto const n = aScene.add_node("sun", vec3{ 0.0, 30.0, 0.0 }, rotation, vec3{ 1.0, 1.0, 1.0 }, aParent);
+            auto const n = aScene.add_node("sun", vec3{ 0.0, aHeight, 0.0 }, rotation, vec3{ 1.0, 1.0, 1.0 }, aParent);
             aScene.node(n).set_light(light);
         }
     }
@@ -576,8 +564,6 @@ namespace neogfx::DesignStudio
         auto result = std::make_shared<scene_graph::scene_graph_3d>();
         auto& s = *result;
         color const ground{ 120, 132, 104 };
-        color const stone{ 128, 124, 118 };
-        color const wood{ 133, 94, 66 };
         auto const root = s.add_node(aName, vec3{});
         switch (aTemplate)
         {
@@ -585,35 +571,13 @@ namespace neogfx::DesignStudio
             s.node(root).set_extensions(components("\"editor\":{\"camera\":\"orbit\",\"grid\":1}"));
             brush(s, root, "ground", vec3{ 32.0, 1.0, 32.0 }, vec3{ 0.0, -1.0, 0.0 }, ground);
             break;
-        case scene_template::FPS:
-            s.node(root).set_extensions(components(
-                "\"editor\":{\"camera\":\"fly\",\"grid\":0.5},"
-                "\"game_mode\":{\"mode\":\"team_deathmatch\",\"teams\":[\"red\",\"blue\"],\"score_limit\":50,\"time_limit\":600}"));
-            brush(s, root, "ground", vec3{ 40.0, 1.0, 40.0 }, vec3{ 0.0, -1.0, 0.0 }, color{ 194, 178, 128 });
-            brush(s, root, "cover centre", vec3{ 4.0, 1.2, 1.0 }, vec3{ 0.0, 0.0, 0.0 }, stone);
-            brush(s, root, "cover west", vec3{ 1.0, 2.5, 6.0 }, vec3{ -8.0, 0.0, 0.0 }, stone);
-            brush(s, root, "cover east", vec3{ 1.0, 2.5, 6.0 }, vec3{ 8.0, 0.0, 0.0 }, stone);
-            brush(s, root, "crate 1", vec3{ 1.2, 1.2, 1.2 }, vec3{ 4.0, 0.0, -7.0 }, wood);
-            brush(s, root, "crate 2", vec3{ 1.2, 1.2, 1.2 }, vec3{ -4.0, 0.0, 7.0 }, wood);
-            for (int i = 0; i < 2; ++i)
-            {
-                scalar const x = i == 0 ? -3.0 : 3.0;
-                // red at -z facing +z, blue at +z facing -z
-                marker(s, root, "red spawn " + std::to_string(i + 1), vec3{ x, 0.0, -16.0 }, std::numbers::pi, "\"spawn_point\":{\"team\":\"red\"}");
-                marker(s, root, "blue spawn " + std::to_string(i + 1), vec3{ x, 0.0, 16.0 }, 0.0, "\"spawn_point\":{\"team\":\"blue\"}");
-            }
-            break;
-        case scene_template::TopDown:
-            s.node(root).set_extensions(components("\"editor\":{\"camera\":\"orbit\",\"grid\":1,\"pitch\":55}"));
-            brush(s, root, "ground", vec3{ 64.0, 1.0, 64.0 }, vec3{ 0.0, -1.0, 0.0 }, ground);
-            brush(s, root, "rock 1", vec3{ 3.0, 1.5, 2.0 }, vec3{ 8.0, 0.0, -6.0 }, stone);
-            brush(s, root, "rock 2", vec3{ 2.0, 1.0, 2.5 }, vec3{ -10.0, 0.0, 4.0 }, stone);
-            marker(s, root, "player spawn", vec3{ 0.0, 0.0, 0.0 }, 0.0, "\"spawn_point\":{}");
-            marker(s, root, "wolves", vec3{ 14.0, 0.0, 12.0 }, 0.0, "\"monster_spawn\":{\"monster\":\"wolf\",\"count\":3,\"radius\":5,\"respawn\":30}");
-            marker(s, root, "bandits", vec3{ -16.0, 0.0, -14.0 }, 0.0, "\"monster_spawn\":{\"monster\":\"bandit\",\"count\":2,\"radius\":4,\"respawn\":60}");
+        case scene_template::Game:
+            s.node(root).set_extensions(components("\"editor\":{\"camera\":\"orbit\",\"grid\":1}"));
+            brush(s, root, "cube", vec3{ 1.0, 1.0, 1.0 }, vec3{ 0.0, 0.0, 0.0 }, color{ 160, 160, 160 });
             break;
         }
-        sun(s, root);
+        // (a cube's sun near it, so that both are in view close up: where a directional light is makes no difference to its light)
+        sun(s, root, aTemplate == scene_template::Game ? 3.0 : 30.0);
         s.add_scene(aName, { root });
         return result;
     }

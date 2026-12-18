@@ -71,6 +71,8 @@ namespace neogfx::DesignStudio
         register_friendly_text(scriptEditorIconSize, "Size64x64"_s, "64dp x 64dp"_s);
         register_setting<bool>("environment.toolbars.pulse_mode_icons"_s, true, "Pulse active mode icons: %?%"_t); // (the glow of an active mode's toolbar icon (e.g. a perspective's) pulsing, else steady)
         register_setting<bool>("environment.windows_and_tabs.autoscale_docks"_s, false, "Autoscale docks: %?%"_t);
+        register_setting<bool>("text_editor.tabs_and_indentation.insert_spaces"_s, true, "Insert spaces (not tabs): %?%"_t); // (what the Tab key inserts in the script editors)
+        register_setting<std::uint32_t>("text_editor.tabs_and_indentation.tab_size"_s, 4, ng::setting_constraints<std::uint32_t>{ false, false, 1, 16, 1 }, "Tab size (spaces): %?%"_t);
         register_setting<double>("scene_editor.general.grid_size"_s, 1.0, "Default grid size (m): %?%"_t); // (the scene editors' grid (shown, and snapped to) unless the scene has its own (its "editor" component's "grid"))
         // (the physics engines available: see available_physics_engines)
         auto& physicsEngine = register_setting<physics_engine>("scene_editor.general.physics_engine"_s, physics_engine::NeoGfx, 

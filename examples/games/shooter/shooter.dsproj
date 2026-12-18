@@ -2,6 +2,13 @@
     nrc: [
         "src/shooter.nrc"
     ]
+    code: [
+        "include/shooter/arena_view.hpp"
+        "include/shooter/match.hpp"
+        "src/arena_view.cpp"
+        "src/main.cpp"
+        "src/match.cpp"
+    ]
     scenes: [
         "assets/arena.gltf"
     ]

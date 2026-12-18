@@ -43,6 +43,7 @@
 #include <neogfx/app/i_app.hpp>
 #include <neogfx/app/i_resource_manager.hpp>
 #include <neogfx/app/settings.hpp>
+#include <neogfx/gfx/graphics_context.hpp>
 #include <neogfx/hid/i_surface_manager.hpp>
 #include <neogfx/gui/window/window.hpp>
 #include <neogfx/gui/widget/text_edit.hpp>
@@ -63,7 +64,7 @@
 namespace neogfx::DesignStudio
 {
     // a script's code (see script_widget): its editor, with a gutter (beside the text: the editor's left padding) that shows the 
-    // script's breakpoints (clicked: a breakpoint toggled on the line) and, while a program being debugged is stopped in the script, 
+    // lines' numbers and, to their left, the script's breakpoints (clicked: a breakpoint toggled on the line) and, while a program being debugged is stopped in the script, 
     // the statement that it is at (highlighted, and an arrow in the gutter)
     class script_editor : public text_edit
     {
@@ -80,17 +81,31 @@ namespace neogfx::DesignStudio
     public:
         define_event(GutterClicked, gutter_clicked, std::uint32_t) ///< (a line (1-based))
     private:
-        static constexpr dimension GutterWidth = 16.0;  ///< (device-independent pixels)
+        static constexpr dimension BreakpointsWidth = 16.0; ///< (device-independent pixels)
+        static constexpr dimension NumbersGap = 8.0;        ///< (between the line numbers and the text; device-independent pixels)
+        static constexpr std::size_t MinimumDigits = 3u;    ///< (the line numbers' width: the text does not move as a short script grows)
     public:
         script_editor(i_layout& aLayout) :
-            base_type{ aLayout }
+            base_type{ aLayout },
+            iPadding{ padding() }
         {
-            auto gutter = padding();
-            gutter.left += dpi_scale(GutterWidth);
-            set_padding(gutter);
-            iSink += TextChanged([this]() { iLineStarts.reset(); });
+            set_focus_policy(focus_policy() | neogfx::focus_policy::ConsumeTabKey); // (Tab indents: see key_pressed)
+            update_gutter();
+            iSink += TextChanged([this]() { iLineStarts.reset(); update_gutter(); });
         }
     public:
+        void set_font(optional_font const& aFont) override
+        {
+            base_type::set_font(aFont);
+            update_gutter();
+        }
+        // (what Tab inserts (see key_pressed): spaces or a tab; the tab stops' spacing in characters)
+        void set_indentation(bool aInsertSpaces, position_type aTabSize)
+        {
+            iInsertSpaces = aInsertSpaces;
+            iTabSize = std::max<position_type>(aTabSize, 1);
+            set_tab_stop_hint(string{ std::string(iTabSize, '0') });
+        }
         // (the state of the breakpoints on a line (1-based), as the gutter shows them)
         void set_breakpoint_query(std::function<breakpoint_state(std::uint32_t)> aQuery)
         {
@@ -133,11 +148,13 @@ namespace neogfx::DesignStudio
         {
             base_type::paint(aGc);
             auto const inner = client_rect(false);
-            auto const gutterWidth = dpi_scale(GutterWidth);
+            auto const breakpointsWidth = dpi_scale(BreakpointsWidth);
+            auto const gutterWidth = breakpointsWidth + iNumbersWidth;
             rect const gutter{ point{ inner.left() - gutterWidth, client_rect().top() }, size{ gutterWidth, client_rect().cy } };
-            // (the gutter in the text's background (the text, scrolled horizontally, is not drawn there))
+            // (the gutter, and what is left of it, in the text's background (the text, scrolled horizontally, is not drawn there))
             auto const& paper = default_style().character().paper_color();
-            aGc.fill_rect(gutter, std::holds_alternative<color>(paper) ? std::get<color>(paper) : background_color());
+            aGc.fill_rect(rect{ client_rect().top_left(), point{ inner.left(), client_rect().bottom() } }, std::holds_alternative<color>(paper) ? std::get<color>(paper) : background_color());
+            auto const numberColour = default_text_color().with_alpha(0.5);
             auto const& starts = line_starts();
             auto const firstVisible = line_of(document_hit_test(point{ inner.left(), inner.top() }));
             auto const statementFirst = iStatement ? line_of(iStatement->first) : 0u;
@@ -150,10 +167,15 @@ namespace neogfx::DesignStudio
                     break;
                 if (r->bottom() < client_rect().top())
                     continue;
-                point const centre{ gutter.left() + gutterWidth / 2.0, r->top() + r->cy / 2.0 };
-                auto const radius = std::max(2.0, std::min(gutterWidth, r->cy) * 0.33);
+                point const centre{ gutter.left() + breakpointsWidth / 2.0, r->top() + r->cy / 2.0 };
+                auto const radius = std::max(2.0, std::min(breakpointsWidth, r->cy) * 0.33);
                 if (line >= statementFirst && line <= statementLast)
                     aGc.fill_rect(rect{ point{ inner.left(), r->top() }, size{ inner.cx, r->cy } }, statementColour.with_alpha(0.3));
+                // (its number: right-aligned)
+                string const number{ std::to_string(line) };
+                auto const numberExtents = aGc.text_extent(number, font());
+                aGc.draw_text(point{ inner.left() - dpi_scale(NumbersGap) - numberExtents.cx, r->top() + (r->cy - numberExtents.cy) / 2.0 }, 
+                    number, font(), numberColour);
                 if (iBreakpointAt)
                     switch (iBreakpointAt(line))
                     {
@@ -182,7 +204,7 @@ namespace neogfx::DesignStudio
         void mouse_button_clicked(mouse_button aButton, const point& aPosition, key_modifier aKeyModifier) override
         {
             auto const inner = client_rect(false);
-            if (aButton == mouse_button::Left && aPosition.x < inner.left() && aPosition.x >= inner.left() - dpi_scale(GutterWidth))
+            if (aButton == mouse_button::Left && aPosition.x < inner.left() && aPosition.x >= inner.left() - dpi_scale(BreakpointsWidth) - iNumbersWidth)
             {
                 // (the line beside the click)
                 GutterClicked(line_of(document_hit_test(point{ inner.left(), aPosition.y })));
@@ -190,7 +212,74 @@ namespace neogfx::DesignStudio
             }
             base_type::mouse_button_clicked(aButton, aPosition, aKeyModifier);
         }
+        bool key_pressed(scan_code_e aScanCode, key_code_e aKeyCode, key_modifier aKeyModifier) override
+        {
+            if (aScanCode != ScanCode_TAB || (aKeyModifier & (key_modifier::CTRL | key_modifier::ALT)) != key_modifier::None)
+                return base_type::key_pressed(aScanCode, aKeyCode, aKeyModifier);
+            if (!read_only())
+                indent((aKeyModifier & key_modifier::SHIFT) != key_modifier::None);
+            return true;
+        }
     private:
+        // (Tab: indents the cursor to the next tab stop or, if more than one line is selected, the lines selected; Shift+Tab: unindents the 
+        // cursor's line or the lines selected; with spaces or tabs: see set_indentation)
+        void indent(bool aUnindent)
+        {
+            auto position = static_cast<position_type>(cursor().position());
+            auto anchor = static_cast<position_type>(cursor().anchor());
+            auto const first = std::min(position, anchor);
+            auto const last = std::max(position, anchor);
+            if (!aUnindent && line_of(first) == line_of(last))
+            {
+                position_type column = 0;
+                for (auto i = line_start(line_of(first)); i < first; ++i)
+                    column += (character_at(i) == U'\t' ? iTabSize - column % iTabSize : 1);
+                if (first != last)
+                    delete_selected();
+                insert_text(string{ iInsertSpaces ? std::string(iTabSize - column % iTabSize, ' ') : std::string(1u, '\t') }, true);
+                return;
+            }
+            // (from the last line to the first, so that the starts of the lines still to do don't move; a line that the selection ends at 
+            // the start of isn't in it, and empty lines aren't indented)
+            auto const starts = line_starts();
+            auto const firstLine = line_of(first);
+            for (auto line = line_of(first != last ? last - 1 : last); line >= firstLine; --line)
+            {
+                auto const start = starts[line - 1u];
+                auto const at = [&](position_type aIndex) { return aIndex < static_cast<position_type>(document_length()) ? character_at(aIndex) : U'\n'; };
+                position_type amount = 0;
+                if (!aUnindent)
+                {
+                    if (at(start) == U'\n')
+                        continue;
+                    amount = (iInsertSpaces ? iTabSize : 1);
+                    insert_text(start, string{ std::string(amount, iInsertSpaces ? ' ' : '\t') });
+                }
+                else
+                {
+                    if (at(start) == U'\t')
+                        amount = -1;
+                    else while (amount > -iTabSize && at(start - amount) == U' ')
+                        --amount;
+                    delete_text(start, start - amount);
+                }
+                for (auto p : { &position, &anchor })
+                    if (*p > start)
+                        *p = std::max(start, *p + amount);
+            }
+            cursor().set_anchor(anchor);
+            cursor().set_position(position, false);
+        }
+        // (the gutter made as wide as the last line's number needs)
+        void update_gutter()
+        {
+            auto const digits = std::max(MinimumDigits, std::to_string(line_starts().size()).size());
+            iNumbersWidth = graphics_context{ *this, graphics_context::type::Unattached }.text_extent(string{ std::string(digits, '0') }, font()).cx + 
+                dpi_scale(NumbersGap);
+            auto gutter = iPadding;
+            gutter.left += dpi_scale(BreakpointsWidth) + iNumbersWidth;
+            set_padding(gutter);
+        }
         static bool lead_byte(char aByte)
         {
             return (static_cast<unsigned char>(aByte) & 0xC0u) != 0x80u;
@@ -211,20 +300,17 @@ namespace neogfx::DesignStudio
             if (!iLineStarts)
             {
                 iLineStarts.emplace(1u, position_type{ 0 });
-                auto const text = plain_text().to_std_string_view();
-                position_type character = 0;
-                for (auto ch : text)
-                {
-                    if (!lead_byte(ch))
-                        continue;
-                    ++character;
-                    if (ch == '\n')
-                        iLineStarts->push_back(character);
-                }
+                for (position_type i = 0, end = document_length(); i < end; ++i)
+                    if (character_at(i) == U'\n')
+                        iLineStarts->push_back(i + 1);
             }
             return *iLineStarts;
         }
     private:
+        neogfx::padding iPadding;       ///< (the editor's, without the gutter)
+        bool iInsertSpaces = true;
+        position_type iTabSize = 4;
+        dimension iNumbersWidth = 0.0;  ///< (with the gap between them and the text)
         std::function<breakpoint_state(std::uint32_t)> iBreakpointAt;
         std::optional<statement> iStatement;
         mutable std::optional<std::vector<position_type>> iLineStarts;
@@ -354,6 +440,7 @@ namespace neogfx::DesignStudio
             // (the code and its node graph, side by side (the code narrower); the graph's node selected as the code's cursor moves, and the 
             // code of the graph's node selected selected; the graph's edits of the script are the editor's)
             iSplitter.set_size_policy(size_constraint::Expanding); // (a horizontal splitter's height is otherwise its minimum)
+            iEditor.set_size_policy(size_constraint::Expanding); // (as the graph's: it otherwise keeps its height once the splitter has been dragged)
             iEditor.set_weight(size{ 2.0, 1.0 });
             iGraph.set_weight(size{ 3.0, 1.0 });
             // a script's file: the panes' widths as they were when the project's script editors' panes were last resized (or one was 
@@ -466,6 +553,18 @@ namespace neogfx::DesignStudio
             iSink += codingFont.changing(coding_font_changed);
             iSink += codingFont.changed(coding_font_changed);
             coding_font_changed();
+            // (what Tab inserts: settings)
+            auto& insertSpaces = settings->setting("text_editor.tabs_and_indentation.insert_spaces"_s);
+            auto& tabSize = settings->setting("text_editor.tabs_and_indentation.tab_size"_s);
+            auto indentation_changed = [this, &insertSpaces, &tabSize]()
+            {
+                iEditor.set_indentation(insertSpaces.value<bool>(true), tabSize.value<std::uint32_t>(true));
+            };
+            iSink += insertSpaces.changing(indentation_changed);
+            iSink += insertSpaces.changed(indentation_changed);
+            iSink += tabSize.changing(indentation_changed);
+            iSink += tabSize.changed(indentation_changed);
+            indentation_changed();
             // (the graph's grid in the workspace's grid colour (a setting))
             auto& gridColour = settings->setting("environment.workspace.grid_color"_s);
             auto grid_colour_changed = [this, &gridColour]()
@@ -514,7 +613,7 @@ namespace neogfx::DesignStudio
             }
             text_changed();
             position_changed();
-            if (!iPath.empty())
+            if (!iPath.empty() && aElement.group() == element_group::Script) // (not a source file: neos doesn't debug it)
                 connect_debugger();
             if (!iPath.empty())
             {
@@ -563,6 +662,7 @@ namespace neogfx::DesignStudio
             std::ifstream input{ file, std::ios::binary };
             std::ostringstream contents;
             contents << input.rdbuf();
+            iCrLf = contents.str().find("\r\n") != std::string::npos;
             iEditor.set_plain_text(string{ contents.str() });
             iEditor.cursor().set_position(0);
             iPath = aPath;
@@ -936,7 +1036,11 @@ namespace neogfx::DesignStudio
             if (!iModified)
                 return;
             std::ofstream output{ std::filesystem::path{ iPath }, std::ios::binary | std::ios::trunc };
-            auto const& text = iEditor.plain_text().to_std_string_view();
+            // (its line endings are as they were: the editor's are "\n")
+            std::string text;
+            for (char ch : iEditor.plain_text().to_std_string_view())
+                if (ch != '\r')
+                    text += (ch == '\n' && iCrLf) ? "\r\n" : std::string(1u, ch);
             output.write(text.data(), static_cast<std::streamsize>(text.size()));
             output.close();
             if (!output)
@@ -1269,6 +1373,7 @@ namespace neogfx::DesignStudio
         ref_ptr<text_widget> iCursorInfo;
         std::string iPath;
         bool iModified = false;
+        bool iCrLf = false;                             ///< (the script's file's line endings are "\r\n")
         std::string iExtension;
         i_script_highlighter const* iScriptHighlighter = nullptr;
         std::uint64_t iVersion = 0u;

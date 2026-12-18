@@ -251,7 +251,7 @@ namespace neogfx::DesignStudio
 
     void project::open(const i_string& aPath)
     {
-        // a project is either a single .nrc file or a project file (.dsproj) listing the .nrc files it consists of (and its scripts)
+        // a project is either a single .nrc file or a project file (.dsproj) listing the .nrc files it consists of (and its source files, scripts and scenes)
         std::filesystem::path const projectFileName{ std::filesystem::absolute(std::filesystem::path{ aPath.to_std_string() }) };
         iFiles.clear();
         iTranslations.clear();
@@ -267,6 +267,27 @@ namespace neogfx::DesignStudio
                 throw invalid_project_file("no .nrc files");
             for (auto const& nrcFile : input.root().as<neolib::fjson_object>().at("nrc"))
                 load_nrc(projectFileName.parent_path() / std::string{ nrcFile.text().begin(), nrcFile.text().end() });
+            // its source files, in its code's element: an array of their paths and of groups ("{ group: <name> code: [ ... ] }") of them
+            auto& code = *manager().library("code"_s).create_element(*iRoot, "code", "Code"_t);
+            std::function<void(i_element&, neolib::fjson_value const&)> load_code = [&](i_element& aParent, neolib::fjson_value const& aCode)
+            {
+                for (auto const& item : aCode)
+                {
+                    if (item.type() != neolib::json_type::Object)
+                    {
+                        create_element(aParent, "source_file"_s, string{ (projectFileName.parent_path() / 
+                            std::string{ item.text().begin(), item.text().end() }).lexically_normal().string() });
+                        continue;
+                    }
+                    auto const& group = item.as<neolib::fjson_object>();
+                    auto& groupElement = create_element(aParent, "code_group"_s, 
+                        string{ group.has("group") ? std::string{ group.at("group").text().begin(), group.at("group").text().end() } : std::string{} });
+                    if (group.has("code"))
+                        load_code(groupElement, group.at("code"));
+                }
+            };
+            if (input.root().as<neolib::fjson_object>().has("code"))
+                load_code(code, input.root().as<neolib::fjson_object>().at("code"));
             // (its scripts' elements: their editors are opened from Object Explorer)
             if (input.root().as<neolib::fjson_object>().has("scripts"))
                 for (auto const& script : input.root().as<neolib::fjson_object>().at("scripts"))
@@ -279,7 +300,10 @@ namespace neogfx::DesignStudio
                         std::string{ scene.text().begin(), scene.text().end() }).lexically_normal().string() });
         }
         else
+        {
             load_nrc(projectFileName);
+            manager().library("code"_s).create_element(*iRoot, "code", "Code"_t);
+        }
         for (auto& file : iFiles)
             file.saved = generate_nrc(static_cast<std::size_t>(std::distance(&iFiles[0], &file)));
         for (std::size_t i = 0u; i < iFiles.size(); ++i)
@@ -767,20 +791,40 @@ namespace neogfx::DesignStudio
             }
             save_translations(i);
         }
-        // project file listing them, and the project's scripts (paths relative to it)
+        // project file listing them, and the project's source files, scripts and scenes (paths relative to it)
         if (isProjectFile)
         {
             std::ostringstream output;
-            auto list_file = [&](std::filesystem::path const& aFilePath)
+            auto list_file = [&](std::filesystem::path const& aFilePath, std::size_t aLevel = 2u)
             {
                 std::error_code ec;
                 auto relative = std::filesystem::relative(aFilePath, projectFileName.parent_path(), ec);
-                output << indent(2u) << quoted((ec || relative.empty() ? aFilePath : relative).generic_string()) << "\n";
+                output << indent(aLevel) << quoted((ec || relative.empty() ? aFilePath : relative).generic_string()) << "\n";
             };
             output << "{\n" << indent(1u) << "nrc: [\n";
             for (auto const& file : iFiles)
                 list_file(file.path);
             output << indent(1u) << "]\n";
+            // (its source files, in their groups (see open))
+            std::function<void(i_element const&, std::size_t)> list_code = [&](i_element const& aCode, std::size_t aLevel)
+            {
+                output << indent(aLevel) << "code: [\n";
+                for (auto const& e : aCode.children())
+                {
+                    if (e->group() == element_group::SourceFile)
+                        list_file(std::filesystem::path{ e->id().to_std_string() }, aLevel + 1u);
+                    else if (e->group() == element_group::Code)
+                    {
+                        output << indent(aLevel + 1u) << "{\n" << indent(aLevel + 2u) << "group: " << quoted(e->id().to_std_string_view()) << "\n";
+                        list_code(*e, aLevel + 2u);
+                        output << indent(aLevel + 1u) << "}\n";
+                    }
+                }
+                output << indent(aLevel) << "]\n";
+            };
+            for (auto const& e : root().children())
+                if (e->group() == element_group::Code && !e->children().empty())
+                    list_code(*e, 1u);
             // (the scripts added to it (not those only opened: see open_element) that are files (their elements' ids are their paths))
             std::vector<std::filesystem::path> scripts;
             for (auto const& e : root().children())
@@ -873,6 +917,8 @@ namespace neogfx::DesignStudio
 
     void project::remove_element(i_element& aElement)
     {
+        if (aElement.group() == element_group::Code && aElement.parent().group() != element_group::Code)
+            return; // (the project's code (not a group in it): it always has it)
         ref_ptr<i_element> temp = aElement;
         // (its own windows opened in the workspace (it has no caddy), and its descendants' (e.g. a script's editor and the consoles that 
         // it has been run in), are closed with it)

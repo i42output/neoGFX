@@ -98,6 +98,10 @@
 		<target>添加脚本...</target>
 	</text>
 	<text>
+		<source>Add Source Files...</source>
+		<target>添加源文件...</target>
+	</text>
+	<text>
 		<source>Advanced</source>
 		<target>高级</target>
 	</text>
@@ -118,12 +122,28 @@
 		<target>资源</target>
 	</text>
 	<text>
+		<source>Code</source>
+		<target>代码</target>
+	</text>
+	<text>
 		<source>Default grid size (m): %?%</source>
 		<target>默认网格大小（米）：%?%</target>
 	</text>
 	<text>
+		<source>New Group</source>
+		<target>新建组</target>
+	</text>
+	<text>
 		<source>Pulse active mode icons: %?%</source>
 		<target>活动模式图标脉动：%?%</target>
+	</text>
+	<text>
+		<source>Insert spaces (not tabs): %?%</source>
+		<target>插入空格（而非制表符）：%?%</target>
+	</text>
+	<text>
+		<source>Tab size (spaces): %?%</source>
+		<target>制表符大小（空格数）：%?%</target>
 	</text>
 	<text>
 		<source>Autoscale docks: %?%</source>
@@ -280,6 +300,10 @@
 	<text>
 		<source>Explorer</source>
 		<target>资源管理器</target>
+	</text>
+	<text>
+		<source>File already exists</source>
+		<target>文件已存在</target>
 	</text>
 	<text>
 		<source>File not found</source>
@@ -560,6 +584,10 @@
 	<text>
 		<source>Remove</source>
 		<target>移除</target>
+	</text>
+	<text>
+		<source>Rename</source>
+		<target>重命名</target>
 	</text>
 	<text>
 		<source>Reset Layout</source>

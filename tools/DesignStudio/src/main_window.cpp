@@ -22,8 +22,6 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/tools/DesignStudio/context_menu.hpp>
 #include <neogfx/tools/DesignStudio/i_node.hpp>
 #include <neogfx/tools/DesignStudio/i_script_highlighter.hpp>
-#include <neogfx/tools/DesignStudio/scene_template.hpp>
-#include <neogfx/support/file/gfx/gltf.hpp>
 #include "main_window.hpp"
 #include "../element_libraries/default/src/editor_panels.hpp"
 #include "widget_caddy.hpp"
@@ -791,10 +789,11 @@ namespace neogfx::DesignStudio
                     iLastGuiEditor = weak_ref_ptr<i_element>{ *topLevel };
                     choose_perspective_for(element);
                 }
-                // (sticky notes are workflow annotations, consoles are tools and scripts and scenes are files, not objects with properties: 
-                // they aren't shown in the property explorer)
+                // (sticky notes are workflow annotations, consoles are tools and scripts, scenes and source files are files (and code groups 
+                // them), not objects with properties: they aren't shown in the property explorer)
                 if (element.type().to_std_string_view() != "sticky_note" && element.type().to_std_string_view() != "console" && 
-                    element.group() != element_group::Script && element.group() != element_group::Scene)
+                    element.group() != element_group::Script && element.group() != element_group::Scene && 
+                    element.group() != element_group::Code && element.group() != element_group::SourceFile)
                     iPropertyElement = weak_ref_ptr<i_element>{ element };
                 else
                     iPropertyElement = weak_ref_ptr<i_element>{};
@@ -838,6 +837,8 @@ namespace neogfx::DesignStudio
         objectTree.cell_action([this, &objectTree](ng::item_presentation_model_index const& aIndex)
         {
             auto& element = *iObjectModel.item(iObjectPresentationModel.to_item_model_index(aIndex));
+            if (element.group() == element_group::Code)
+                return; // (expanded or collapsed)
             if (!preview_mode() && iProjectManager.project_active() && 
                 create_caddy(iProjectManager.active_project(), element, iWorkspace.view_stack()))
             {
@@ -861,15 +862,18 @@ namespace neogfx::DesignStudio
                 if (window->is_root() && window->root().is_nested())
                     ng::service<ng::i_surface_manager>().nest_for(workspace, ng::nest_type::MDI).add(window->root().native_window());
             }
+            // (given our focus as well as activated: were it left with this tree, a click on the tree would not take the keyboard back from it, 
+            // e.g. Delete would edit the source file open in it instead of removing the element selected here)
             if (element.layout_item().as_widget().is_root())
-                element.layout_item().as_widget().root().activate();
+                element.layout_item().as_widget().root().surface().as_surface_window().native_window_focus_gained();
             objectTree.cell_action().accept();
         });
 
         // dragging elements onto Object Explorer (from within it, from the Toolbox and from the design surface) moves them (or, from the 
         // Toolbox, adds them): onto a container (layout, window, group box, tab page) appends to it, onto any other element inserts before it, 
         // onto the project/user interface makes a widget top level (not from the Toolbox); an element opened beside the project (e.g. a 
-        // script: Script|Open Script...) dropped onto the project is added to it
+        // script: Script|Open Script...) dropped onto the project is added to it; a source file or a group of 
+        // them goes into the project's code or a group in it, or before another source file
         auto& toolboxTree = iToolboxTree;
         objectTree.enable_drag_drop_source();
         objectTree.enable_drag_drop_target();
@@ -880,15 +884,21 @@ namespace neogfx::DesignStudio
             bool toCanvas = false;
             bool toProject = false;
         };
+        auto is_code = [](i_element const& aElement)
+        {
+            return aElement.group() == element_group::SourceFile || 
+                (aElement.group() == element_group::Code && aElement.has_parent() && aElement.parent().group() == element_group::Code);
+        };
         // where an element dropped at a position in Object Explorer goes (aDragged: the element being moved, if any (a new element from the 
         // Toolbox has none yet))
-        auto resolve_drop_at = [this, &objectTree](i_element* aDragged, point const& aPosition) -> object_drop
+        auto resolve_drop_at = [this, &objectTree, is_code](i_element* aDragged, point const& aPosition) -> object_drop
         {
             object_drop result;
             if (preview_mode() || !iProjectManager.project_active())
                 return result;
             bool const besideProject = (aDragged != nullptr && !aDragged->project().in_project(*aDragged));
-            if (aDragged != nullptr && !besideProject && !can_be_moved(*aDragged))
+            bool const isCode = (aDragged != nullptr && is_code(*aDragged));
+            if (aDragged != nullptr && !besideProject && !isCode && !can_be_moved(*aDragged))
                 return result;
             auto const targetIndex = objectTree.item_at(aPosition);
             if (!targetIndex)
@@ -910,6 +920,17 @@ namespace neogfx::DesignStudio
                 for (i_element const* e = &target; e->has_parent(); e = &e->parent())
                     if (&e->parent() == aDragged)
                         return result; // can't move into itself
+            }
+            if (isCode)
+            {
+                if (target.group() == element_group::Code)
+                    result.container = &target;
+                else if (target.group() == element_group::SourceFile)
+                {
+                    result.container = &target.parent();
+                    result.before = &target;
+                }
+                return result;
             }
             if (target.group() == element_group::Project || target.group() == element_group::UserInterface)
             {
@@ -945,11 +966,24 @@ namespace neogfx::DesignStudio
                 return std::holds_alternative<element_tool_t>(iToolboxModel.item(iToolboxPresentationModel.to_item_model_index(item.index())));
             return false;
         };
-        auto move_dropped = [this](i_element& aElement, object_drop const& aDrop)
+        auto move_dropped = [this, is_code](i_element& aElement, object_drop const& aDrop)
         {
             auto& project = iProjectManager.active_project();
             try
             {
+                if (is_code(aElement))
+                {
+                    project.move_element(aElement, *aDrop.container, aDrop.before);
+                    // (still selected: Object Explorer is updated without a selection)
+                    if (auto const modelIndex = iObjectModel.find_item_maybe(&aElement))
+                    {
+                        iObjectPresentationModel.expand_to(*modelIndex);
+                        auto const index = iObjectPresentationModel.from_item_model_index(*modelIndex);
+                        iObjectPresentationModel.selection_model().set_current_index(index);
+                        iObjectPresentationModel.selection_model().select(index, ng::item_selection_operation::ClearAndSelect);
+                    }
+                    return;
+                }
                 // (an element moved from a window not yet opened is opened first: moving it moves its widget)
                 if (!aDrop.toProject)
                     create_caddy(project, aElement, iWorkspace.view_stack());
@@ -1010,7 +1044,7 @@ namespace neogfx::DesignStudio
                 move_dropped(aElement, drop);
             return true; // (released over Object Explorer: not dropped on the design surface whether or not it was moved)
         });
-        // what is dragged from Object Explorer is shown under the mouse: the element's icon and id
+        // what is dragged from Object Explorer is shown under the mouse: the element's icon and text
         iSink += iObjectPresentationModel.dragging_item_render_info([&objectTree](i_drag_drop_item const& aItem, bool& aCanRender, size& aExtents)
         {
             size const icon{ 16.0_dip, 16.0_dip };
@@ -1023,7 +1057,7 @@ namespace neogfx::DesignStudio
             size const icon{ 16.0_dip, 16.0_dip };
             auto const position = aPosition + point{ icon * 0.75 }; // (beside the mouse pointer)
             aGc.draw_texture(rect{ position, icon }, element.library().element_icon(element.type()));
-            aGc.draw_text(position + point{ icon.cx * 1.25, (icon.cy - objectTree.font().height()) / 2.0 }, string{ element.id() }, objectTree.font(),
+            aGc.draw_text(position + point{ icon.cx * 1.25, (icon.cy - objectTree.font().height()) / 2.0 }, iObjectModel.cell_data(iObjectPresentationModel.to_item_model_index(aItem.index()).with_column(0u)).to_string(), objectTree.font(),
                 text_format{ service<i_app>().current_style().palette().color(color_role::Text), text_effect{ text_effect_type::Outline, 
                     service<i_app>().current_style().palette().color(color_role::Base), 2.0 } });
         });
@@ -1159,7 +1193,93 @@ namespace neogfx::DesignStudio
         objectTree.cell_context_menu([&](item_presentation_model_index const& aIndex)
         {
             auto& element = *iObjectModel.item(iObjectPresentationModel.to_item_model_index(aIndex));
-            display_element_context_menu(objectTree, element);
+            if (element.group() != element_group::Code && element.group() != element_group::SourceFile)
+            {
+                display_element_context_menu(objectTree, element);
+                return;
+            }
+            // (source files and groups of them are added to the group (or the project's code), or beside the source file, clicked)
+            auto& project = element.project();
+            auto& code = element.group() == element_group::Code ? element : element.parent();
+            bool const isGroup = element.group() == element_group::Code && element.parent().group() == element_group::Code;
+            enum class chosen { None, AddFiles, NewGroup, Rename } choice = chosen::None;
+            {
+                ng::action actionAddFiles{ "Add Source Files..."_t };
+                ng::action actionNewGroup{ "New Group"_t };
+                ng::action actionRename{ "Rename"_t };
+                actionAddFiles.triggered([&]() { choice = chosen::AddFiles; });
+                actionNewGroup.triggered([&]() { choice = chosen::NewGroup; });
+                actionRename.triggered([&]() { choice = chosen::Rename; });
+                ng::sink sink = element.context_menu([&](i_menu& aMenu)
+                {
+                    aMenu.add_action(actionAddFiles);
+                    aMenu.add_action(actionNewGroup);
+                    if (isGroup)
+                        aMenu.add_action(actionRename);
+                    aMenu.add_separator();
+                });
+                display_element_context_menu(objectTree, element);
+            }
+            auto rename = [&](i_element& aGroup)
+            {
+                auto const modelIndex = iObjectModel.find_item_maybe(&aGroup);
+                if (!modelIndex)
+                    return;
+                iObjectPresentationModel.expand_to(*modelIndex);
+                auto const index = iObjectPresentationModel.from_item_model_index(*modelIndex);
+                objectTree.make_visible(index);
+                objectTree.edit(index);
+                if (objectTree.editing() && objectTree.editor_has_text_edit())
+                    objectTree.editor_text_edit().select_all();
+            };
+            switch (choice)
+            {
+            case chosen::None:
+                break;
+            case chosen::AddFiles:
+                if (auto const files = ng::open_file_dialog(mainWindow, ng::file_dialog_spec{ "Add Source Files", {}, 
+                    { "*.c", "*.cc", "*.cpp", "*.cxx", "*.h", "*.hh", "*.hpp", "*.hxx", "*.inl", "*.ipp" }, "Source Files" }, true))
+                    for (auto const& file : *files)
+                    {
+                        // (one already in the project isn't added again)
+                        bool existing = false;
+                        project.root().visit([&](i_element& e)
+                        {
+                            std::error_code ec;
+                            if (e.group() == element_group::SourceFile && std::filesystem::equivalent(
+                                std::filesystem::path{ e.id().to_std_string() }, std::filesystem::path{ file }, ec) && !ec)
+                                existing = true;
+                        });
+                        if (!existing)
+                            project.create_element(code, "source_file"_s, ng::string{ file });
+                    }
+                break;
+            case chosen::NewGroup:
+                rename(project.create_element(code, "code_group"_s, "New Group"_t));
+                break;
+            case chosen::Rename:
+                rename(element);
+                break;
+            }
+        });
+
+        // a group of source files renamed (its node's text edited)
+        iSink += iObjectModel.item_changed([&](item_model_index const& aIndex)
+        {
+            auto& element = *iObjectModel.item(aIndex);
+            if (aIndex.column() != 0u || element.group() != element_group::Code)
+                return;
+            auto const name = iObjectModel.cell_data(aIndex).to_string();
+            if (name == element.id())
+                return;
+            if (name.empty())
+            {
+                iObjectModel.update_cell_data(aIndex, string{ element.id() });
+                return;
+            }
+            element.set_id(name);
+            element.project().set_dirty();
+            element.project().set_element_modified(element);
         });
 
         objectTree.Focus([&](neogfx::focus_event aEvent, focus_reason aReason)
@@ -2258,11 +2378,14 @@ namespace neogfx::DesignStudio
                 return;
             auto& project = aProjectManager.active_project();
             std::string path;
-            // a project of more than one .nrc file, or with scripts or scenes (files) added to it, is saved as a project file (.dsproj) listing them
+            // a project of more than one .nrc file, or with source files, scripts or scenes (files) added to it, is saved as a project file 
+            // (.dsproj) listing them
             bool needsProjectFile = project.file_count() > 1u;
             for (auto const& e : project.root().children())
                 if ((e->group() == element_group::Script || e->group() == element_group::Scene) && project.in_project(*e) && 
                     std::filesystem::path{ e->id().to_std_string() }.is_absolute())
+                    needsProjectFile = true;
+                else if (e->group() == element_group::Code && !e->children().empty())
                     needsProjectFile = true;
             if (project.has_path() && (!needsProjectFile || std::filesystem::path{ project.path().to_std_string() }.extension() == ".dsproj"))
                 path = project.path().to_std_string();
@@ -2322,47 +2445,41 @@ namespace neogfx::DesignStudio
             project.root().visit([](i_element& aElement) { aElement.apply_attributes(show_ids()); });
         });
 
-        aApp.action_file_new().triggered([&]()
+        aApp.action_file_new().triggered([&, open_files]()
         {
             new_project_dialog_ex dialog{ mainWindow };
-            if (dialog.exec() == ng::dialog_result::Accepted)
+            if (dialog.exec() != ng::dialog_result::Accepted)
+                return;
+            try
             {
-                auto& project = aProjectManager.create_project(dialog.projectName.text(), dialog.projectNamespace.text());
-                project.set_dirty();
-                project.root();
-                // a 3D game's first scene (a glTF file in the project's folder, made for the kind of game unless it is already there), 
-                // added to the project and opened
-                if (dialog.type3DFPSGame.is_checked() || dialog.type3DTopDownGame.is_checked())
+                open_files({ dialog.create_project() });
+                if (!dialog.is_game())
+                    return;
+                // a game's first scene opened, in the game's perspective
+                if (auto const perspective = find_perspective(dialog.perspective()))
+                    select_perspective(*perspective);
+                for (auto const& element : aProjectManager.active_project().root().children())
                 {
-                    auto const kind = dialog.type3DFPSGame.is_checked() ? scene_template::FPS : scene_template::TopDown;
-                    auto const name = dialog.projectName.text().to_std_string();
-                    auto const folder = std::filesystem::path{ dialog.projectLocation.text().to_std_string() } / name;
-                    auto const scenePath = (folder / (name + ".gltf")).lexically_normal();
-                    try
+                    if (element->group() != element_group::Scene)
+                        continue;
+                    auto& scene = *element;
+                    auto& workspace = iWorkspace.view_stack();
+                    auto scratch = ng::make_ref<ng::widget<>>(workspace.root().as_widget());
+                    scene.create_layout_item(*scratch);
+                    if (scene.has_layout_item() && scene.layout_item().is_widget())
                     {
-                        if (!std::filesystem::exists(scenePath))
-                        {
-                            std::filesystem::create_directories(folder);
-                            ng::file::gltf::write(*make_scene(kind, name), scenePath.string());
-                        }
-                        auto& scene = project.create_element(project.root(), "scene"_s, ng::string{ scenePath.string() });
-                        auto& workspace = iWorkspace.view_stack();
-                        auto scratch = ng::make_ref<ng::widget<>>(workspace.root().as_widget());
-                        scene.create_layout_item(*scratch);
-                        if (scene.has_layout_item() && scene.layout_item().is_widget())
-                        {
-                            auto window = ng::ref_ptr<ng::i_widget>{ scene.layout_item().as_widget() };
-                            workspace.add(window);
-                            window->move(ng::point{ 32.0_dip, 32.0_dip });
-                            if (window->is_root() && window->root().is_nested())
-                                ng::service<ng::i_surface_manager>().nest_for(workspace, ng::nest_type::MDI).add(window->root().native_window());
-                        }
+                        auto window = ng::ref_ptr<ng::i_widget>{ scene.layout_item().as_widget() };
+                        workspace.add(window);
+                        window->move(ng::point{ 32.0_dip, 32.0_dip });
+                        if (window->is_root() && window->root().is_nested())
+                            ng::service<ng::i_surface_manager>().nest_for(workspace, ng::nest_type::MDI).add(window->root().native_window());
                     }
-                    catch (std::exception const& e)
-                    {
-                        ng::service<ng::i_surface_manager>().display_error_message("New Project"_t, ng::string{ e.what() });
-                    }
+                    break;
                 }
+            }
+            catch (std::exception const& e)
+            {
+                ng::service<ng::i_surface_manager>().display_error_message("New Project"_t, ng::string{ e.what() });
             }
         });
 

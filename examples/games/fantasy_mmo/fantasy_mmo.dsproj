@@ -2,6 +2,15 @@
     nrc: [
         "src/fantasy_mmo.nrc"
     ]
+    code: [
+        "include/fantasy_mmo/rules.hpp"
+        "include/fantasy_mmo/world.hpp"
+        "include/fantasy_mmo/zone_view.hpp"
+        "src/main.cpp"
+        "src/rules.cpp"
+        "src/world.cpp"
+        "src/zone_view.cpp"
+    ]
     scenes: [
         "assets/zone.gltf"
     ]

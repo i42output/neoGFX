@@ -32,11 +32,13 @@ namespace neogfx::DesignStudio
             {
             case element_group::Project:
             case element_group::UserInterface:
+            case element_group::Code:
             case element_group::App:
             case element_group::Menu:
             case element_group::Node:
             case element_group::Script:
             case element_group::Scene:
+            case element_group::SourceFile:
             case element_group::Widget:
             case element_group::Layout:
             case element_group::Workflow:
@@ -46,10 +48,10 @@ namespace neogfx::DesignStudio
             }
         }
 
-        // the text an element's node shows: its id, but a script's or a scene's (a file: its id is its path) file name
+        // the text an element's node shows: its id, but a script's, a scene's or a source file's (a file: its id is its path) file name
         string node_text(i_element const& aElement)
         {
-            if (aElement.group() == element_group::Script || aElement.group() == element_group::Scene)
+            if (aElement.group() == element_group::Script || aElement.group() == element_group::Scene || aElement.group() == element_group::SourceFile)
             {
                 auto const name = std::filesystem::path{ aElement.id().to_std_string() }.filename().u8string();
                 if (!name.empty())
@@ -198,11 +200,13 @@ namespace neogfx::DesignStudio
                         break;
                     case element_group::Project:
                     case element_group::UserInterface:
+                    case element_group::Code:
                     case element_group::App:
                     case element_group::Menu:
                     case element_group::Node:
                     case element_group::Script:
                     case element_group::Scene:
+                    case element_group::SourceFile:
                     case element_group::Widget:
                     case element_group::Layout:
                     case element_group::Workflow:
@@ -346,12 +350,19 @@ namespace neogfx::DesignStudio
     {
         auto result = basic_item_presentation_model::cell_flags(aIndex);
         auto const& e = *item_model().item(to_item_model_index(aIndex));
-        // widgets and layouts can be dragged to move them; an element beside the project (e.g. a script opened rather than added) can be 
-        // dragged onto the project to add it to it
+        // widgets and layouts, and source files and groups of them, can be dragged to move them; an element beside the project (e.g. a 
+        // script opened rather than added) can be dragged onto the project to add it to it
         bool const movable = (e.group() == element_group::Widget || e.group() == element_group::Layout) && e.has_caddy() &&
             !(e.has_layout_item() && e.layout_item().is_widget() && e.layout_item().as_widget().is_root());
-        if (movable || beside_project(e))
+        bool const isCodeGroup = e.group() == element_group::Code && e.has_parent() && e.parent().group() == element_group::Code;
+        bool const isSourceFile = e.group() == element_group::SourceFile;
+        if (movable || beside_project(e) || isCodeGroup || isSourceFile)
             result |= ng::item_cell_flags::Draggable;
+        // (a group of source files can be renamed, but not by clicking it: double-clicking it expands or collapses it)
+        if (isCodeGroup)
+            result &= ~ng::item_cell_flags::EditableOnInputEvent;
+        else if (isSourceFile || e.group() == element_group::Code)
+            result &= ~ng::item_cell_flags::Editable;
         return result;
     }
 }

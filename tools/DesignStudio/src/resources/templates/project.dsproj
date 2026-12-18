@@ -1,0 +1,7 @@
+{
+    nrc: [
+        "src/%TARGET%.nrc"
+    ]
+    code: [%SOURCES%
+    ]
+}

@@ -917,7 +917,8 @@ namespace neogfx
                         keyboard_event_type::KeyPressed, scanCode, neogfxKeyCode, modifiers,
                         static_cast<native_scan_code_e>(keyCode), static_cast<native_key_code_e>(keySymbol) });
                 }
-                if (!text.empty() && (text.size() > 1 || text[0] >= ' ' || std::isspace(text[0])))
+                // (a control character is not text, e.g. the Delete key's DEL)
+                if (!text.empty() && (text.size() > 1 || (text[0] >= ' ' && text[0] != '\x7F') || std::isspace(text[0])))
                     target->push_event(keyboard_event{
                         systemKey ? keyboard_event_type::SysTextInput : keyboard_event_type::TextInput,
                         string{ text }, KeyCode_UNKNOWN, modifiers,

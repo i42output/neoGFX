@@ -1,0 +1,29 @@
+{
+    namespace: "%NAMESPACE%"
+
+    ui: {
+        %class:main app%: {
+            app: {
+                id: %local:main application%
+                name: "%NAME%"
+            }
+        }
+        %class:main window%: {
+            window: {
+                id: %local:application window%
+                title: "%NAME%"
+                default_size: [ 1280dip 720dip ]
+                menu_bar: {
+                    id: %local:application menu%
+                    menu: {
+                        title: "&File"
+                        action: %local:main application%.actionFileExit
+                    }
+                }
+                status_bar: {
+                    id: %local:application status%
+                }
+            }
+        }
+    }
+}

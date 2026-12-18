@@ -1,0 +1,30 @@
+{
+    namespace: "%NAMESPACE%"
+
+    ui: {
+        %class:main app%: {
+            app: {
+                id: %local:main application%
+                name: "%NAME%"
+            }
+        }
+        %class:main dialog%: {
+            dialog: {
+                id: %local:application dialog%
+                title: "%NAME%"
+                style: [Dialog TitleBar Close InitiallyCentered]
+                button_box: [Ok Cancel]
+                default_focus: %local:name edit%
+                horizontal_layout: {
+                    label: {
+                        text: "Name:"
+                    }
+                    line_edit: {
+                        id: %local:name edit%
+                        size_hint: "A name of about this length"
+                    }
+                }
+            }
+        }
+    }
+}

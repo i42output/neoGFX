@@ -1261,7 +1261,8 @@ namespace neogfx
                     ::xkb_state_key_get_utf8(iXkbState, xkbKeyCode, buffer, sizeof(buffer));
                     text = buffer;
                 }
-                if (!text.empty() && (text.size() > 1 || text[0] >= ' ' || std::isspace(text[0])))
+                // (a control character is not text, e.g. the Delete key's DEL)
+                if (!text.empty() && (text.size() > 1 || (text[0] >= ' ' && text[0] != '\x7F') || std::isspace(text[0])))
                     target->push_event(keyboard_event{
                         systemKey ? keyboard_event_type::SysTextInput : keyboard_event_type::TextInput,
                         string{ text }, KeyCode_UNKNOWN, modifiers,

@@ -66,7 +66,8 @@ namespace neogfx::DesignStudio
         Widget,
         Layout,
         Workflow,
-        Scene       // a 3D scene (a glTF file) edited in its own window
+        Scene,      // a 3D scene (a glTF file) edited in its own window
+        SourceFile  // a source file, in the project's code (element_group::Code) or a group in it, edited in its own window
     };
 
     class i_element_library;
@@ -103,6 +104,7 @@ namespace neogfx::DesignStudio
         virtual element_group group() const = 0;
         virtual neolib::i_string const& type() const = 0;
         virtual neolib::i_string const& id() const = 0;
+        virtual void set_id(neolib::i_string const& aId) = 0;
     public:
         virtual i_element const& root() const = 0;
         virtual i_element& root() = 0;
