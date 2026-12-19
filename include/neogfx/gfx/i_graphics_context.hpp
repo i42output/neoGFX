@@ -68,15 +68,9 @@ namespace neogfx
         class attachment
         {
         public:
-            attachment(i_ping_pong_buffer& aPingPongBuffer, std::unique_ptr<i_graphics_context>&& aGc) :
-                iPingPongBuffer{ aPingPongBuffer },
-                iGc{ std::move(aGc) }
-            {
-            }
-            ~attachment()
-            {
-                iPingPongBuffer.release();
-            }
+            // (defined below i_graphics_context: they need it to be a complete type (std::unique_ptr's destructor))
+            attachment(i_ping_pong_buffer& aPingPongBuffer, std::unique_ptr<i_graphics_context>&& aGc);
+            ~attachment();
         public:
             i_graphics_context& gc()
             {
@@ -556,6 +550,17 @@ namespace neogfx
             fill_rounded_rect(aRect, vec4{ aRadius, aRadius, aRadius, aRadius }, aFill);
         }
     };
+
+    inline ping_pong_buffers::attachment::attachment(i_ping_pong_buffer& aPingPongBuffer, std::unique_ptr<i_graphics_context>&& aGc) :
+        iPingPongBuffer{ aPingPongBuffer },
+        iGc{ std::move(aGc) }
+    {
+    }
+
+    inline ping_pong_buffers::attachment::~attachment()
+    {
+        iPingPongBuffer.release();
+    }
 
     ssbo_range path_to_vertices(path const& aPath, path::sub_path_type const& aSubPath);
     
