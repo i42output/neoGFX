@@ -17,6 +17,8 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <map>
+#include <string>
 #include <neogfx/tools/DesignStudio/DesignStudio.hpp>
 #include "DesignStudio.ui.hpp"
 #include <neogfx/tools/DesignStudio/project_manager.hpp>
@@ -55,13 +57,17 @@ namespace neogfx::DesignStudio
             iMainWindow.emplace(*this, *iSettings, *iProjectManager);
             iMainWindow->reference_counted<i_ide>::add_ref();
 
+            // (in the order of their names whatever the order they were loaded in (the file system's): that of their menus)
+            std::map<std::string, ref_ptr<i_element_library>> elementLibraries;
             for (auto const& plugin : plugin_manager().plugins())
             {
                 ref_ptr<i_element_library> elementLibrary;
                 plugin->discover(elementLibrary);
                 if (elementLibrary)
-                    elementLibrary->ide_ready(*iMainWindow);
+                    elementLibraries[plugin->name().to_std_string()] = elementLibrary;
             }
+            for (auto const& elementLibrary : elementLibraries)
+                elementLibrary.second->ide_ready(*iMainWindow);
         }
     protected:
         bool discover(const uuid& aId, void*& aObject) override

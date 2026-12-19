@@ -4,6 +4,18 @@ find_package(libssh CONFIG REQUIRED)
 neogfx_add_plugin(DesignStudio_default_elements default .nel
     src/library.cpp
     src/plugin.cpp
+    src/child_process.cpp
+    src/cmake_build.cpp
+    src/code_debugger.cpp
+    src/code_menu.cpp
+    src/native_debugger_dbgeng.cpp
+    src/native_debugger_gdb.cpp
+    src/child_process.hpp
+    src/cmake_build.hpp
+    src/code_debug_pane.hpp
+    src/code_debugger.hpp
+    src/code_menu.hpp
+    src/native_debugger.hpp
     src/console_widget.hpp
     src/editor_panels.hpp
     src/library.hpp

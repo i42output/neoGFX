@@ -422,6 +422,7 @@ namespace neogfx::DesignStudio
         define_declared_event(Requested, requested, request)
         define_declared_event(BreakpointsChanged, breakpoints_changed)
         define_declared_event(LocationChanged, location_changed)
+        define_event(ShortcutsChanged, shortcuts_changed)
     private:
         using value = neos_debug_pane::value;
         static constexpr std::chrono::milliseconds Poll{ 20 };
@@ -519,6 +520,17 @@ namespace neogfx::DesignStudio
         bool debugging() const final
         {
             return iDebugging;
+        }
+        void enable_shortcuts(bool aEnable) final
+        {
+            if (iShortcuts == aEnable)
+                return;
+            iShortcuts = aEnable;
+            ShortcutsChanged();
+        }
+        bool shortcuts() const
+        {
+            return iShortcuts;
         }
         bool stopped() const final
         {
@@ -980,6 +992,7 @@ namespace neogfx::DesignStudio
         bool iStopOnEntry = false;      ///< (the next program debugged stops at its first statement (read by begin_run: under the mutex))
         // (GUI thread)
         neolib::string iActiveScript;
+        bool iShortcuts = true;
         std::optional<dockable> iPane;
         std::optional<neolib::callback_timer> iPoller;
         std::uint64_t iRunSerialSeen = 0u;
@@ -1706,7 +1719,6 @@ namespace neogfx::DesignStudio
     neos_element_library::neos_element_library(neolib::i_application& aApplication, std::string const& aPluginPath) :
         iApplication{ aApplication },
         iPluginPath{ aPluginPath },
-        iClientManager{ aApplication },
         iElementsOrdered
         {
         },
@@ -1734,14 +1746,14 @@ namespace neogfx::DesignStudio
         iNewScript.set_group(library_id());
         iOpenScript.set_group(library_id());
         iAddScript.set_group(library_id());
-        iStartDebugging.set_group(library_id()).set_shortcut("F5");
-        iStartWithoutDebugging.set_group(library_id()).set_shortcut("Ctrl+F5");
-        iStepInto.set_group(library_id()).set_shortcut("F11");
-        iStepOver.set_group(library_id()).set_shortcut("F10");
-        iStepOut.set_group(library_id()).set_shortcut("Shift+F11");
-        iBreakAll.set_group(library_id()).set_shortcut("Ctrl+Alt+Break");
-        iStopDebugging.set_group(library_id()).set_shortcut("Shift+F5");
-        iToggleBreakpoint.set_group(library_id()).set_shortcut("F9");
+        iStartDebugging.set_group(library_id());
+        iStartWithoutDebugging.set_group(library_id());
+        iStepInto.set_group(library_id());
+        iStepOver.set_group(library_id());
+        iStepOut.set_group(library_id());
+        iBreakAll.set_group(library_id());
+        iStopDebugging.set_group(library_id());
+        iToggleBreakpoint.set_group(library_id());
         iNewBreakpoint.set_group(library_id());
         iDeleteAllBreakpoints.set_group(library_id());
         iDisableAllBreakpoints.set_group(library_id());
@@ -1780,7 +1792,8 @@ namespace neogfx::DesignStudio
         iScriptMenu.add_action(iImportScriptingLanguage);
         iScriptMenu.add_action(iEditScriptingLanguage);
 
-        iClientManager->start_console_client_session(
+        // (not kept: this library is unloaded after the app, whose it is, has been destroyed)
+        ref_ptr<i_console_client_manager>{ aApplication }->start_console_client_session(
             [&](i_terminal& aTerminal, i_string const& aCommand, i_ref_ptr<i_console_client>& aClient)
             {
                 auto bits = neolib::tokens(aCommand.to_std_string(), " "s);
@@ -1935,6 +1948,20 @@ namespace neogfx::DesignStudio
         };
         iSink += debugger.LocationChanged(update_actions);
         update_actions();
+        // (their shortcuts: the Code menu has the same ones, so only while it doesn't (see i_script_debugger::enable_shortcuts))
+        auto update_shortcuts = [this, &debugger]()
+        {
+            for (auto const& s : std::initializer_list<std::pair<action*, char const*>>{ 
+                { &iStartDebugging, "F5" }, { &iStartWithoutDebugging, "Ctrl+F5" }, { &iStepInto, "F11" }, { &iStepOver, "F10" }, { &iStepOut, "Shift+F11" }, { &iBreakAll, "Ctrl+Alt+Break" }, { &iStopDebugging, "Shift+F5" }, { &iToggleBreakpoint, "F9" } })
+                if (debugger.shortcuts())
+                    s.first->set_shortcut(s.second);
+                else
+                    s.first->set_shortcut(optional_key_sequence{});
+        };
+        iSink += debugger.ShortcutsChanged(update_shortcuts);
+        update_shortcuts();
+        for (auto* a : { &iStartDebugging, &iStartWithoutDebugging, &iStepInto, &iStepOver, &iStepOut, &iBreakAll, &iStopDebugging, &iToggleBreakpoint })
+            service<i_app>().add_action(*a);
     }
 
     const neos_element_library::elements_t& neos_element_library::elements() const

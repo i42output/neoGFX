@@ -24,6 +24,7 @@
 #include <neogfx/gui/widget/i_dockable.hpp>
 #include <neogfx/gui/layout/i_layout.hpp>
 #include <neogfx/tools/DesignStudio/i_project_manager.hpp>
+#include <neogfx/tools/DesignStudio/i_element.hpp>
 #include <neogfx/tools/DesignStudio/DesignStudio.hpp>
 
 namespace neogfx::DesignStudio
@@ -33,6 +34,8 @@ namespace neogfx::DesignStudio
         uuid constexpr MenuBar{ 0x8e46be79, 0x7a87, 0x403b, 0x9c5f, { 0xb5, 0xc0, 0x3e, 0x2b, 0xb8, 0x99 } };
         uuid constexpr ToolsMenu{ 0x486a96f9, 0x397e, 0x4005, 0x80c9, { 0xa7, 0xb8, 0xeb, 0x29, 0xf5, 0x9a } };
     }
+
+    enum class output_tab { Build, Program };
 
     class i_ide : public ng::i_reference_counted
     {
@@ -65,8 +68,16 @@ namespace neogfx::DesignStudio
         virtual void update_scene_toolbox() = 0;
     public:
         declare_event(perspective_changed)
-        // the perspective chosen (in the title bar): its App element type (e.g. "3D_FPS_game")
+        // the perspective chosen (in the title bar): its App element type (e.g. "3D_FPS_game"), or "code"
         virtual i_string const& perspective() const = 0;
+        // an element's editor opened or activated (e.g. a source file's): the perspective switched to one that shows it, if need be
+        virtual void show_editor(i_element& aElement) = 0;
+    public:
+        // the Output pane's tabs (in the bottom dock): Build (a build's output), and App (that of the program being run or debugged): 
+        // shown; emptied; text added to its end (GUI thread)
+        virtual void show_output(output_tab aTab) = 0;
+        virtual void clear_output(output_tab aTab) = 0;
+        virtual void write_output(output_tab aTab, i_string const& aText) = 0;
     public:
         static uuid const& iid() { static uuid const sIid{ 0x7ca9ec87, 0xda34, 0x4c28, 0xb843, { 0xc1, 0x3e, 0x93, 0x81, 0xe0, 0xcf } }; return sIid; }
     };

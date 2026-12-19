@@ -3,20 +3,30 @@
         "src/hover_racer.nrc"
     ]
     code: [
-        "include/hover_racer/animal_print.hpp"
-        "include/hover_racer/circuit.hpp"
-        "include/hover_racer/hover_racer.hpp"
-        "include/hover_racer/neogfx_physics.hpp"
-        "include/hover_racer/race.hpp"
-        "include/hover_racer/race_view.hpp"
-        "include/hover_racer/track.hpp"
-        "src/animal_print.cpp"
-        "src/circuit.cpp"
-        "src/main.cpp"
-        "src/neogfx_physics.cpp"
-        "src/race.cpp"
-        "src/race_view.cpp"
-        "src/track.cpp"
+        {
+            group: "Header Files"
+            code: [
+                "include/hover_racer/animal_print.hpp"
+                "include/hover_racer/circuit.hpp"
+                "include/hover_racer/hover_racer.hpp"
+                "include/hover_racer/neogfx_physics.hpp"
+                "include/hover_racer/race.hpp"
+                "include/hover_racer/race_view.hpp"
+                "include/hover_racer/track.hpp"
+            ]
+        }
+        {
+            group: "Source Files"
+            code: [
+                "src/animal_print.cpp"
+                "src/circuit.cpp"
+                "src/main.cpp"
+                "src/neogfx_physics.cpp"
+                "src/race.cpp"
+                "src/race_view.cpp"
+                "src/track.cpp"
+            ]
+        }
     ]
     scenes: [
         "assets/neon_eight.gltf"

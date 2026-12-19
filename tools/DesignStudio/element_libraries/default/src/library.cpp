@@ -70,6 +70,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include "console_widget.hpp"
 #include "scene_editor.hpp"
 #include "asset_toolbox.hpp"
+#include "code_menu.hpp"
 #include "library.hpp"
 
 namespace neogfx::DesignStudio
@@ -196,6 +197,7 @@ namespace neogfx::DesignStudio
         iSceneMenu.add_action(iNewScene);
         iSceneMenu.add_action(iOpenScene);
         iSceneMenu.add_action(iAddScene);
+        iCodeMenu = std::make_shared<code_menu>(library_id());
     }
 
     default_element_library::~default_element_library()
@@ -215,6 +217,7 @@ namespace neogfx::DesignStudio
         // scenes beside the project (they aren't part of it: see i_project::open_element), Add Scene adds them to it; each is edited in a
         // scene editor, a nested window on the IDE's workspace (as a script is)
         aIde.add_sub_menu(id::MenuBar, iSceneMenu);
+        iCodeMenu->ide_ready(aIde, *ref_ptr<i_settings>{ application() });
         auto& projectManager = aIde.projects();
         auto& workspace = aIde.workspace();
         auto update_menu = [this, &projectManager]()

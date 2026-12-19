@@ -46,6 +46,10 @@
 		<target>3D 俯视角游戏</target>
 	</text>
 	<text>
+		<source>A breakpoint: [file:]line [if condition]</source>
+		<target>断点：[文件:]行 [if 条件]</target>
+	</text>
+	<text>
 		<source>A breakpoint: [file:]line [if condition]; a catchpoint: throw [exception] [if condition]</source>
 		<target>断点：[文件:]行 [if 条件]；捕获点：throw [异常] [if 条件]</target>
 	</text>
@@ -98,6 +102,14 @@
 		<target>添加脚本...</target>
 	</text>
 	<text>
+		<source>Add Source File</source>
+		<target>添加源文件</target>
+	</text>
+	<text>
+		<source>Add Source File...</source>
+		<target>添加源文件...</target>
+	</text>
+	<text>
 		<source>Add Source Files...</source>
 		<target>添加源文件...</target>
 	</text>
@@ -122,28 +134,80 @@
 		<target>资源</target>
 	</text>
 	<text>
+		<source>Build</source>
+		<target>生成</target>
+	</text>
+	<text>
+		<source>Build folder (blank: beside the project's, its name + -build): %?nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn%</source>
+		<target>生成文件夹（留空：与项目文件夹同级，名称加 -build）：%?nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn%</target>
+	</text>
+	<text>
+		<source>Cancel Build</source>
+		<target>取消生成</target>
+	</text>
+	<text>
+		<source>CMake options: %?nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn%</source>
+		<target>CMake 选项：%?nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn%</target>
+	</text>
+	<text>
 		<source>Code</source>
 		<target>代码</target>
+	</text>
+	<text>
+		<source>Code Debug</source>
+		<target>代码调试</target>
+	</text>
+	<text>
+		<source>Configuration</source>
+		<target>配置</target>
+	</text>
+	<text>
+		<source>Configuration: %?nnnnnnnnnnnnnnnn%</source>
+		<target>配置：%?nnnnnnnnnnnnnnnn%</target>
 	</text>
 	<text>
 		<source>Default grid size (m): %?%</source>
 		<target>默认网格大小（米）：%?%</target>
 	</text>
 	<text>
-		<source>New Group</source>
-		<target>新建组</target>
+		<source>Exception</source>
+		<target>异常</target>
 	</text>
 	<text>
-		<source>Pulse active mode icons: %?%</source>
-		<target>活动模式图标脉动：%?%</target>
+		<source>File already exists</source>
+		<target>文件已存在</target>
 	</text>
 	<text>
 		<source>Insert spaces (not tabs): %?%</source>
 		<target>插入空格（而非制表符）：%?%</target>
 	</text>
 	<text>
-		<source>Tab size (spaces): %?%</source>
-		<target>制表符大小（空格数）：%?%</target>
+		<source>New Group</source>
+		<target>新建组</target>
+	</text>
+	<text>
+		<source>New Source File</source>
+		<target>新建源文件</target>
+	</text>
+	<text>
+		<source>New Source File...</source>
+		<target>新建源文件...</target>
+	</text>
+	<text>
+		<source>Open Source File</source>
+		<target>打开源文件</target>
+	</text>
+	<text>
+		<source>Open Source File...</source>
+		<target>打开源文件...</target>
+	</text>
+	<text>
+		<source>Output</source>
+		<target>输出</target>
+	</text>
+	<text>
+		<source>Pulse active mode icons: %?%</source>
+		<target>活动模式图标脉动：%?%</target>
 	</text>
 	<text>
 		<source>Autoscale docks: %?%</source>
@@ -300,10 +364,6 @@
 	<text>
 		<source>Explorer</source>
 		<target>资源管理器</target>
-	</text>
-	<text>
-		<source>File already exists</source>
-		<target>文件已存在</target>
 	</text>
 	<text>
 		<source>File not found</source>
@@ -508,6 +568,30 @@
 	<text>
 		<source>Orbit</source>
 		<target>环绕</target>
+	</text>
+	<text>
+		<source>&amp;Window</source>
+		<target>窗口(&amp;W)</target>
+	</text>
+	<text>
+		<source>Next Tab</source>
+		<target>下一个标签页</target>
+	</text>
+	<text>
+		<source>Previous Tab</source>
+		<target>上一个标签页</target>
+	</text>
+	<text>
+		<source>Unsaved Changes</source>
+		<target>未保存的更改</target>
+	</text>
+	<text>
+		<source>Save the changes before closing?</source>
+		<target>关闭前是否保存更改？</target>
+	</text>
+	<text>
+		<source>Release with Debug Info</source>
+		<target>带调试信息的 Release</target>
 	</text>
 	<text>
 		<source>Panes</source>
@@ -770,6 +854,10 @@
 		<target>停止调试</target>
 	</text>
 	<text>
+		<source>Stopped</source>
+		<target>已停止</target>
+	</text>
+	<text>
 		<source>Stopped (step)</source>
 		<target>已停止（单步）</target>
 	</text>
@@ -788,6 +876,10 @@
 	<text>
 		<source>Syntax Highlighting</source>
 		<target>语法高亮</target>
+	</text>
+	<text>
+		<source>Tab size (spaces): %?%</source>
+		<target>制表符大小（空格数）：%?%</target>
 	</text>
 	<text>
 		<source>Tabs and Indentation</source>

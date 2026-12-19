@@ -79,6 +79,8 @@ namespace neogfx::DesignStudio
         virtual bool location(neolib::i_string& aPath, std::uint32_t& aLine, std::uint32_t& aColumn, std::uint32_t& aEndLine, std::uint32_t& aEndColumn, bool& aTop) const = 0;
         // a command (see command) carried out (as the Script menu's actions are)
         virtual void execute(command aCommand) = 0;
+        // whether the Script menu's actions have their shortcuts (not while the Code menu's, which are the same, do)
+        virtual void enable_shortcuts(bool aEnable) = 0;
     public:
         static uuid const& iid() { static uuid const sIid{ 0x5c2e9a41, 0x7f0b, 0x4d36, 0x8a1e, { 0x3b, 0x94, 0xc7, 0x52, 0x0d, 0xe6 } }; return sIid; }
     };

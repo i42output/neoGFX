@@ -227,6 +227,22 @@ namespace neogfx::DesignStudio
                     return attribute.second().to_std_string();
             return aElement.id().to_std_string() + "_ui";
         }
+
+        // where a source file added to the project's code (rather than to a group in it) goes: its group of header files or of source files
+        // (made if there isn't one)
+        i_element& code_group_for(i_project& aProject, i_element& aCode, i_string const& aFile)
+        {
+            if (aCode.type().to_std_string_view() != "code")
+                return aCode;
+            auto const extension = std::filesystem::path{ aFile.to_std_string() }.extension().string();
+            auto const extensions = { ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp" };
+            bool const header = std::any_of(extensions.begin(), extensions.end(), [&](char const* e) { return boost::iequals(extension, e); });
+            string const name{ header ? "Header Files" : "Source Files" };
+            for (auto const& group : aCode.children())
+                if (group->group() == element_group::Code && group->id() == name)
+                    return *group;
+            return aProject.create_element(aCode, "code_group"_s, name);
+        }
     }
 
     project::project(i_project_manager& aManager) :
@@ -286,6 +302,7 @@ namespace neogfx::DesignStudio
                         load_code(groupElement, group.at("code"));
                 }
             };
+            neolib::scoped_flag loading{ iLoading }; // (its source files are where it has them)
             if (input.root().as<neolib::fjson_object>().has("code"))
                 load_code(code, input.root().as<neolib::fjson_object>().at("code"));
             // (its scripts' elements: their editors are opened from Object Explorer)
@@ -906,7 +923,8 @@ namespace neogfx::DesignStudio
 
     i_element& project::create_element(i_element& aParent, const i_string& aType, const i_string& aElementId)
     {
-        auto result = manager().library(aType).create_element(aParent, aType.to_std_string(), aElementId.to_std_string());
+        auto& parent = (!iLoading && aType.to_std_string_view() == "source_file" ? code_group_for(*this, aParent, aElementId) : aParent);
+        auto result = manager().library(aType).create_element(parent, aType.to_std_string(), aElementId.to_std_string());
         ElementAdded(*result);
         result->create_default_children();
         set_dirty();
@@ -922,12 +940,21 @@ namespace neogfx::DesignStudio
         ref_ptr<i_element> temp = aElement;
         // (its own windows opened in the workspace (it has no caddy), and its descendants' (e.g. a script's editor and the consoles that 
         // it has been run in), are closed with it)
-        aElement.visit([](i_element& aRemoved)
+        auto const open = [](i_element const& aRemoved)
         {
-            if (!aRemoved.needs_caddy() && aRemoved.has_layout_item() && aRemoved.layout_item().is_widget() && 
-                aRemoved.layout_item().as_widget().is_root() && !aRemoved.layout_item().as_widget().root().is_closed())
-                aRemoved.layout_item().as_widget().root().close();
+            return !aRemoved.needs_caddy() && aRemoved.has_layout_item() && aRemoved.layout_item().is_widget() && 
+                aRemoved.layout_item().as_widget().is_root() && !aRemoved.layout_item().as_widget().root().is_closed();
+        };
+        bool cancelled = false;
+        aElement.visit([&](i_element& aRemoved)
+        {
+            if (cancelled || !open(aRemoved))
+                return;
+            aRemoved.layout_item().as_widget().root().close();
+            cancelled = open(aRemoved); // (an editor with changes that haven't been saved asks what to do with them)
         });
+        if (cancelled)
+            return;
         // (its parent changed: it is no longer in it)
         auto* const parent = aElement.has_parent() ? &aElement.parent() : nullptr;
         aElement.visit([&](i_element& aRemoved) { iModifiedElements.erase(&aRemoved); });
@@ -942,9 +969,12 @@ namespace neogfx::DesignStudio
     void project::move_element(i_element& aElement, i_element& aNewParent, i_element const* aBefore)
     {
         ref_ptr<i_element> temp = aElement;
+        // (a source file that was beside the project: added to its code)
+        bool const added = (aElement.group() == element_group::SourceFile && aElement.parent().group() != element_group::Code);
+        auto& newParent = (added ? code_group_for(*this, aNewParent, aElement.id()) : aNewParent);
         aElement.parent().remove_child(aElement);
-        aElement.set_parent(aNewParent);
-        auto& siblings = aNewParent.children();
+        aElement.set_parent(newParent);
+        auto& siblings = newParent.children();
         auto before = std::find_if(siblings.begin(), siblings.end(), [&](auto const& e) { return &*e == aBefore; });
         if (aBefore != nullptr && before != siblings.end())
             siblings.insert(before, temp);

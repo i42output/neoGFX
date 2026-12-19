@@ -1344,6 +1344,13 @@ namespace neogfx
                     ++i;
             }
         }
+        // (a click in a nested window is one in the window that hosts it too: e.g. its menu bar's menu that is open is dismissed)
+        if (aClickedWidget != nullptr && is_nested())
+        {
+            auto& hostingWindow = window_manager().hosting_window(*this);
+            if (&hostingWindow != this)
+                hostingWindow.dismiss_children(&hostingWindow.as_widget());
+        }
     }
 
     void window::update_click_focus(i_widget& aCandidateWidget, const point& aClickPos)

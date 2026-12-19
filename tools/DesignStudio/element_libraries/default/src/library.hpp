@@ -86,6 +86,7 @@ namespace neogfx::DesignStudio
         neogfx::action iOpenScene;
         neogfx::action iAddScene;
         neogfx::menu iSceneMenu;
+        std::shared_ptr<class code_menu> iCodeMenu; ///< (the Code menu)
         std::shared_ptr<class asset_toolbox> iAssetToolbox; ///< (in the IDE's Assets pane: see asset_toolbox)
         sink iSink;
     };

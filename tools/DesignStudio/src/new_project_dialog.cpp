@@ -241,12 +241,19 @@ namespace neogfx::DesignStudio
             files.emplace_back("mvc_app/item_list.hpp", "src/%class:item list%.hpp");
         }
         auto values = template_values();
+        std::string headers, sources;
         for (auto& file : files)
         {
             file.second = expand_template(file.second, values, namingConvention);
-            if (file.second.ends_with(".cpp") || file.second.ends_with(".hpp"))
-                values["SOURCES"] += "\n        \"" + file.second + "\""; // (for the project file)
+            if (file.second.ends_with(".hpp"))
+                headers += "\n                \"" + file.second + "\"";
+            else if (file.second.ends_with(".cpp"))
+                sources += "\n                \"" + file.second + "\"";
         }
+        // (for the project file: in the groups that source files are added to)
+        for (auto const& [name, list] : { std::pair{ "Header Files", headers }, std::pair{ "Source Files", sources } })
+            if (!list.empty())
+                values["SOURCES"] += std::string{ "\n        {\n            group: \"" } + name + "\"\n            code: [" + list + "\n            ]\n        }";
         std::vector<std::pair<std::filesystem::path, std::string>> result;
         for (auto const& file : files)
             result.emplace_back(file.second, expand_template(template_text(file.first), values, namingConvention));

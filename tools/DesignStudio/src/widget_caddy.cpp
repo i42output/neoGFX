@@ -1882,7 +1882,7 @@ namespace neogfx::DesignStudio
         aProject.root().visit([&](i_element& aOther)
         {
             if (&aOther != top && is_design_element(aOther) && aOther.has_caddy() && !aOther.is_nested() && aOther.caddy().has_parent())
-                position += point{ 32.0_dip, 32.0_dip };
+                position += point{ 16.0_dip, 16.0_dip };
         });
         std::function<void(i_element&)> create_nested = [&](i_element& aParent)
         {

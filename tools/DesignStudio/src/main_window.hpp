@@ -35,6 +35,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/gui/widget/tab_page.hpp>
 #include <neogfx/gui/widget/drop_list.hpp>
 #include <neogfx/gui/widget/line_edit.hpp>
+#include <neogfx/gui/widget/text_edit.hpp>
 #include <neogfx/gui/widget/item_model.hpp>
 #include <neogfx/gui/widget/item_presentation_model.hpp>
 #include <neogfx/app/action.hpp>
@@ -67,11 +68,13 @@ namespace neogfx::DesignStudio
         neolib::i_setting& workspacePosition;
         neolib::i_setting& leftDockWidth;
         neolib::i_setting& rightDockWidth;
+        neolib::i_setting& bottomDockHeight;
         neolib::i_setting& hiddenPanes;
         neolib::i_setting& paneLayout;
         neolib::i_setting& pulseModeIcons;
         neolib::i_setting& leftDockWeight;
         neolib::i_setting& rightDockWeight;
+        neolib::i_setting& bottomDockWeight;
         neolib::i_setting& propertyColumnWidths;
         neolib::i_setting& objectColumnWidths;
         neolib::i_setting& translationColumnWidths;
@@ -103,6 +106,10 @@ namespace neogfx::DesignStudio
     public:
         define_declared_event(PerspectiveChanged, perspective_changed)
         i_string const& perspective() const override;
+        void show_editor(i_element& aElement) override;
+        void show_output(output_tab aTab) override;
+        void clear_output(output_tab aTab) override;
+        void write_output(output_tab aTab, i_string const& aText) override;
     private:
         void update_perspective_icons();
         std::optional<std::size_t> find_perspective(std::string_view aTool) const;
@@ -140,6 +147,12 @@ namespace neogfx::DesignStudio
         void init_workspace(main_app& aApp);
         void init_file_actions(main_app& aApp, settings& aSettings, project_manager& aProjectManager);
         void init_panes();
+        void init_window_menu(main_app& aApp);
+        bool update_editor_windows();
+        void activate_editor_window(ng::i_window& aWindow);
+        void activate_next_editor_window(bool aForward);
+        bool save_changes(i_project const& aProject);
+        void close_active_project();
         void update_docks();
     private:
         void paint_workspace(ng::i_graphics_context& aGc);
@@ -160,6 +173,7 @@ namespace neogfx::DesignStudio
         project_manager& iProjectManager;
         ng::dock iLeftDock;
         ng::dock iRightDock;
+        ng::dock iBottomDock;
         ng::dockable iAssets; // (the asset toolbox (see i_ide::asset_toolbox_layout): above the Toolbox)
         ng::vertical_layout iAssetsLayout;
         ng::dockable iToolbox; // (the elements' tools (the tree), or while a scene editor is active its tools (see show_scene_tabs))
@@ -175,6 +189,13 @@ namespace neogfx::DesignStudio
         ng::tab_page iSceneObjectsTab;
         ng::vertical_layout iSceneObjectsTabLayout;
         ng::dockable iProperties; // (tabs: Object (the property table), Scene (a scene editor's inspector) and Translations (the translation table))
+        ng::dockable iOutput; // (tabs: Build (a build's) and App (a program's) (see i_ide::write_output): shown with the Code perspective)
+        ng::tab_page iBuildOutputTab;
+        ng::vertical_layout iBuildOutputTabLayout;
+        ng::text_edit iBuildOutputText;
+        ng::tab_page iProgramOutputTab;
+        ng::vertical_layout iProgramOutputTabLayout;
+        ng::text_edit iProgramOutputText;
         std::vector<std::pair<ng::dockable*, std::unique_ptr<ng::action>>> iPaneActions; // (View|Panes: each pane shown or hidden)
         ng::tab_page iPropertiesTab;
         ng::vertical_layout iPropertiesTabLayout;
@@ -195,16 +216,19 @@ namespace neogfx::DesignStudio
         ng::mvc::scrollable_view_container iWorkspace;
         ng::texture iBackgroundTexture1;
         ng::texture iBackgroundTexture2;
-        // the perspectives (the element libraries' App elements: an app or a game of each kind), one chosen at a time: toolbar 
+        // the perspectives (the element libraries' App elements: an app or a game of each kind; and Code), one chosen at a time: toolbar 
         // buttons (icons; their tooltips say what they do) at the end of the standard toolbar, after a separator (see init_tool_views)
-        std::vector<ng::string> iPerspectiveTools; // (their App element types)
+        std::vector<ng::string> iPerspectiveTools; // (their App element types; Code: "code")
         std::vector<ng::texture> iPerspectiveIcons; // (their SVGs, else their (outlined) element icons: see update_perspective_icons)
         std::vector<bool> iPerspectiveIconsOutlined;
-        // (the editors last active: a scene editor (its scene) and a GUI editor (a top-level window or dialog on the design surface): 
+        // (the editors last active: a scene editor (its scene), a code (or script) editor (its source file or script) and a GUI editor 
+        // (a top-level window or dialog on the design surface): 
         // made active again when their perspective is chosen again)
         weak_ref_ptr<i_element> iLastSceneEditor;
+        weak_ref_ptr<i_element> iLastCodeEditor;
         weak_ref_ptr<i_element> iLastGuiEditor;
         bool iSceneTabs = false; // (see select_scene_tabs)
+        bool iSelectingPerspective = false; // (see select_perspective)
         std::vector<std::unique_ptr<ng::action>> iPerspectiveActions;
         std::vector<std::unique_ptr<ng::toolbar_button>> iPerspectiveButtons;
         std::vector<ng::texture> iPerspectiveGlows; // (the chosen one's icon's glow, drawn around it: see update_perspective_icons)
@@ -246,6 +270,21 @@ namespace neogfx::DesignStudio
         bool iPropertyDialogOpen = false;
         std::map<ng::item_presentation_model_index, std::unique_ptr<ng::push_button>> iPropertyDialogButtons; // "..." before the text (or in-place editor) of a font property's row or a color or font property's row being edited
         std::optional<ng::widget_timer> iPropertiesUpdater;
+        // the editors' windows (nested in the workspace): listed by the Window menu (the last of its items) and, the code and script 
+        // editors, when maximized, by the workspace's tab bar (see update_editor_windows)
+        struct editor_window
+        {
+            ng::i_window* window;
+            std::unique_ptr<ng::action> action;
+            bool tab; // (it has a tab: the tabs are in the same order)
+        };
+        std::vector<editor_window> iEditorWindows;
+        bool iUpdatingEditorTabs = false; // (a tab selected by us, not by a click)
+        ng::i_window* iEditorWindowChosen = nullptr; // (by the Window menu or a tab: activated once that is done with)
+        std::optional<ng::widget_timer> iEditorWindowsUpdater;
+        // (the window closed, or File|Exit, with changes that haven't been saved: not until what to do with them has been asked)
+        bool iExitAsked = false;
+        bool iExiting = false;
         ng::sink iSink;
         ng::sink iPropertySink; // property_changed of the properties shown in the Properties toolbox
         std::unordered_map<i_property const*, std::vector<std::uint32_t>> iPropertyRows; // the rows (item model) showing each property's value (its own and its components')

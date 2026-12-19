@@ -84,7 +84,6 @@ namespace neogfx::DesignStudio
     private:
         neolib::i_application& iApplication;
         std::string iPluginPath;
-        ref_ptr<i_console_client_manager> iClientManager;
         std::unique_ptr<neos_script_highlighter> iScriptHighlighter;
         std::unique_ptr<neos_script_debugger> iScriptDebugger;
         elements_ordered_t iElementsOrdered;

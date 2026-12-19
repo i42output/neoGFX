@@ -46,6 +46,16 @@
                     text: "Add .nrc File to Project..."
                 }
                 action: {
+                    id: actionNextTab
+                    text: "Next Tab"
+                    shortcut: "Ctrl+Tab"
+                }
+                action: {
+                    id: actionPreviousTab
+                    text: "Previous Tab"
+                    shortcut: "Shift+Ctrl+Tab"
+                }
+                action: {
                     id: actionShowLayoutIcons
                     text: "Show Layout Icons"
                     checkable: true
@@ -145,6 +155,12 @@
                         title: "&Tools"
                         action: mainApp.actionSettings
                         action: mainApp.actionImportAndExportSettings
+                    }
+                    menu: {
+                        id: menuWindow
+                        title: "&Window"
+                        action: mainApp.actionNextTab
+                        action: mainApp.actionPreviousTab
                     }
                     menu: {
                         title: "&Help"

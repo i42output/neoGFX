@@ -47,6 +47,7 @@ namespace neogfx::DesignStudio
         register_category("scripting"_s, "Scripting"_t);
         register_category("debugging"_s, "Debugging"_t);
         register_category("projects"_s, "Projects"_t);
+        register_group("projects.build"_s, "Build"_t);
         register_category("source_control"_s, "Source Control"_t);
         register_category("team"_s, "Team"_t);
         register_category("plugins"_s, "Plugins"_t);
@@ -73,6 +74,12 @@ namespace neogfx::DesignStudio
         register_setting<bool>("environment.windows_and_tabs.autoscale_docks"_s, false, "Autoscale docks: %?%"_t);
         register_setting<bool>("text_editor.tabs_and_indentation.insert_spaces"_s, true, "Insert spaces (not tabs): %?%"_t); // (what the Tab key inserts in the script editors)
         register_setting<std::uint32_t>("text_editor.tabs_and_indentation.tab_size"_s, 4, ng::setting_constraints<std::uint32_t>{ false, false, 1, 16, 1 }, "Tab size (spaces): %?%"_t);
+        // (Code | Build: the CMake build folder (relative to that of the project's top-level CMakeLists.txt, or a full path: used for the projects that it is 
+        // the build folder of), the configuration built and the options given to CMake (e.g. -DNAME=value, separated by spaces); (the n's: how wide 
+        // their text fields are))
+        register_setting<ng::string>("projects.build.folder"_s, {}, "Build folder (blank: beside the project's, its name + -build): %?nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn%"_t);
+        register_setting<ng::string>("projects.build.configuration"_s, "Debug"_s, "Configuration: %?nnnnnnnnnnnnnnnn%"_t);
+        register_setting<ng::string>("projects.build.cmake_options"_s, {}, "CMake options: %?nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn%"_t);
         register_setting<double>("scene_editor.general.grid_size"_s, 1.0, "Default grid size (m): %?%"_t); // (the scene editors' grid (shown, and snapped to) unless the scene has its own (its "editor" component's "grid"))
         // (the physics engines available: see available_physics_engines)
         auto& physicsEngine = register_setting<physics_engine>("scene_editor.general.physics_engine"_s, physics_engine::NeoGfx, 
@@ -94,10 +101,12 @@ namespace neogfx::DesignStudio
         register_setting<ng::point>("environment.windows_and_tabs.workspace_position"_s, {});
         register_setting<double>("environment.windows_and_tabs.left_dock_width"_s, 192.0_dip);
         register_setting<double>("environment.windows_and_tabs.right_dock_width"_s, 256.0_dip);
+        register_setting<double>("environment.windows_and_tabs.bottom_dock_height"_s, 144.0_dip);
         register_setting<double>("environment.windows_and_tabs.left_dock_weight"_s, 0.3);
         register_setting<double>("environment.windows_and_tabs.right_dock_weight"_s, 0.3);
+        register_setting<double>("environment.windows_and_tabs.bottom_dock_weight"_s, 0.25);
         register_setting<ng::string>("environment.windows_and_tabs.hidden_panes"_s, {}); // (View | Panes: the panes hidden (their names, e.g. "assets", separated by spaces))
-        register_setting<ng::string>("environment.windows_and_tabs.pane_layout"_s, {}); // (where the panes are: e.g. "assets:L:0" (docked: left/right dock and order) or "workflow:F:x:y:cx:cy" (floating), separated by spaces)
+        register_setting<ng::string>("environment.windows_and_tabs.pane_layout"_s, {}); // (where the panes are: e.g. "assets:L:0" (docked: left/right/bottom dock (L, R or B) and order) or "workflow:F:x:y:cx:cy" (floating), separated by spaces)
         register_setting<ng::size>("environment.windows_and_tabs.property_column_widths"_s, {}); // (default: evenly distributed)
         register_setting<ng::size>("environment.windows_and_tabs.object_column_widths"_s, {}); // (default: evenly distributed)
         register_setting<ng::string>("environment.windows_and_tabs.translation_column_widths"_s, {}); // (the widths separated by spaces; default: evenly distributed)

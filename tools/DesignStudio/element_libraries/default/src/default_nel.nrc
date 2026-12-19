@@ -12,6 +12,7 @@
         file: resources/app.png
         file: resources/gamepad.png
         file: resources/perspectives/app.svg
+        file: resources/perspectives/code.svg
         file: resources/perspectives/2D_game.svg
         file: resources/perspectives/2.5D_game.svg
         file: resources/perspectives/3D_game.svg

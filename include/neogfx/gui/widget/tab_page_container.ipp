@@ -369,7 +369,8 @@ namespace neogfx
             throw tab_not_found();
         auto temp = existingTab->second;
         iTabs.erase(existingTab);
-        TabPageRemoved(*temp);
+        if (temp != nullptr) // (a tab needn't have a page)
+            TabPageRemoved(*temp);
     }
 
     template <typename Base>

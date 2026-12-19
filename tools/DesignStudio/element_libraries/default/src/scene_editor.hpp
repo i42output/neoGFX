@@ -2123,12 +2123,10 @@ namespace neogfx::DesignStudio
                 iSink += native_window().added_to_nest([this]()
                 {
                     auto& nest = service<i_surface_manager>().find_nest(native_window());
-                    if (nest.type() != nest_type::MDI || iSizedToWorkspace || native_window().is_maximized())
+                    if (nest.type() != nest_type::MDI || iSizedToWorkspace)
                         return;
                     iSizedToWorkspace = true;
-                    auto const at = position();
-                    resize(nest.widget().client_rect(false).extents() * 0.85);
-                    move(at);
+                    editor_panels::place_editor(*this, nest.widget().client_rect(false).extents() * 0.85, {});
                 });
 
             init_toolbar();
@@ -2228,6 +2226,27 @@ namespace neogfx::DesignStudio
                 if (iModified)
                     save();
             });
+        }
+    public:
+        // (as a script's editor: see script_widget::close)
+        void close() override
+        {
+            if (iModified)
+                switch (editor_panels::ask_to_save(*this, iElement.project(), iPath))
+                {
+                case standard_button::Save:
+                    if (!save())
+                        return;
+                    break;
+                case standard_button::Discard:
+                    iModified = false;
+                    if (service<i_app>().in_exec())
+                        update_title();
+                    break;
+                default:
+                    return;
+                }
+            base_type::close();
         }
     public:
         scene_graph::scene_graph_3d const& scene() const
@@ -2656,6 +2675,7 @@ namespace neogfx::DesignStudio
             catch (std::exception const& e)
             {
                 service<i_surface_manager>().display_error_message("Save Scene"_t, string{ e.what() });
+                iElement.project().set_dirty(); // (still not saved)
                 return false;
             }
         }
@@ -4425,7 +4445,7 @@ namespace neogfx::DesignStudio
         }
         void update_title()
         {
-            title_bar().set_title(string{ std::filesystem::path{ iPath }.filename().string() + (iModified ? " *" : "") });
+            set_title_text(string{ std::filesystem::path{ iPath }.filename().string() + (iModified ? " *" : "") });
             // (Object Explorer shows it changed)
             iElement.project().set_element_modified(iElement, iModified);
             // (revert: to a saved scene that has changed)

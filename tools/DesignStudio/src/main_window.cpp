@@ -44,6 +44,19 @@ namespace neogfx::DesignStudio
 {
     namespace
     {
+        // what a perspective shows: the GUI editors (an app), the scene editors (a game) or the code and script editors (Code)
+        enum class perspective_kind { Gui, Scene, Code };
+        perspective_kind perspective_kind_of(std::string_view aTool)
+        {
+            return aTool == "code" ? perspective_kind::Code : 
+                aTool.find("game") != std::string_view::npos ? perspective_kind::Scene : perspective_kind::Gui;
+        }
+        // (an element whose editor is a code editor)
+        bool is_code(i_element const& aElement)
+        {
+            return aElement.group() == element_group::SourceFile || aElement.group() == element_group::Script;
+        }
+
         // loading .nrc files can take a while: a wait cursor and a splash showing progress whilst loading (it is modal (the rest of the 
         // user interface can't be used meanwhile) and events are processed as elements are loaded so that it is shown); the bar is a 
         // fixed width and the splash is sized to fit it and its text and kept centred
@@ -299,11 +312,13 @@ namespace neogfx::DesignStudio
         workspacePosition{ aSettings.setting("environment.windows_and_tabs.workspace_position"_s) },
         leftDockWidth{ aSettings.setting("environment.windows_and_tabs.left_dock_width"_s) },
         rightDockWidth{ aSettings.setting("environment.windows_and_tabs.right_dock_width"_s) },
+        bottomDockHeight{ aSettings.setting("environment.windows_and_tabs.bottom_dock_height"_s) },
         hiddenPanes{ aSettings.setting("environment.windows_and_tabs.hidden_panes"_s) },
         paneLayout{ aSettings.setting("environment.windows_and_tabs.pane_layout"_s) },
         pulseModeIcons{ aSettings.setting("environment.toolbars.pulse_mode_icons"_s) },
         leftDockWeight{ aSettings.setting("environment.windows_and_tabs.left_dock_weight"_s) },
         rightDockWeight{ aSettings.setting("environment.windows_and_tabs.right_dock_weight"_s) },
+        bottomDockWeight{ aSettings.setting("environment.windows_and_tabs.bottom_dock_weight"_s) },
         propertyColumnWidths{ aSettings.setting("environment.windows_and_tabs.property_column_widths"_s) },
         objectColumnWidths{ aSettings.setting("environment.windows_and_tabs.object_column_widths"_s) },
         translationColumnWidths{ aSettings.setting("environment.windows_and_tabs.translation_column_widths"_s) },
@@ -318,6 +333,7 @@ namespace neogfx::DesignStudio
         workspaceGridColor{ aSettings.setting("environment.workspace.grid_color"_s) },
         iLeftDock{ dock_layout(ng::dock_area::Left), ng::dock_area::Left, ng::size{ leftDockWidth.value<double>() }, ng::size{ leftDockWeight.value<double>() } },
         iRightDock{ dock_layout(ng::dock_area::Right), ng::dock_area::Right, ng::size{ rightDockWidth.value<double>() }, ng::size{ rightDockWeight.value<double>() } },
+        iBottomDock{ dock_layout(ng::dock_area::Bottom), ng::dock_area::Bottom, ng::size{ bottomDockHeight.value<double>() }, ng::size{ bottomDockWeight.value<double>() } },
         iAssets{ ng::make_dockable<ng::widget<>>("Assets"_t, ng::dock_area::Left) },
         iAssetsLayout{ iAssets.docked_widget<ng::widget<>>() },
         iToolbox{ ng::make_dockable<ng::widget<>>("Toolbox"_t, ng::dock_area::Left) },
@@ -333,6 +349,13 @@ namespace neogfx::DesignStudio
         iSceneObjectsTab{ iObjects.docked_widget<ng::tab_page_container<>>(), "Scene"_t },
         iSceneObjectsTabLayout{ iSceneObjectsTab },
         iProperties{ ng::make_dockable<ng::tab_page_container<>>("Properties"_t, ng::dock_area::Right, false, ng::tab_container_style::TabAlignmentTop) },
+        iOutput{ ng::make_dockable<ng::tab_page_container<>>("Output"_t, ng::dock_area::Bottom, false, ng::tab_container_style::TabAlignmentBottom) },
+        iBuildOutputTab{ iOutput.docked_widget<ng::tab_page_container<>>(), "Build"_t },
+        iBuildOutputTabLayout{ iBuildOutputTab },
+        iBuildOutputText{ iBuildOutputTabLayout, ng::text_edit_caps::MultiLine, ng::frame_style::NoFrame },
+        iProgramOutputTab{ iOutput.docked_widget<ng::tab_page_container<>>(), "App"_t },
+        iProgramOutputTabLayout{ iProgramOutputTab },
+        iProgramOutputText{ iProgramOutputTabLayout, ng::text_edit_caps::MultiLine, ng::frame_style::NoFrame },
         iPropertiesTab{ iProperties.docked_widget<ng::tab_page_container<>>(), "Object"_t },
         iPropertiesTabLayout{ iPropertiesTab },
         iPropertyTable{ iPropertiesTabLayout, true, ng::frame_style::NoFrame },
@@ -366,6 +389,7 @@ namespace neogfx::DesignStudio
         init_properties();
         init_translations();
         init_workspace(aApp);
+        init_window_menu(aApp);
         init_file_actions(aApp, aSettings, aProjectManager);
 
         activate();
@@ -443,17 +467,24 @@ namespace neogfx::DesignStudio
 
         // todo: tidier way of doing this...
         dock_layout(ng::layout_position::Center).set_weight(ng::size{ 1.0 } - iLeftDock.parent_layout().weight() - iRightDock.parent_layout().weight());
+        // (the bottom dock is beneath the others (in the rows that they, with the workspace, are one of))
+        auto& dockRow = dock_layout(ng::layout_position::Center).parent_layout();
+        dockRow.set_weight(ng::size{ 1.0 } - iBottomDock.parent_layout().weight());
         iLeftDock.hide();
         iRightDock.hide();
+        iBottomDock.hide();
 
         auto autoscaleDocksChanged = [&]()
         {
             dock_layout(ng::layout_position::Center).parent_layout().fix_weightings();
             dock_layout(ng::layout_position::Center).parent_layout().set_autoscale(autoscaleDocks.value<bool>(true) ? ng::autoscale::Active : ng::autoscale::Default);
+            dock_layout(ng::layout_position::Center).parent_layout().parent_layout().fix_weightings();
+            dock_layout(ng::layout_position::Center).parent_layout().parent_layout().set_autoscale(autoscaleDocks.value<bool>(true) ? ng::autoscale::Active : ng::autoscale::Default);
         };
         autoscaleDocks.changing(autoscaleDocksChanged);
         autoscaleDocks.changed(autoscaleDocksChanged);
-        dock_layout(ng::layout_position::Center).parent_layout().set_autoscale(autoscaleDocks.value<bool>(true) ? ng::autoscale::Active : ng::autoscale::Default);
+        dockRow.set_autoscale(autoscaleDocks.value<bool>(true) ? ng::autoscale::Active : ng::autoscale::Default);
+        dockRow.parent_layout().set_autoscale(autoscaleDocks.value<bool>(true) ? ng::autoscale::Active : ng::autoscale::Default);
 
         ng::get_property(mainWindow, "Size").property_changed([&](const ng::property_variant& aValue)
         {
@@ -471,6 +502,10 @@ namespace neogfx::DesignStudio
         {
             rightDockWidth.set_value(std::get<ng::size>(aValue).cx);
         });
+        ng::get_property(iBottomDock.parent_layout(), "Size").property_changed([&](const ng::property_variant& aValue)
+        {
+            bottomDockHeight.set_value(std::get<ng::size>(aValue).cy);
+        });
         ng::get_property(iLeftDock.parent_layout(), "Weight").property_changed([&](const ng::property_variant& aValue)
         {
             if (aValue != ng::none)
@@ -480,6 +515,11 @@ namespace neogfx::DesignStudio
         {
             if (aValue != ng::none)
                 rightDockWeight.set_value(std::get<ng::size>(aValue).cx);
+        });
+        ng::get_property(iBottomDock.parent_layout(), "Weight").property_changed([&](const ng::property_variant& aValue)
+        {
+            if (aValue != ng::none)
+                bottomDockWeight.set_value(std::get<ng::size>(aValue).cy);
         });
 
         iAssets.set_weight(ng::size{ 2.0 });
@@ -491,7 +531,28 @@ namespace neogfx::DesignStudio
         iWorkflow.dock(iLeftDock);
         iObjects.dock(iRightDock);
         iProperties.dock(iRightDock);
+        iOutput.dock(iBottomDock);
         init_panes();
+
+        // (its tabs, chosen as something is run (see show_output), don't take the focus from the editor)
+        iOutput.docked_widget<ng::tab_page_container<>>().set_focus_policy(ng::focus_policy::NoFocus);
+        iBuildOutputTabLayout.set_padding(ng::padding{});
+        iProgramOutputTabLayout.set_padding(ng::padding{});
+        for (auto* output : { &iBuildOutputText, &iProgramOutputText })
+        {
+            output->set_read_only(true);
+            output->set_word_wrap(false);
+            output->set_minimum_size(ng::size{ 128.0_dip, 48.0_dip });
+        }
+        auto& codingFont = ng::ref_ptr<ng::i_settings>{ ng::service<ng::i_app>() }->setting("environment.fonts_and_colors.coding_font"_s);
+        auto codingFontChanged = [this, &codingFont]()
+        {
+            for (auto* output : { &iBuildOutputText, &iProgramOutputText })
+                output->set_font(ng::font{ codingFont.value<ng::font_info>(true) });
+        };
+        iSink += codingFont.changing(codingFontChanged);
+        iSink += codingFont.changed(codingFontChanged);
+        codingFontChanged();
 
         iAssetsLayout.set_padding(ng::padding{});
         iToolboxLayout.set_padding(ng::padding{});
@@ -628,9 +689,16 @@ namespace neogfx::DesignStudio
                 {
                     // (not one of its elements)
                 }
+            // (and Code, after App)
+            if (auto const code = std::find(tools.begin(), tools.end(), ng::string{ "code" }); code != tools.end())
+            {
+                tools.erase(code);
+                auto const app = std::find(tools.begin(), tools.end(), ng::string{ "app" });
+                tools.insert(app != tools.end() ? std::next(app) : app, ng::string{ "code" });
+            }
             for (auto const& tool : tools)
             {
-                if (elementLibrary->element_group(tool) != ds::element_group::App)
+                if (elementLibrary->element_group(tool) != ds::element_group::App && tool.to_std_string() != "code")
                     continue;
                 // (no perspectives of their own: those of "App")
                 if (tool.to_std_string() == "MVC_app" || tool.to_std_string() == "dialog_app")
@@ -649,18 +717,18 @@ namespace neogfx::DesignStudio
                     text = "3D 1PV Game";
                 else if (tool.to_std_string() == "3D_top_down_game")
                     text = "3D 3PV Game";
-                // (a game perspective: the scene editors shown and the GUI editors (the windows and dialogs on the design surface) hidden; 
-                // an app perspective: the other way round)
-                bool const game = tool.to_std_string().find("game") != std::string::npos;
+                // (what each shows: see select_perspective)
+                auto const kind = perspective_kind_of(tool.to_std_string_view());
                 // (its icon; its name and what it does in its tooltip)
                 std::string const camera = 
                     tool.to_std_string() == "3D_game" ? " (orbit camera)" :
                     tool.to_std_string() == "2.5D_game" ? " (isometric camera)" :
                     tool.to_std_string() == "3D_FPS_game" ? " (first person view camera)" :
                     tool.to_std_string() == "3D_top_down_game" ? " (third person view camera, showing the player)" : "";
-                auto const toolTip = text + (game ? 
-                    ": scene editors shown" + camera + ", GUI editors hidden" : 
-                    ": GUI editors shown, scene editors hidden");
+                auto const toolTip = text + (kind == perspective_kind::Scene ? 
+                    ": scene editors shown" + camera + ", GUI and code editors hidden" : kind == perspective_kind::Code ?
+                    ": code and script editors and Output shown, GUI and scene editors hidden" :
+                    ": GUI editors shown, scene and code editors hidden");
                 // (its icon: see update_perspective_icons)
                 iPerspectiveTools.emplace_back(tool);
                 std::optional<ng::texture> svg;
@@ -742,7 +810,7 @@ namespace neogfx::DesignStudio
 
         populate_toolbox_model(iToolboxModel, iToolboxPresentationModel);
         auto& toolboxTree = iToolboxTree;
-        toolboxTree.set_minimum_size(ng::size{ 128_dip, 128_dip });
+        toolboxTree.set_minimum_size(ng::size{ 128_dip, 32_dip });
         toolboxTree.set_presentation_model(iToolboxPresentationModel);
         toolboxTree.selection_model().set_mode(ng::item_selection_mode::SingleSelection);
         toolboxTree.set_focus_policy(ng::focus_policy::TabFocus);
@@ -751,7 +819,7 @@ namespace neogfx::DesignStudio
         iWorkflowPresentationModel.set_item_model(iWorkflowModel);
         iWorkflowPresentationModel.set_column_read_only(0u);
         auto& workflowTree = iWorkflow.docked_widget<ng::list_view>();
-        workflowTree.set_minimum_size(ng::size{ 128_dip, 128_dip });
+        workflowTree.set_minimum_size(ng::size{ 128_dip, 32_dip });
         workflowTree.set_presentation_model(iWorkflowPresentationModel);
         workflowTree.selection_model().set_mode(ng::item_selection_mode::NoSelection);
         workflowTree.set_focus_policy(ng::focus_policy::TabFocus);
@@ -848,6 +916,8 @@ namespace neogfx::DesignStudio
             if (element.needs_caddy() || (element.has_layout_item() && 
                 (!element.layout_item().is_widget() || !element.layout_item().as_widget().is_root())))
                 return;
+            if (is_code(element))
+                show_editor(element);
             if (!element.has_layout_item() || element.layout_item().as_widget().root().is_closed())
             {
                 auto& workspace = iWorkspace.view_stack();
@@ -2108,7 +2178,8 @@ namespace neogfx::DesignStudio
     {
         // (View|Panes: a checkable item for each pane (checked: shown); a pane's close button hides it (unchecking its item); a dock 
         // with none of its panes shown is hidden (see update_docks); the panes hidden are remembered (a setting, by their names), as 
-        // is where they are (docked (which dock and in what order) or floating (where)))
+        // is where they are (docked (which dock and in what order) or floating (where)); the Output pane is hidden to start with: it is 
+        // shown with the Code perspective (see select_perspective) and when something is run that writes to it (see show_output))
         struct pane_info
         {
             ng::dockable* pane;
@@ -2120,8 +2191,9 @@ namespace neogfx::DesignStudio
             { &iToolbox, "Toolbox"_t, "toolbox" },
             { &iWorkflow, "Workflow"_t, "workflow" },
             { &iObjects, "Explorer"_t, "explorer" },
-            { &iProperties, "Properties"_t, "properties" } };
-        std::set<std::string> hidden;
+            { &iProperties, "Properties"_t, "properties" },
+            { &iOutput, "Output"_t, "output" } };
+        std::set<std::string> hidden{ "output" };
         {
             std::istringstream names{ hiddenPanes.value<ng::string>(true).to_std_string() };
             for (std::string name; names >> name; )
@@ -2131,7 +2203,7 @@ namespace neogfx::DesignStudio
         {
             std::string names;
             for (auto const& p : panes)
-                if (!p.pane->visible())
+                if (!p.pane->visible() && p.pane != &iOutput)
                     names += (names.empty() ? "" : " ") + p.name;
             hiddenPanes.set_value(ng::string{ names });
         };
@@ -2148,24 +2220,27 @@ namespace neogfx::DesignStudio
                     saved[fields[0]] = fields;
             }
             // (docked: in each dock in their saved order (those not saved staying first); floating: where they were)
-            std::vector<std::pair<std::uint32_t, ng::dockable*>> left, right;
+            std::vector<std::pair<std::uint32_t, ng::dockable*>> left, right, bottom;
             for (auto const& p : panes)
                 if (auto const s = saved.find(p.name); s != saved.end())
                     try
                     {
                         auto const& fields = s->second;
-                        if (fields[1] == "L" || fields[1] == "R")
-                            (fields[1] == "L" ? left : right).emplace_back(static_cast<std::uint32_t>(std::stoul(fields[2])), p.pane);
+                        if (fields[1] == "L" || fields[1] == "R" || fields[1] == "B")
+                            (fields[1] == "L" ? left : fields[1] == "R" ? right : bottom).emplace_back(static_cast<std::uint32_t>(std::stoul(fields[2])), p.pane);
                         else if (fields[1] == "F" && fields.size() == 6u)
                             p.pane->float_at(ng::rect{ ng::point{ std::stod(fields[2]), std::stod(fields[3]) }, ng::size{ std::stod(fields[4]), std::stod(fields[5]) } });
                     }
                     catch (std::exception const&) {}
             std::ranges::stable_sort(left, {}, &std::pair<std::uint32_t, ng::dockable*>::first);
             std::ranges::stable_sort(right, {}, &std::pair<std::uint32_t, ng::dockable*>::first);
+            std::ranges::stable_sort(bottom, {}, &std::pair<std::uint32_t, ng::dockable*>::first);
             for (auto const& d : left)
                 d.second->dock(iLeftDock);
             for (auto const& d : right)
                 d.second->dock(iRightDock);
+            for (auto const& d : bottom)
+                d.second->dock(iBottomDock);
         }
         auto const rememberLayout = [this, panes]()
         {
@@ -2184,7 +2259,7 @@ namespace neogfx::DesignStudio
                     std::uint32_t index = 0u;
                     while (index < items.size() && &*items[index] != static_cast<ng::i_dockable*>(p.pane))
                         ++index;
-                    entries << (entries.tellp() > 0 ? " " : "") << p.name << ":" << (&dock == &iLeftDock ? "L" : "R") << ":" << index;
+                    entries << (entries.tellp() > 0 ? " " : "") << p.name << ":" << (&dock == &iLeftDock ? "L" : &dock == &iRightDock ? "R" : "B") << ":" << index;
                 }
             }
             paneLayout.set_value(ng::string{ entries.str() });
@@ -2227,7 +2302,8 @@ namespace neogfx::DesignStudio
         bool const active = iProjectManager.project_active();
         iLeftDock.show(active && any_shown(iLeftDock));
         iRightDock.show(active && any_shown(iRightDock));
-        for (auto* pane : { &iAssets, &iToolbox, &iWorkflow, &iObjects, &iProperties })
+        iBottomDock.show(active && any_shown(iBottomDock));
+        for (auto* pane : { &iAssets, &iToolbox, &iWorkflow, &iObjects, &iProperties, &iOutput })
             if (pane->is_floating())
                 pane->floating_window().as_widget().show(active && pane->visible());
     }
@@ -2365,11 +2441,8 @@ namespace neogfx::DesignStudio
 
         iSink += aApp.actionFileClose.triggered([&]() 
         { 
-            if (aProjectManager.project_active())
-            {
-                remove_caddies(aProjectManager.active_project());
-                aProjectManager.close_project(aProjectManager.active_project());
-            }
+            if (aProjectManager.project_active() && save_changes(aProjectManager.active_project()))
+                close_active_project();
         });
 
         iSink += aApp.actionFileSave.triggered([&, update_ui, add_recent_project]()
@@ -2490,13 +2563,43 @@ namespace neogfx::DesignStudio
         });
     }
 
+    // a project about to be closed: its changes that haven't been saved (if any; its editors' too), saved or not, as chosen (false: not 
+    // to be closed)
+    bool main_window_ex::save_changes(i_project const& aProject)
+    {
+        if (!aProject.dirty())
+            return true;
+        iProjectManager.activate_project(aProject);
+        auto const result = editor_panels::ask_to_save(*this, aProject.has_path() ? ng::string{ aProject.path() } : ng::string{ aProject.name() });
+        if (result == ng::standard_button::Save)
+        {
+            ng::service<ng::i_app>().action_file_save().triggered().sync_trigger();
+            return !aProject.dirty();
+        }
+        return result == ng::standard_button::Discard;
+    }
+
+    void main_window_ex::close_active_project()
+    {
+        auto& project = iProjectManager.active_project();
+        project.set_clean(); // (what isn't saved has been asked about: its editors don't ask)
+        std::vector<ng::i_window*> editors;
+        project.root().visit([&](i_element& aElement)
+        {
+            if (!aElement.needs_caddy() && aElement.has_layout_item() && aElement.layout_item().is_widget() && 
+                aElement.layout_item().as_widget().is_root() && !aElement.layout_item().as_widget().root().is_closed())
+                editors.push_back(&aElement.layout_item().as_widget().root());
+        });
+        for (auto* editor : editors)
+            editor->close();
+        remove_caddies(project);
+        iProjectManager.close_project(project);
+    }
+
     void main_window_ex::close()
     {
         if (iProjectManager.project_active())
-        {
-            remove_caddies(iProjectManager.active_project());
-            iProjectManager.close_project(iProjectManager.active_project());
-        }
+            close_active_project();
         main_window::close();
     }
 
@@ -2629,12 +2732,17 @@ namespace neogfx::DesignStudio
             select_perspective(*perspective);
     }
 
-    // a perspective chosen (its button clicked, or see choose_perspective_for): a game perspective: the scene editors shown and the 
-    // GUI editors (the windows and dialogs on the design surface) hidden; an app perspective: the other way round
+    // a perspective chosen (its button clicked, or see choose_perspective_for): its kind of editor shown and the others hidden: a game 
+    // perspective: the scene editors; Code: the code (source file) and script editors (and the Output pane); an app perspective: the 
+    // GUI editors (the windows and dialogs on the design surface)
     void main_window_ex::select_perspective(std::size_t aPerspective)
     {
+        neolib::scoped_flag sf{ iSelectingPerspective }; // (editors activated as others are hidden don't choose theirs: see show_editor)
         auto const& chosen = iPerspectiveTools[aPerspective];
-        bool const game = chosen.to_std_string().find("game") != std::string::npos;
+        auto const kind = perspective_kind_of(chosen.to_std_string_view());
+        bool const game = (kind == perspective_kind::Scene);
+        bool const code = (kind == perspective_kind::Code);
+        bool const wasCode = (perspective_kind_of(iPerspective.to_std_string_view()) == perspective_kind::Code);
         for (std::size_t perspective = 0u; perspective < iPerspectiveButtons.size(); ++perspective)
             iPerspectiveButtons[perspective]->set_checked(perspective == aPerspective);
         // (e.g. the scene editors' cameras: see scene_editor::apply_perspective)
@@ -2643,32 +2751,35 @@ namespace neogfx::DesignStudio
             iPerspective = chosen;
             PerspectiveChanged();
         }
+        // (Output comes and goes with Code; once in it, it stays as it is put)
+        if (code != wasCode)
+            iOutput.show(code);
         if (!iProjectManager.project_active())
             return;
         // (the project's, kept: see restore_perspective)
         editor_panels::save(iProjectManager.active_project(), "perspective", { perspective_hash(chosen.to_std_string_view()) }, false);
-        iProjectManager.active_project().root().visit([game](ds::i_element& aElement)
+        iProjectManager.active_project().root().visit([game, code](ds::i_element& aElement)
         {
-            if (aElement.group() == ds::element_group::Scene)
+            if (aElement.group() == ds::element_group::Scene || is_code(aElement))
             {
                 if (aElement.has_layout_item() && aElement.layout_item().is_widget() &&
                     aElement.layout_item().as_widget().is_root() && !aElement.layout_item().as_widget().root().is_closed())
-                    aElement.layout_item().as_widget().show(game);
+                    aElement.layout_item().as_widget().show(is_code(aElement) ? code : game);
             }
             else if (aElement.has_caddy() && aElement.has_parent() && !aElement.parent().has_caddy())
-                aElement.caddy().show(!game); // (a top-level one: in the workspace)
+                aElement.caddy().show(!game && !code); // (a top-level one: in the workspace)
         });
         if (!game)
             select_scene_tabs(false);
         // (the editor last active in this perspective: active again)
-        if (game && iLastSceneEditor.valid())
+        if (auto& last = (code ? iLastCodeEditor : iLastSceneEditor); (game || code) && last.valid())
         {
-            auto& element = *iLastSceneEditor;
+            auto& element = *last;
             if (element.has_layout_item() && element.layout_item().is_widget() && element.layout_item().as_widget().is_root() &&
                 !element.layout_item().as_widget().root().is_closed())
                 element.layout_item().as_widget().root().activate();
         }
-        else if (!game && iLastGuiEditor.valid())
+        else if (!game && !code && iLastGuiEditor.valid())
         {
             auto& element = *iLastGuiEditor;
             if (element.has_caddy())
@@ -2677,14 +2788,16 @@ namespace neogfx::DesignStudio
     }
 
     // the perspective switched to suit an editor opened (or activated) for aElement, if it doesn't already: a scene: a game 
-    // perspective (its game's, else 3D Game's); a window or dialog (or one of their widgets): the App perspective
+    // perspective (its game's, else 3D Game's); a source file or script: Code; a window or dialog (or one of their widgets): the App 
+    // perspective
     void main_window_ex::choose_perspective_for(i_element const& aElement)
     {
-        auto const is_game = [](std::string const& aTool) { return aTool.find("game") != std::string::npos; };
+        auto const is_game = [](std::string const& aTool) { return perspective_kind_of(aTool) == perspective_kind::Scene; };
         bool const scene = aElement.group() == element_group::Scene;
-        if (!scene && !aElement.has_caddy())
+        bool const code = is_code(aElement);
+        if (!scene && !code && !aElement.has_caddy())
             return;
-        if (scene == is_game(iPerspective.to_std_string()))
+        if (perspective_kind_of(iPerspective.to_std_string_view()) == (scene ? perspective_kind::Scene : code ? perspective_kind::Code : perspective_kind::Gui))
             return;
         auto const find = [&](std::string const& aTool) { return find_perspective(aTool); };
         std::optional<std::size_t> perspective;
@@ -2701,9 +2814,215 @@ namespace neogfx::DesignStudio
                     perspective = p;
         }
         else
-            perspective = find("app");
+            perspective = find(code ? "code" : "app");
         if (perspective)
             select_perspective(*perspective);
+    }
+
+    void main_window_ex::show_editor(i_element& aElement)
+    {
+        if (iSelectingPerspective)
+            return;
+        if (is_code(aElement))
+            iLastCodeEditor = weak_ref_ptr<i_element>{ aElement };
+        choose_perspective_for(aElement);
+    }
+
+    // Window menu: Next Tab and Previous Tab (the menu's first items), then the editors' windows
+    void main_window_ex::init_window_menu(main_app& aApp)
+    {
+        iSink += aApp.actionNextTab.triggered([this]() { activate_next_editor_window(true); });
+        iSink += aApp.actionPreviousTab.triggered([this]() { activate_next_editor_window(false); });
+        auto const changed = [this]()
+        {
+            auto const& projects = iProjectManager.projects();
+            return !iExiting && std::any_of(projects.begin(), projects.end(), [](auto const& aProject) { return aProject->dirty(); });
+        };
+        iSink += window_event([this, changed](ng::window_event& aEvent)
+        {
+            if (aEvent.type() != ng::window_event_type::Close || !changed())
+                return;
+            window_event().accept();
+            iExitAsked = true;
+        });
+        iSink += aApp.quit_requested([this, changed](int)
+        {
+            if (!changed())
+                return;
+            ng::service<ng::i_app>().cancel_quit();
+            iExitAsked = true;
+        });
+        iEditorWindowsUpdater.emplace(*this, [this](ng::widget_timer& aTimer)
+        {
+            aTimer.again();
+            // (asked here, rather than as the window is told to close (which it is then in the middle of))
+            if (std::exchange(iExitAsked, false))
+            {
+                auto const projects = iProjectManager.projects();
+                iExiting = std::all_of(projects.begin(), projects.end(), [this](auto const& aProject) { return save_changes(*aProject); });
+                if (iExiting)
+                {
+                    ng::service<ng::i_app>().quit(0);
+                    return;
+                }
+            }
+            if (!update_editor_windows())
+                return;
+            // (it may have been closed since it was chosen)
+            auto* const chosen = std::exchange(iEditorWindowChosen, nullptr);
+            if (std::any_of(iEditorWindows.begin(), iEditorWindows.end(), [&](auto const& e) { return e.window == chosen; }))
+                activate_editor_window(*chosen);
+        }, std::chrono::milliseconds{ 50 });
+    }
+
+    // the Window menu's list of editors (those open, whether or not their perspective is chosen: a tick beside the active one's), and 
+    // the workspace's tab bar: a tab for each code and script editor, only there when they are maximized (false: not updated, as the menu is open)
+    bool main_window_ex::update_editor_windows()
+    {
+        std::vector<ng::i_window*> windows;
+        bool maximized = false;
+        auto const& surfaceManager = ng::service<ng::i_surface_manager>();
+        for (std::size_t n = 0u; n < surfaceManager.nest_count(); ++n)
+        {
+            auto const& nest = surfaceManager.nest_at(n);
+            if (nest.type() != ng::nest_type::MDI || &nest.widget() != static_cast<ng::i_widget*>(&iWorkspace.view_stack()))
+                continue;
+            for (std::size_t w = 0u; w < nest.nested_window_count(); ++w)
+            {
+                auto& window = nest.nested_window(w).surface_window().as_window();
+                if (window.is_closed() || window.title_text().empty())
+                    continue;
+                windows.push_back(&window);
+                maximized = maximized || (window.as_widget().visible() && window.is_maximized());
+            }
+        }
+        auto const& windowManager = ng::service<ng::i_window_manager>();
+        auto* const active = windowManager.window_activated() ? &windowManager.active_window() : nullptr;
+        bool const tabs = maximized && perspective_kind_of(iPerspective.to_std_string_view()) == perspective_kind::Code;
+        bool closed = false;
+        auto const same_window = [](editor_window const& aLhs, ng::i_window const* aRhs) { return aLhs.window == aRhs; };
+        if (!std::equal(iEditorWindows.begin(), iEditorWindows.end(), windows.begin(), windows.end(), same_window))
+        {
+            if (menuWindow.is_open())
+                return false;
+            closed = windows.size() < iEditorWindows.size();
+            if (!iEditorWindows.empty())
+                for (std::size_t item = 0u; item <= iEditorWindows.size(); ++item) // (and the separator before them)
+                    menuWindow.remove_at(menuWindow.count() - 1u);
+            iEditorWindows.clear();
+            if (!windows.empty())
+                menuWindow.add_separator();
+            for (auto* window : windows)
+            {
+                auto& action = *iEditorWindows.emplace_back(window, std::make_unique<ng::action>(window->title_text()), false).action;
+                action.set_checkable(true);
+                menuWindow.add_action(action);
+                action.triggered([this, window]() { iEditorWindowChosen = window; });
+            }
+        }
+        std::uint32_t tabCount = 0u;
+        for (auto& editor : iEditorWindows)
+        {
+            if (editor.action->text() != editor.window->title_text())
+                editor.action->set_text(editor.window->title_text());
+            bool const visible = editor.window->as_widget().visible();
+            editor.action->set_checked(visible && editor.window == active);
+            editor.tab = tabs && visible;
+            if (!editor.tab)
+                continue;
+            neolib::scoped_flag sf{ iUpdatingEditorTabs };
+            if (tabCount == iWorkspace.tab_count())
+            {
+                auto& newTab = iWorkspace.add_tab(editor.window->title_text());
+                newTab.selected([this, &newTab]()
+                {
+                    if (iUpdatingEditorTabs)
+                        return;
+                    auto index = iWorkspace.index_of(newTab);
+                    for (auto const& e : iEditorWindows)
+                        if (e.tab && index-- == 0u)
+                        {
+                            iEditorWindowChosen = e.window;
+                            break;
+                        }
+                });
+            }
+            auto& tab = iWorkspace.tab(tabCount++);
+            if (tab.text() != editor.window->title_text())
+                tab.set_text(editor.window->title_text());
+            if (editor.window == active && !tab.is_selected())
+                tab.select();
+        }
+        neolib::scoped_flag sf{ iUpdatingEditorTabs };
+        while (iWorkspace.tab_count() > tabCount)
+            iWorkspace.remove_tab(iWorkspace.tab_count() - 1u);
+        // (the active one closed: the one whose tab is now selected takes its place)
+        if (closed && iWorkspace.is_tab_selected() && 
+            std::none_of(iEditorWindows.begin(), iEditorWindows.end(), [&](auto const& e) { return e.window == active; }))
+        {
+            auto index = iWorkspace.index_of(iWorkspace.selected_tab());
+            for (auto const& editor : iEditorWindows)
+                if (editor.tab && index-- == 0u)
+                    iEditorWindowChosen = editor.window;
+        }
+        return true;
+    }
+
+    void main_window_ex::activate_editor_window(ng::i_window& aWindow)
+    {
+        // (its perspective chosen)
+        i_element* element = nullptr;
+        if (iProjectManager.project_active())
+            iProjectManager.active_project().root().visit([&](i_element& aElement)
+            {
+                if ((aElement.group() == element_group::Scene || is_code(aElement)) && aElement.has_layout_item() && aElement.layout_item().is_widget() &&
+                    aElement.layout_item().as_widget().is_root() && &aElement.layout_item().as_widget().root() == &aWindow)
+                    element = &aElement;
+            });
+        if (element)
+            show_editor(*element);
+        aWindow.as_widget().show();
+        aWindow.activate();
+    }
+
+    void main_window_ex::activate_next_editor_window(bool aForward)
+    {
+        if (!update_editor_windows())
+            return;
+        std::vector<ng::i_window*> windows;
+        std::size_t current = 0u;
+        for (auto const& editor : iEditorWindows)
+            if (editor.window->as_widget().visible())
+            {
+                if (editor.action->is_checked() || (editor.tab && iWorkspace.tab(static_cast<std::uint32_t>(windows.size())).is_selected()))
+                    current = windows.size();
+                windows.push_back(editor.window);
+            }
+        if (!windows.empty())
+            activate_editor_window(*windows[(current + (aForward ? 1u : windows.size() - 1u)) % windows.size()]);
+    }
+
+    void main_window_ex::show_output(output_tab aTab)
+    {
+        iOutput.show();
+        (aTab == output_tab::Build ? iBuildOutputTab : iProgramOutputTab).tab().select();
+    }
+
+    void main_window_ex::clear_output(output_tab aTab)
+    {
+        (aTab == output_tab::Build ? iBuildOutputText : iProgramOutputText).clear();
+    }
+
+    void main_window_ex::write_output(output_tab aTab, i_string const& aText)
+    {
+        // (its end kept in view, unless its cursor has been moved from there; only so much is kept (its last), as the more there is the 
+        // longer each addition takes)
+        static constexpr ng::text_edit::position_type MaxLength = 250000;
+        auto& output = (aTab == output_tab::Build ? iBuildOutputText : iProgramOutputText);
+        bool const follow = (output.cursor().position() == output.document_length());
+        output.append_text(aText, follow);
+        if (auto const length = static_cast<ng::text_edit::position_type>(output.document_length()); length > MaxLength + MaxLength / 4)
+            output.delete_text(0, length - MaxLength);
     }
 
     // the perspectives' icons: their SVGs, in their own colours, with a black outline (so seen on a light theme too), 16 dip (made 
@@ -2843,6 +3162,8 @@ namespace neogfx::DesignStudio
             aDockable.dock(iRightDock);
         else if (aDockable.can_dock(iLeftDock))
             aDockable.dock(iLeftDock);
+        else if (aDockable.can_dock(iBottomDock))
+            aDockable.dock(iBottomDock);
     }
 
     bool main_window_ex::can_undo() const

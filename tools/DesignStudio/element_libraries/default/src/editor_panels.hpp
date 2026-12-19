@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <locale>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -33,6 +34,11 @@
 #include <vector>
 
 #include <neogfx/app/i_app.hpp>
+#include <neogfx/hid/i_surface_manager.hpp>
+#include <neogfx/hid/i_surface_window.hpp>
+#include <neogfx/hid/i_window_manager.hpp>
+#include <neogfx/gui/window/window.hpp>
+#include <neogfx/gui/dialog/message_box.hpp>
 #include <neogfx/tools/DesignStudio/i_project.hpp>
 
 namespace neogfx::DesignStudio::editor_panels
@@ -172,5 +178,66 @@ namespace neogfx::DesignStudio::editor_panels
     inline void save(i_project const& aProject, std::string_view aEditor, std::vector<scalar> const& aWidths, bool aAreWidths = true)
     {
         save(locate(aProject), aEditor, aWidths, aAreWidths);
+    }
+
+    // where an editor opened in the workspace (its MDI nest) goes: aAt (where it was when it was last closed, if that is kept) or, if 
+    // another editor is there, as far down and to the right of it as it takes for there not to be one, by 16 dip at a time; and its size 
+    // (no larger than the workspace). If it is maximized (as the others in the workspace are), that is where, and the size, it is restored 
+    // to.
+    inline void place_editor(window& aEditor, size const& aExtents, optional_point const& aAt)
+    {
+        // (where each was put, for those that have since been maximized)
+        static std::map<i_native_window const*, point> sPlaced;
+        auto& nativeWindow = aEditor.native_window();
+        auto const& nest = service<i_surface_manager>().find_nest(nativeWindow);
+        auto const workspace = nest.widget().client_rect(false).extents();
+        std::map<i_native_window const*, point> others;
+        for (std::size_t n = 0u; n < nest.nested_window_count(); ++n)
+            if (auto const* const other = &nest.nested_window(n); other != &nativeWindow)
+            {
+                auto const placed = sPlaced.find(other);
+                if (!other->is_maximized())
+                    others[other] = other->surface_window().as_widget().position();
+                else if (placed != sPlaced.end())
+                    others[other] = placed->second;
+            }
+        sPlaced = others;
+        dimension const step = 16.0_dip;
+        dimension const reach = 64.0_dip;
+        auto const base = point{ 32.0_dip, 32.0_dip };
+        auto at = aAt.value_or(base);
+        at = point{ std::clamp(at.x, 0.0, std::max(workspace.cx - reach, 0.0)), std::clamp(at.y, 0.0, std::max(workspace.cy - reach, 0.0)) };
+        auto const taken = [&](auto const& aOther)
+            { return std::abs(aOther.second.x - at.x) < step / 2.0 && std::abs(aOther.second.y - at.y) < step / 2.0; };
+        for (std::size_t n = 0u; n < others.size() && std::any_of(others.begin(), others.end(), taken); ++n)
+            at = (at.x + step > workspace.cx - reach || at.y + step > workspace.cy - reach ? base : at + point{ step, step });
+        sPlaced[&nativeWindow] = at;
+        // (moved once resized: a window that is resized is centred (see window::resized))
+        aEditor.resize(aExtents.min(workspace));
+        if (!nativeWindow.is_maximized())
+            aEditor.move(at);
+        else
+            nativeWindow.move_surface(at); // (only where it is restored to: the widget isn't moved, as the nest would put it back first)
+    }
+
+    // what is to be done with changes that haven't been saved, as what they are to (aWhat: a file, or a project) is closed: Save, Discard or 
+    // Cancel
+    inline standard_button ask_to_save(i_widget& aParent, string const& aWhat)
+    {
+        return message_box::question(aParent, "Unsaved Changes"_t, "Save the changes before closing?"_t, aWhat, 
+            standard_button::Save | standard_button::Discard | standard_button::Cancel);
+    }
+
+    // (an editor being closed: asked unless it is closed with its project or the main window (see main_window_ex::save_changes))
+    inline standard_button ask_to_save(i_window& aEditor, i_project const& aProject, std::string const& aPath)
+    {
+        auto& mainWindow = service<i_window_manager>().hosting_window(aEditor);
+        if (aEditor.is_closed() || &mainWindow == &aEditor || mainWindow.is_closed() || mainWindow.surface().as_surface_window().is_closing() || 
+            !service<i_app>().in_exec() || !aProject.dirty())
+            return standard_button::Discard;
+        auto const result = ask_to_save(mainWindow.as_widget(), string{ aPath });
+        if (result == standard_button::Cancel)
+            aEditor.activate(); // (carried on with)
+        return result;
     }
 }

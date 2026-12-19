@@ -58,6 +58,7 @@
 #include <neogfx/tools/DesignStudio/i_script_debugger.hpp>
 #include <neogfx/tools/DesignStudio/settings.hpp>
 #include "script_graph.hpp"
+#include "code_menu.hpp"
 #include "console_widget.hpp"
 #include "editor_panels.hpp"
 
@@ -365,10 +366,9 @@ namespace neogfx::DesignStudio
             iResetGraph{ "Reset Layout"_t, toolbar_image(sResetLayoutImagePattern) }
         {
             set_minimum_size(size{ 256.0_dip, 160.0_dip });
-            // (a script's file: once nested (MDI) in the workspace (unless it is maximized there) its window is put where it was, at the 
-            // size it was, when it was last closed (see save_placement: its title bar kept within the workspace), else it is sized to 75% 
-            // of the workspace, where what opened it placed it (it is placed before it is nested); and where it is when it is closed is 
-            // kept for when it is next opened)
+            // (a script's file: once nested (MDI) in the workspace its window is put where it was, at the size it was, when it was last 
+            // closed (see save_placement), else it is sized to 75% of the workspace, clear of the others in it (see 
+            // editor_panels::place_editor); and where it is when it is closed is kept for when it is next opened)
             if (is_file(aElement.id().to_std_string()) && has_native_window())
             {
                 iSink += native_window().added_to_nest([this]()
@@ -377,21 +377,13 @@ namespace neogfx::DesignStudio
                     if (nest.type() != nest_type::MDI)
                         return;
                     iInWorkspace = true;
-                    if (iSizedToWorkspace || native_window().is_maximized())
+                    if (iSizedToWorkspace)
                         return;
                     iSizedToWorkspace = true;
                     auto const workspace = nest.widget().client_rect(false).extents();
                     auto const remembered = load_placement();
-                    auto at = position();
-                    if (remembered)
-                    {
-                        dimension const reach = 64.0_dip;
-                        at = point{ std::clamp(remembered->x, 0.0, std::max(workspace.cx - reach, 0.0)), 
-                            std::clamp(remembered->y, 0.0, std::max(workspace.cy - reach, 0.0)) };
-                    }
-                    // (moved once resized: a window that is resized is centred (see window::resized))
-                    resize(remembered ? remembered->extents() : workspace * 0.75);
-                    move(at);
+                    editor_panels::place_editor(*this, remembered ? remembered->extents() : workspace * 0.75, 
+                        remembered ? optional_point{ remembered->top_left() } : optional_point{});
                 });
                 iSink += closed([this]() { save_placement(); });
             }
@@ -605,16 +597,20 @@ namespace neogfx::DesignStudio
             iSink += iconSize.changed(icon_size_changed);
             icon_size_changed();
             open_file(aElement.id().to_std_string());
-            if (!iScriptHighlighter)
+            if (!iScriptHighlighter || iElement.group() == element_group::SourceFile)
             {
-                // (a script that is not highlighted (nor outlined) has no node graph)
+                // (a script that is not highlighted (nor outlined) has no node graph; nor has a source file, nor does neos run it)
                 iToolbar.hide();
                 iGraph.hide();
             }
             text_changed();
             position_changed();
-            if (!iPath.empty() && aElement.group() == element_group::Script) // (not a source file: neos doesn't debug it)
+            if (!iPath.empty())
                 connect_debugger();
+            // (the Code perspective, in which we are shown, if it isn't the one chosen)
+            iSink += Activated([this]() { code_menu::editor_activated(iElement); });
+            if (has_native_window())
+                iSink += native_window().added_to_nest([this]() { code_menu::editor_activated(iElement); });
             if (!iPath.empty())
             {
                 iSink += iEditor.TextChanged([this, &aElement]()
@@ -632,6 +628,27 @@ namespace neogfx::DesignStudio
                     save_file();
                 });
             }
+        }
+        // (closed by its title bar, or as its element is deleted: its changes, if it has any that haven't been saved, are asked about)
+        void close() override
+        {
+            if (iModified)
+                switch (editor_panels::ask_to_save(*this, iElement.project(), iPath))
+                {
+                case standard_button::Save:
+                    save_file();
+                    if (iModified)
+                        return;
+                    break;
+                case standard_button::Discard:
+                    iModified = false;
+                    if (service<i_app>().in_exec())
+                        update_title();
+                    break;
+                default:
+                    return;
+                }
+            base_type::close();
         }
         ~script_widget()
         {
@@ -668,6 +685,9 @@ namespace neogfx::DesignStudio
             iPath = aPath;
             update_title();
             iExtension = file.extension().string();
+            // (a source file's: a .h file is highlighted as C++ (a schema's extensions include it, but it is C's))
+            if (iElement.group() == element_group::SourceFile && iExtension == ".h")
+                iExtension = ".hpp";
             if (!neolib::services::get_service_provider().service_registered(i_script_highlighter::iid()))
                 return;
             auto& highlighter = neolib::services::get_service_provider().service<i_script_highlighter>();
@@ -679,7 +699,7 @@ namespace neogfx::DesignStudio
             iSink += iGraph.LayoutChanged([this]() { save_layout(); });
             // (it can be run (its syntax errors, if any, are neos's to report when it is compiled: the highlighter's grammar, which the 
             // node graph's outline comes from, need not be all of the language's))
-            iRun.set_enabled(true);
+            iRun.set_enabled(iElement.group() == element_group::Script);
             iLastEdit = std::chrono::steady_clock::now() - HighlightDelay; // (the file as opened: highlighted straight away)
             iSink += iEditor.TextChanged([this]()
             {
@@ -844,7 +864,7 @@ namespace neogfx::DesignStudio
             iConsoleSink.clear();
             iConsoleSink += iConsole->destroying([this]() { iConsole = nullptr; });
         }
-        // (the script's debugging (see i_script_debugger), if there is a debugger: its breakpoints in the gutter and the node graph, the 
+        // (the script's, or source file's (see code_debugger), debugging (see i_script_debugger), if there is a debugger: its breakpoints in the gutter and the node graph, the 
         // statement that the program being debugged is at, and the debugger's requests of the active script's editor (ours, once we are 
         // activated (or our code or graph has the focus)))
         void connect_debugger()
@@ -858,9 +878,12 @@ namespace neogfx::DesignStudio
                 if (iDebugger && iDebugger->active_script().to_std_string() == iPath)
                     iDebugger->set_active_script(string{});
             });
-            if (!neolib::services::get_service_provider().service_registered(i_script_debugger::iid()))
+            if (iElement.group() == element_group::SourceFile)
+                iDebugger = code_debugger::instance();
+            else if (neolib::services::get_service_provider().service_registered(i_script_debugger::iid()))
+                iDebugger = &neolib::services::get_service_provider().service<i_script_debugger>();
+            if (!iDebugger)
                 return;
-            iDebugger = &neolib::services::get_service_provider().service<i_script_debugger>();
             iEditor.set_breakpoint_query([this](std::uint32_t aLine) { return iDebugger->breakpoint_at(string{ iPath }, aLine); });
             iGraph.set_breakpoint_query([this](script_graph::position_type aFirst)
             {
@@ -929,7 +952,7 @@ namespace neogfx::DesignStudio
         void update_debug_actions()
         {
             bool const stopped = iDebugger->stopped();
-            bool const canStart = !iDebugger->debugging() && iScriptHighlighter != nullptr;
+            bool const canStart = !iDebugger->debugging() && iRun.is_enabled();
             iDebug.set_enabled(stopped || canStart);
             iStepInto.set_enabled(stopped || canStart);
             iStepOver.set_enabled(stopped || canStart);
@@ -945,7 +968,8 @@ namespace neogfx::DesignStudio
             iDebugger->execute(aCommand);
         }
         // (the statement that the program being debugged is at (in its frame selected), shown if it is in our script (aFollow: the cursor 
-        // moved to it; aActivate: and we are activated); if no editor has its script open, the active script's editor opens it)
+        // moved to it; aActivate: and we are activated); if no editor has its script open, the active script's editor opens it (a source 
+        // file's is opened by the Code menu))
         void show_location(bool aFollow, bool aActivate)
         {
             neolib::string path;
@@ -955,7 +979,7 @@ namespace neogfx::DesignStudio
             {
                 iEditor.set_statement({});
                 iGraph.set_statement({}, true);
-                if (aActivate && !path.empty() && iDebugger->active_script().to_std_string() == iPath &&
+                if (aActivate && iElement.group() == element_group::Script && !path.empty() && iDebugger->active_script().to_std_string() == iPath &&
                     std::none_of(editors().begin(), editors().end(), [&](script_widget* aEditor) { return same_file(path.to_std_string(), aEditor->iPath); }))
                     open_script(path.to_std_string());
                 return;
@@ -967,10 +991,16 @@ namespace neogfx::DesignStudio
             iEditor.set_statement(script_editor::statement{ first, std::max(first + 1, last), top });
             iGraph.set_statement(std::make_pair(static_cast<script_graph::position_type>(first), static_cast<script_graph::position_type>(std::max(first + 1, last))), top);
             if (aFollow)
+            {
                 iEditor.cursor().set_position(static_cast<neogfx::cursor::position_type>(first));
+                // (the start of a line: an editor that has just been opened, so has yet to be given its size, will have scrolled past it)
+                if (column == 0u)
+                    iEditor.horizontal_scrollbar().set_position(0.0);
+            }
             // (activated for the innermost frame (where it has stopped), not as callers' frames are selected in the call stack)
             if (aActivate && top)
             {
+                code_menu::editor_activated(iElement); // (shown, if it isn't)
                 root().activate();
                 iEditor.set_focus();
             }
@@ -1026,7 +1056,7 @@ namespace neogfx::DesignStudio
         }
         void update_title()
         {
-            title_bar().set_title(string{ std::filesystem::path{ iPath }.filename().string() + (iModified ? " *" : "") });
+            set_title_text(string{ std::filesystem::path{ iPath }.filename().string() + (iModified ? " *" : "") });
             // (and Object Explorer shows it changed)
             iElement.project().set_element_modified(iElement, iModified);
         }
@@ -1046,6 +1076,7 @@ namespace neogfx::DesignStudio
             if (!output)
             {
                 service<i_surface_manager>().display_error_message("Save Script"_t, string{ "Unable to write file: " + iPath });
+                iElement.project().set_dirty(); // (still not saved)
                 return;
             }
             iModified = false;
@@ -1079,7 +1110,7 @@ namespace neogfx::DesignStudio
             if (iHighlighting || iHighlightedVersion == iVersion || std::chrono::steady_clock::now() - iLastEdit < HighlightDelay)
                 return;
             iHighlighting = true;
-            iHighlighter = std::thread{ [this, highlighter = iScriptHighlighter, extension = iExtension, script = iEditor.plain_text().to_std_string(), version = iVersion]()
+            iHighlighter = std::thread{ [this, highlighter = iScriptHighlighter, outlined = (iElement.group() == element_group::Script), extension = iExtension, script = iEditor.plain_text().to_std_string(), version = iVersion]()
             {
                 highlighting result{ version };
                 try
@@ -1092,7 +1123,7 @@ namespace neogfx::DesignStudio
                             result.spans->push_back(s);
                     }
                     neolib::vector<outline_node> outline;
-                    if (highlighter->outline(string{ extension }, string{ script }, outline))
+                    if (outlined && highlighter->outline(string{ extension }, string{ script }, outline))
                         result.outline.emplace(outline.begin(), outline.end());
                 }
                 catch (...)

@@ -1,7 +1,7 @@
 # %NAME%
 #
-#   cmake -S . -B out
-#   cmake --build out --config Release
+#   cmake -S . -B "../%NAME%-build"
+#   cmake --build "../%NAME%-build" --config Release
 cmake_minimum_required(VERSION 3.24)
 
 project(%TARGET% LANGUAGES C CXX)
@@ -20,6 +20,25 @@ endif()
 # neoGFX (/usr/local is where it is installed by default; if it is elsewhere set CMAKE_PREFIX_PATH)
 list(APPEND CMAKE_PREFIX_PATH /usr/local)
 find_package(neogfx REQUIRED)
+
+# our Debug build uses neoGFX's. If only neoGFX's Release build is installed it uses that (our code is still unoptimised and has debug 
+# information), so it has to be compiled as that was: with NDEBUG (some of its classes differ without it) and the release C runtime, 
+# and linked to the release libraries that it uses
+get_target_property(NEOGFX_BUILDS neogfx::neogfx IMPORTED_CONFIGURATIONS)
+if(NOT "DEBUG" IN_LIST NEOGFX_BUILDS)
+    message(STATUS "neoGFX's Debug build isn't installed: Debug uses its Release build (and the release C runtime)")
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded")
+    add_compile_definitions($<$<CONFIG:Debug>:NDEBUG>)
+    get_property(LIBRARIES DIRECTORY PROPERTY IMPORTED_TARGETS)
+    foreach(LIBRARY IN LISTS LIBRARIES)
+        set_property(TARGET ${LIBRARY} PROPERTY MAP_IMPORTED_CONFIG_DEBUG "Release;RelWithDebInfo;")
+        get_target_property(LINKED ${LIBRARY} INTERFACE_LINK_LIBRARIES)
+        if(LINKED)
+            string(REGEX REPLACE "\\$<CONFIG:[Dd][Ee][Bb][Uu][Gg]>" "0" LINKED "${LINKED}")
+            set_property(TARGET ${LIBRARY} PROPERTY INTERFACE_LINK_LIBRARIES "${LINKED}")
+        endif()
+    endforeach()
+endif()
 
 # the source files: those in the project (in Object Explorer: Code) in Design Studio
 set(PROJECT_FILE "${CMAKE_CURRENT_SOURCE_DIR}/%NAME%.dsproj")
