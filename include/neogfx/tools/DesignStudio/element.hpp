@@ -372,7 +372,10 @@ namespace neogfx::DesignStudio
             std::underlying_type_t<Enum> result{};
             bool any = false;
             for (auto const& item : items(aValue))
-                for (auto const& part : items("[" + [&]() { auto s = item; std::replace(s.begin(), s.end(), '|', ' '); return s; }() + "]"))
+            {
+                auto flags = "[" + item + "]";
+                std::replace(flags.begin(), flags.end(), '|', ' ');
+                for (auto const& part : items(flags))
                 {
                     auto const e = neolib::try_string_to_enum<Enum>(unquote(part));
                     if (!e)
@@ -380,6 +383,7 @@ namespace neogfx::DesignStudio
                     result |= static_cast<std::underlying_type_t<Enum>>(*e);
                     any = true;
                 }
+            }
             if (!any)
                 return {};
             return static_cast<Enum>(result);
