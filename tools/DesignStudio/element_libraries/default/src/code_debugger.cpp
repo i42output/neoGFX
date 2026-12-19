@@ -420,7 +420,11 @@ namespace neogfx::DesignStudio
             {
                 std::lock_guard<std::mutex> lock{ shared.mutex };
                 shared.output += aText;
-            }, shared.end };
+            }, shared.end, [&shared]()
+            {
+                std::lock_guard<std::mutex> lock{ shared.mutex };
+                return shared.pause || shared.breakpoints;
+            } };
             debugger.start(aProgram, breakpoints, aStopOnEntry);
             auto const found = [&]()
             {
@@ -486,6 +490,8 @@ namespace neogfx::DesignStudio
                         continue;
                     if (happened->why == debug_stop::reason::Ended)
                     {
+                        if (shared.end)
+                            break; // (by us)
                         ended = "The program has " + (happened->message.rfind("exited", 0u) == 0u ? happened->message : "been " + happened->message);
                         break;
                     }
@@ -503,6 +509,8 @@ namespace neogfx::DesignStudio
                     }
                     debugger.update_breakpoints(breakpoints);
                     found();
+                    if (shared.end)
+                        break;
                     if (stop.why == debug_stop::reason::Pause && !pause)
                     {
                         debugger.resume(debug_action::Continue);

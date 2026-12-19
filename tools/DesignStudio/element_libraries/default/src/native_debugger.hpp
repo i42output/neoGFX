@@ -86,14 +86,15 @@ namespace neogfx::DesignStudio
     class native_debugger
     {
     public:
-        // (aOutput: given what the program writes, on our thread; aStop: set (by another thread) to have what the debugger is doing, if it 
-        // is something that can take long (gdb reading symbols), abandoned: that throws)
-        native_debugger(std::function<void(std::string const&)> const& aOutput, std::atomic<bool> const& aStop);
+        // (aOutput: given what the program writes, on our thread or (DbgEng) another; aStop: set (by another thread) to have what the 
+        // debugger is doing, if it is something that can take long (gdb reading symbols; DbgEng waiting for the program, which is ended), 
+        // abandoned; aPause: whether the program is to be paused, asked (on another thread) while it is waited for (DbgEng: see wait))
+        native_debugger(std::function<void(std::string const&)> const& aOutput, std::atomic<bool> const& aStop, std::function<bool()> const& aPause);
         ~native_debugger();
     public:
         // the program started: run until a breakpoint (or, aStopOnEntry, its main function) is reached: see wait
         void start(std::filesystem::path const& aProgram, std::vector<debug_breakpoint>& aBreakpoints, bool aStopOnEntry);
-        // the program, running, waited for: why it has stopped (none: it hasn't yet)
+        // the program, running, waited for: why it has stopped (none: it hasn't yet; DbgEng: not until it has, whatever aTimeout is)
         std::optional<debug_stop> wait(std::chrono::milliseconds aTimeout);
         // the program, running, asked to stop (wait then gives a Pause, unless it stops for something else first)
         void pause();

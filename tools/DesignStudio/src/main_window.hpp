@@ -231,6 +231,7 @@ namespace neogfx::DesignStudio
         bool iSelectingPerspective = false; // (see select_perspective)
         std::vector<std::unique_ptr<ng::action>> iPerspectiveActions;
         std::vector<std::unique_ptr<ng::toolbar_button>> iPerspectiveButtons;
+        std::vector<ng::toolbar_button*> iCodeButtons; // (the toolbar's, shown with the Code perspective: see id::CodeToolbar)
         std::vector<ng::texture> iPerspectiveGlows; // (the chosen one's icon's glow, drawn around it: see update_perspective_icons)
         ng::scalar iPerspectiveGlowMargin = 0.0; // (the glows' margin around the buttons' images (pixels))
         ng::scalar iPerspectiveImageExtent = 0.0; // (the buttons' images' size (pixels))

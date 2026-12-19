@@ -217,9 +217,16 @@ namespace neogfx
         // the gap between two items can be narrower than anyone can reasonably aim at, so the area
         // that grabs the separator is never less than this
         scalar const tolerance = 6.0_dip;
-        for (std::uint32_t i = 1u; i < layout().count(); ++i)
+        // (an item that is hidden, which is left where it was last laid out, has none: they are between the items that are shown)
+        std::optional<std::uint32_t> previous;
+        for (std::uint32_t i = 0u; i < layout().count(); ++i)
         {
-            auto separator = separator_rect(layout(), { i - 1u, i });
+            if (!layout().item_at(i).visible())
+                continue;
+            auto const first = std::exchange(previous, i);
+            if (!first)
+                continue;
+            auto separator = separator_rect(layout(), { *first, i });
             if (layout().direction() == layout_direction::Horizontal)
             {
                 if (separator.cx < tolerance)
@@ -234,7 +241,7 @@ namespace neogfx
                 separator.cy = tolerance;
             }
             if (separator.contains(aPosition))
-                return separator_type{ i - 1u, i };
+                return separator_type{ *first, i };
         }
         return {};
     }

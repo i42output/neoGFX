@@ -28,10 +28,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <map>
+#include <mutex>
 #include <set>
 #include <stdexcept>
+#include <thread>
 #include <utility>
 
 #include "child_process.hpp"
@@ -194,6 +197,7 @@ namespace neogfx::DesignStudio
         {
         public:
             std::function<void(std::string const&)> iOutput;
+            std::string* iCapture = nullptr;    ///< (what the engine itself writes, when wanted: see implementation::value_text)
         public:
             explicit output_callbacks(std::function<void(std::string const&)> const& aOutput) : iOutput{ aOutput } {}
             virtual ~output_callbacks() = default;
@@ -211,7 +215,9 @@ namespace neogfx::DesignStudio
         public:
             STDMETHOD(Output)(ULONG aMask, PCWSTR aText) override
             {
-                if ((aMask & DEBUG_OUTPUT_DEBUGGEE) != 0u && aText != nullptr)
+                if ((aMask & DEBUG_OUTPUT_NORMAL) != 0u && aText != nullptr && iCapture != nullptr)
+                    *iCapture += narrow(aText);
+                else if ((aMask & DEBUG_OUTPUT_DEBUGGEE) != 0u && aText != nullptr)
                 {
                     std::string text;
                     for (char ch : narrow(aText))
@@ -246,20 +252,26 @@ namespace neogfx::DesignStudio
         std::vector<debug_breakpoint> initialBreakpoints;
         std::map<std::uint32_t, set_breakpoint> breakpoints; ///< (the engine's, by our ids)
         std::optional<ULONG> entry;             ///< (the breakpoint at its main function)
-        HANDLE process = nullptr;               ///< (the engine's)
+        std::atomic<HANDLE> process = nullptr;  ///< (the engine's)
         bool stopOnEntry = false;
         bool started = false;
         bool starting = false;                  ///< (until it first stops: as the engine makes it, before any of its code is run)
         bool running = false;
-        bool pausing = false;
+        std::atomic<bool> pausing = false;
         debug_action action = debug_action::Continue;
         std::uint32_t stepsOut = 0u;
         HANDLE output = nullptr;                ///< (a pipe: what the program writes to its standard output and error)
         std::string pending;                    ///< (read from it, not yet given out: its last line, until it is all written)
+        std::atomic<bool> const& stop;
+        std::function<bool()> pause;
+        std::mutex waitingMutex;
+        bool waiting = false;
+        std::atomic<bool> watched = true;
+        std::thread watcher;                    ///< (see watch)
         ULONG thread = 0u;                      ///< (the engine's, that it last stopped in)
 
-        implementation(std::function<void(std::string const&)> const& aOutput) :
-            eventCallbacks{ events }, outputCallbacks{ aOutput }
+        implementation(std::function<void(std::string const&)> const& aOutput, std::atomic<bool> const& aStop, std::function<bool()> const& aPause) :
+            eventCallbacks{ events }, outputCallbacks{ aOutput }, stop{ aStop }, pause{ aPause }
         {
             auto const engine = ::LoadLibraryExW(L"dbgeng.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
             auto const create = engine != nullptr ? 
@@ -272,29 +284,68 @@ namespace neogfx::DesignStudio
             check(client->QueryInterface(__uuidof(IDebugSystemObjects), reinterpret_cast<void**>(system.out())), "QueryInterface");
             check(client->SetEventCallbacks(&eventCallbacks), "SetEventCallbacks");
             check(client->SetOutputCallbacksWide(&outputCallbacks), "SetOutputCallbacks");
-            client->SetOutputMask(DEBUG_OUTPUT_DEBUGGEE);
+            // (normal output too, though it isn't shown: the engine makes the text of a symbol's value as output, so there is none without it)
+            client->SetOutputMask(DEBUG_OUTPUT_NORMAL | DEBUG_OUTPUT_DEBUGGEE);
             control->AddEngineOptions(DEBUG_ENGOPT_INITIAL_BREAK);
             control->SetCodeLevel(DEBUG_LEVEL_SOURCE);
             symbols->SetSymbolOptions(SYMOPT_LOAD_LINES | SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_FAIL_CRITICAL_ERRORS | SYMOPT_AUTO_PUBLICS | SYMOPT_CASE_INSENSITIVE);
         }
         ~implementation()
         {
+            watched = false;
+            if (watcher.joinable())
+                watcher.join();
             if (started && !events.exitCode)
             {
                 if (running && process != nullptr)
                 {
                     ::TerminateProcess(process, 1u);
-                    for (int tries = 0; tries < 50 && !events.exitCode && control->WaitForEvent(DEBUG_WAIT_DEFAULT, 100u) == S_FALSE; ++tries)
-                        ;
+                    while (!events.exitCode && control->WaitForEvent(DEBUG_WAIT_DEFAULT, INFINITE) == S_OK)
+                        control->SetExecutionStatus(DEBUG_STATUS_GO);
                 }
                 else
                     client->TerminateProcesses();
             }
+            remove_breakpoints();
             client->EndSession(DEBUG_END_ACTIVE_TERMINATE);
             if (output != nullptr)
                 ::CloseHandle(output);
             client->SetEventCallbacks(nullptr);
             client->SetOutputCallbacksWide(nullptr);
+        }
+        // (a thread of its own: the engine's waits for as long as the program runs (see native_debugger::wait), so it is this that gives out 
+        // what the program writes and, when asked to, pauses or ends it (an interrupt is the one thing that the engine can be asked for by 
+        // another thread))
+        void watch()
+        {
+            while (watched)
+            {
+                read_output(false);
+                if (std::lock_guard<std::mutex> lock{ waitingMutex }; waiting && process != nullptr)
+                {
+                    if (stop)
+                        ::TerminateProcess(process, 1u);
+                    else if (!pausing && pause())
+                    {
+                        pausing = true;
+                        control->SetInterrupt(DEBUG_INTERRUPT_ACTIVE);
+                    }
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds{ 10 });
+            }
+            read_output(true);
+        }
+        // (the engine's breakpoints are its own, not a session's: one left when its process has ended, which is then of no process, 
+        // crashes the engine as the next program debugged is first run)
+        void remove_breakpoints()
+        {
+            ULONG count = 0u;
+            control->GetNumberBreakpoints(&count);
+            while (count-- != 0u)
+                if (IDebugBreakpoint2* b = nullptr; SUCCEEDED(control->GetBreakpointByIndex2(count, &b)))
+                    control->RemoveBreakpoint2(b);
+            breakpoints.clear();
+            entry.reset();
         }
         // (aAll: its last line too, though it may not have all been written)
         void read_output(bool aAll)
@@ -363,13 +414,25 @@ namespace neogfx::DesignStudio
             }
             return result;
         }
+        // (a group's symbol's value's text: as given or, if there is none, as the engine writes it: `value**VALUE**`)
+        std::string value_text(IDebugSymbolGroup2& aGroup, ULONG aIndex)
+        {
+            auto result = text_of([&](wchar_t* aBuffer, ULONG aSize) { return aGroup.GetSymbolValueTextWide(aIndex, aBuffer, aSize, nullptr); });
+            if (!result.empty())
+                return result;
+            outputCallbacks.iCapture = &result;
+            aGroup.OutputSymbols(DEBUG_OUTCTL_THIS_CLIENT | DEBUG_OUTCTL_NOT_LOGGED, 
+                DEBUG_OUTPUT_SYMBOLS_NO_NAMES | DEBUG_OUTPUT_SYMBOLS_NO_OFFSETS | DEBUG_OUTPUT_SYMBOLS_NO_TYPES, aIndex, 1u);
+            outputCallbacks.iCapture = nullptr;
+            return result.substr(0u, result.find("**VALUE**"));
+        }
         // (a group's symbol's value, and its parts: expanded for them to be fetched (and then not, so that the next symbol is the next of 
         // the group's))
-        void fetch(IDebugSymbolGroup2& aGroup, ULONG aIndex, debug_value& aValue, std::uint32_t aDepth, std::uint32_t& aBudget) const
+        void fetch(IDebugSymbolGroup2& aGroup, ULONG aIndex, debug_value& aValue, std::uint32_t aDepth, std::uint32_t& aBudget)
         {
             aValue.name = text_of([&](wchar_t* aBuffer, ULONG aSize) { return aGroup.GetSymbolNameWide(aIndex, aBuffer, aSize, nullptr); });
             aValue.type = text_of([&](wchar_t* aBuffer, ULONG aSize) { return aGroup.GetSymbolTypeNameWide(aIndex, aBuffer, aSize, nullptr); });
-            aValue.text = text_of([&](wchar_t* aBuffer, ULONG aSize) { return aGroup.GetSymbolValueTextWide(aIndex, aBuffer, aSize, nullptr); });
+            aValue.text = value_text(aGroup, aIndex);
             if (aBudget > 0u)
                 --aBudget;
             DEBUG_SYMBOL_PARAMETERS parameters{};
@@ -458,8 +521,8 @@ namespace neogfx::DesignStudio
         }
     };
 
-    native_debugger::native_debugger(std::function<void(std::string const&)> const& aOutput, std::atomic<bool> const&) :
-        iImplementation{ std::make_unique<implementation>(aOutput) }
+    native_debugger::native_debugger(std::function<void(std::string const&)> const& aOutput, std::atomic<bool> const& aStop, std::function<bool()> const& aPause) :
+        iImplementation{ std::make_unique<implementation>(aOutput, aStop, aPause) }
     {
     }
 
@@ -474,6 +537,7 @@ namespace neogfx::DesignStudio
         program.make_preferred();
         i.initialBreakpoints = aBreakpoints;
         i.stopOnEntry = aStopOnEntry;
+        i.remove_breakpoints();
         i.symbols->SetSymbolPathWide(program.parent_path().c_str());
         std::wstring command = L"\"" + program.native() + L"\"";
         DEBUG_CREATE_PROCESS_OPTIONS options{};
@@ -503,21 +567,25 @@ namespace neogfx::DesignStudio
         i.started = true;
         i.starting = true;
         i.running = true;
+        i.watcher = std::thread{ [&i]() { i.watch(); } };
     }
 
-    std::optional<debug_stop> native_debugger::wait(std::chrono::milliseconds aTimeout)
+    // (waited for once, for as long as it takes, each time that the program is resumed: waiting for it again while it is running, as it 
+    // would be were the engine to stop waiting after a time, has the engine insert the breakpoints again, with no process to insert them 
+    // in: it crashes; see watch for what is to be done meanwhile)
+    std::optional<debug_stop> native_debugger::wait(std::chrono::milliseconds)
     {
         auto& i = *iImplementation;
-        auto const until = std::chrono::steady_clock::now() + aTimeout;
         for (;;)
         {
-            auto const left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
-            if (left < 0)
-                return {};
-            auto const waited = i.control->WaitForEvent(DEBUG_WAIT_DEFAULT, static_cast<ULONG>(left));
-            i.read_output(waited != S_FALSE);
-            if (waited == S_FALSE)
-                return {};
+            auto const waiting = [&i](bool aWaiting)
+            {
+                std::lock_guard<std::mutex> lock{ i.waitingMutex };
+                i.waiting = aWaiting;
+            };
+            waiting(true);
+            auto const waited = i.control->WaitForEvent(DEBUG_WAIT_DEFAULT, INFINITE);
+            waiting(false);
             debug_stop result;
             ULONG status = DEBUG_STATUS_NO_DEBUGGEE;
             i.control->GetExecutionStatus(&status);
@@ -533,6 +601,9 @@ namespace neogfx::DesignStudio
             i.running = false;
             if (std::exchange(i.starting, false))
             {
+                ULONG first = 0u;
+                if (SUCCEEDED(i.system->GetEventThread(&first)))
+                    i.system->SetCurrentThreadId(first);
                 i.made(*this);
                 i.go(DEBUG_STATUS_GO);
                 continue;
@@ -555,9 +626,11 @@ namespace neogfx::DesignStudio
                 else
                     result.why = debug_stop::reason::Breakpoint;
             }
-            else if (i.events.exception && i.pausing && i.events.exception->ExceptionCode == 0x80000003u)
+            else if (i.events.exception && i.events.exception->ExceptionCode == 0x80000003u && (i.pausing || text_of([&](wchar_t* aBuffer, ULONG aSize) 
+                { return i.symbols->GetNameByOffsetWide(i.events.exception->ExceptionAddress, aBuffer, aSize, nullptr, nullptr); }) == "ntdll!DbgBreakPoint"))
             {
-                // (stopped by a thread made to do so: its first thread is of more interest)
+                // (stopped by a thread made to do so (perhaps only now, the program having first stopped for something else): its first 
+                // thread is of more interest)
                 ULONG first = 0u;
                 if (SUCCEEDED(i.system->GetThreadIdsByIndex(0u, 1u, &first, nullptr)))
                     i.thread = first;
@@ -591,11 +664,7 @@ namespace neogfx::DesignStudio
 
     void native_debugger::pause()
     {
-        auto& i = *iImplementation;
-        if (i.pausing)
-            return;
-        i.pausing = true;
-        i.control->SetInterrupt(DEBUG_INTERRUPT_ACTIVE);
+        // (while it is waited for: see watch)
     }
 
     void native_debugger::resume(debug_action aAction)

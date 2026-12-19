@@ -2613,6 +2613,22 @@ namespace neogfx::DesignStudio
         {
             menuTools.add_action(aAction);
         }
+        else if (aMenuId == id::CodeToolbar)
+        {
+            auto const added = [this]()
+            {
+                auto& button = standardToolbar.button(standardToolbar.button_count() - 1u);
+                button.show(perspective_kind_of(iPerspective.to_std_string_view()) == perspective_kind::Code);
+                iCodeButtons.push_back(&button);
+            };
+            if (iCodeButtons.empty())
+            {
+                standardToolbar.add_separator();
+                added();
+            }
+            standardToolbar.add_action(aAction);
+            added();
+        }
         else
         {
             menuBar.insert_action_at(menuBar.find_sub_menu(aMenuId), aAction);
@@ -2754,6 +2770,8 @@ namespace neogfx::DesignStudio
         // (Output comes and goes with Code; once in it, it stays as it is put)
         if (code != wasCode)
             iOutput.show(code);
+        for (auto* button : iCodeButtons)
+            button->show(code);
         if (!iProjectManager.project_active())
             return;
         // (the project's, kept: see restore_perspective)

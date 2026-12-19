@@ -471,7 +471,7 @@ namespace neogfx::DesignStudio
         }
     };
 
-    native_debugger::native_debugger(std::function<void(std::string const&)> const& aOutput, std::atomic<bool> const& aStop) :
+    native_debugger::native_debugger(std::function<void(std::string const&)> const& aOutput, std::atomic<bool> const& aStop, std::function<bool()> const&) :
         iImplementation{ std::make_unique<implementation>(aOutput, aStop) }
     {
     }

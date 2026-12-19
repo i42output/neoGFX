@@ -32,6 +32,7 @@
 #include <neogfx/gui/widget/widget.hpp>
 #include <neogfx/hid/i_surface_manager.hpp>
 #include "cmake_build.hpp"
+#include "code_images.hpp"
 #include "code_menu.hpp"
 
 namespace neogfx::DesignStudio
@@ -77,15 +78,15 @@ namespace neogfx::DesignStudio
         iDebugConfiguration{ string{ "Debug" } }, // (their names, as CMake's: not translated)
         iReleaseConfiguration{ string{ "Release" } },
         iRelWithDebInfoConfiguration{ "Release with Debug Info"_t }, // (CMake's: RelWithDebInfo)
-        iBuild{ "Build"_t },
-        iCancelBuild{ "Cancel Build"_t },
-        iStartDebugging{ "Start Debugging"_t },
-        iStartWithoutDebugging{ "Start Without Debugging"_t },
-        iBreakAll{ "Break All"_t },
-        iStopDebugging{ "Stop Debugging"_t },
-        iStepInto{ "Step Into"_t },
-        iStepOver{ "Step Over"_t },
-        iStepOut{ "Step Out"_t },
+        iBuild{ "Build"_t, code_images::build() },
+        iCancelBuild{ "Cancel Build"_t, code_images::cancel_build() },
+        iStartDebugging{ "Start Debugging"_t, code_images::debug() },
+        iStartWithoutDebugging{ "Start Without Debugging"_t, code_images::run() },
+        iBreakAll{ "Break All"_t, code_images::pause() },
+        iStopDebugging{ "Stop Debugging"_t, code_images::stop() },
+        iStepInto{ "Step Into"_t, code_images::step_into() },
+        iStepOver{ "Step Over"_t, code_images::step_over() },
+        iStepOut{ "Step Out"_t, code_images::step_out() },
         iToggleBreakpoint{ "Toggle Breakpoint"_t },
         iNewBreakpoint{ "New Breakpoint"_t },
         iDeleteAllBreakpoints{ "Delete All Breakpoints"_t },
@@ -155,6 +156,8 @@ namespace neogfx::DesignStudio
         iIde = &aIde;
         iSettings = &aSettings;
         aIde.add_sub_menu(id::MenuBar, iMenu);
+        for (auto* a : { &iBuild, &iCancelBuild, &iSeparator, &iStartDebugging, &iStartWithoutDebugging, &iBreakAll, &iStopDebugging, &iSeparator, &iStepInto, &iStepOver, &iStepOut })
+            aIde.add_action(id::CodeToolbar, *a);
         for (auto const& s : iShortcuts)
             service<i_app>().add_action(*s.first);
         service<i_app>().add_action(iBuild);

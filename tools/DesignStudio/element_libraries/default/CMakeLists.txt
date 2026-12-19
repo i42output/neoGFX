@@ -17,6 +17,7 @@ neogfx_add_plugin(DesignStudio_default_elements default .nel
     src/code_menu.hpp
     src/native_debugger.hpp
     src/console_widget.hpp
+    src/code_images.hpp
     src/editor_panels.hpp
     src/library.hpp
     src/node_widget.hpp
