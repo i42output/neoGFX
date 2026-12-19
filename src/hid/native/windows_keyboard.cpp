@@ -342,6 +342,8 @@ namespace neogfx
             iSurface = nullptr;
             iInputWidget = nullptr;
             iPosition = std::nullopt;
+            // (not kept until the next activation: the widget may belong to a plugin, unloaded before the keyboard is destroyed)
+            iSink.clear();
         }
 
         void keyboard_layout::input_language_changed()

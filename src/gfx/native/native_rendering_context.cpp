@@ -922,6 +922,11 @@ namespace neogfx
                         optional_ecs_render_lock ignore;
                         draw_meshes(ignore, as_vertex_provider<>(*this), tMeshRenderers.front().layer, 
                             tMeshDrawables.data(), tMeshDrawables.data() + tMeshDrawables.size(), first.transformation);
+                        // (not kept until the next time: their materials' textures would be released as the thread ends, by when, if it 
+                        // is the main thread, the texture manager has been destroyed)
+                        tMeshDrawables.clear();
+                        tMeshRenderers.clear();
+                        tMeshFilters.clear();
                     }
                     op = next;
                 }

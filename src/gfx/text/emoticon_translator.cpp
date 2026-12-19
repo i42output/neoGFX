@@ -97,6 +97,8 @@ namespace neogfx
             iBuffer.clear();
             iEmoticonMatches.clear();
             iLastTranslationForUndo = std::nullopt;
+            // (not kept until the next activation: the widget may belong to a plugin, unloaded before this is destroyed)
+            iSink.clear();
         }
     public:
         void update_cursor_position(point const& aPosition) final
