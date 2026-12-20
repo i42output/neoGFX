@@ -38,7 +38,7 @@ namespace neogfx::DesignStudio
                     auto const& item = base_type::item_model().item(base_type::to_item_model_index(iDragDropItem->index()));
                     if (std::holds_alternative<ds::element_tool_t>(item))
                     {
-                        auto widgetCaddy = make_ref<widget_caddy>(aProject, aElement, iDragDropItem->source().drag_drop_event_monitor().root().as_widget(), point{});
+                        auto widgetCaddy = make_ref<widget_caddy>(aProject, aElement, iDragDropItem->source().drag_drop_event_monitor().root().as_widget(), point{}, true);
                         auto const idealSize = widgetCaddy->transformed_ideal_size();
                         widgetCaddy->resize(idealSize);
                         widgetCaddy->move((iDragDropItem->source().drag_drop_tracking_position() + iDragDropItem->source().drag_drop_event_monitor().origin() - widgetCaddy->extents() / 2.0).ceil());
@@ -126,15 +126,24 @@ namespace neogfx::DesignStudio
                     {
                         auto& newElement = project.create_element(*container, type, id);
                         newElement.attributes().push_back(neolib::pair<string, string>{ string{ "id" }, id });
-                        if (resolved)
+                        try
                         {
-                            // (where it was dropped in Object Explorer)
-                            add_to_container(project, newElement);
-                            if (before != nullptr)
-                                move_element_to_container(project, newElement, *container, before);
+                            if (resolved)
+                            {
+                                // (where it was dropped in Object Explorer)
+                                add_to_container(project, newElement);
+                                if (before != nullptr)
+                                    move_element_to_container(project, newElement, *container, before);
+                            }
+                            else
+                                add_to_container(project, newElement, dropPosition);
                         }
-                        else
-                            add_to_container(project, newElement, dropPosition);
+                        catch (i_element::no_layout_item const&)
+                        {
+                            // (it can't be made there, e.g. a tab page not dropped on a tab page container)
+                            project.remove_element(newElement);
+                            return;
+                        }
                         newElement.select();
                         if (newElement.has_text())
                         {
@@ -150,9 +159,9 @@ namespace neogfx::DesignStudio
                     return;
                 }
             }
-            if (resolved && iSelectedElement)
+            if (iSelectedElement && (resolved || (widgetCaddy && !widgetCaddy->has_item())))
             {
-                // (e.g. a window dropped on Object Explorer: it can't go there)
+                // (e.g. a window dropped on Object Explorer: it can't go there; or an element that can't be made on its own, e.g. a status bar)
                 aProjectManager.active_project().remove_element(*iSelectedElement);
                 iDragDropItem = nullptr;
                 iSelectedElement = {};

@@ -1065,7 +1065,8 @@ namespace neogfx
         iAlignment{ aOther.iAlignment },
         iPadding{ aOther.iPadding },
         iLineSpacing{ aOther.iLineSpacing },
-        iMargin{ aOther.iMargin }
+        iMargin{ aOther.iMargin },
+        iCenterSmallText{ aOther.iCenterSmallText }
     {
     }
 
@@ -1120,6 +1121,17 @@ namespace neogfx
         return *this;
     }
 
+    optional<bool> const& text_edit::paragraph_style::center_small_text() const
+    {
+        return iCenterSmallText;
+    }
+
+    text_edit::paragraph_style& text_edit::paragraph_style::set_center_small_text(optional<bool> const& aCenterSmallText)
+    {
+        iCenterSmallText = aCenterSmallText;
+        return *this;
+    }
+
     text_edit::paragraph_style& text_edit::paragraph_style::merge(const paragraph_style& aRhs)
     {
         if (aRhs.alignment() != std::nullopt)
@@ -1130,12 +1142,14 @@ namespace neogfx
             iLineSpacing = aRhs.line_spacing();
         if (aRhs.margin() != std::nullopt)
             iMargin = aRhs.margin();
+        if (aRhs.center_small_text() != std::nullopt)
+            iCenterSmallText = aRhs.center_small_text();
         return *this;
     }
 
     bool text_edit::paragraph_style::operator==(const paragraph_style& aRhs) const
     {
-        return std::forward_as_tuple(iAlignment, iPadding, iLineSpacing, iMargin) == std::forward_as_tuple(aRhs.iAlignment, aRhs.iPadding, aRhs.iLineSpacing, aRhs.iMargin);
+        return std::forward_as_tuple(iAlignment, iPadding, iLineSpacing, iMargin, iCenterSmallText) == std::forward_as_tuple(aRhs.iAlignment, aRhs.iPadding, aRhs.iLineSpacing, aRhs.iMargin, aRhs.iCenterSmallText);
     }
 
     bool text_edit::paragraph_style::operator!=(const paragraph_style& aRhs) const
@@ -1145,7 +1159,7 @@ namespace neogfx
 
     bool text_edit::paragraph_style::operator<(const paragraph_style& aRhs) const
     {
-        return std::forward_as_tuple(iAlignment, iPadding, iLineSpacing, iMargin) < std::forward_as_tuple(aRhs.iAlignment, aRhs.iPadding, aRhs.iLineSpacing, aRhs.iMargin);
+        return std::forward_as_tuple(iAlignment, iPadding, iLineSpacing, iMargin, iCenterSmallText) < std::forward_as_tuple(aRhs.iAlignment, aRhs.iPadding, aRhs.iLineSpacing, aRhs.iMargin, aRhs.iCenterSmallText);
     }
 
     text_edit::style::style() : 
@@ -4541,6 +4555,13 @@ namespace neogfx
                         return columnOffsetX + indentLeft - hang(aLineStart) + aLineWidth + indentRight;
                     };
 
+                    // small text: a line shorter than the default font takes the default font's height and is centered in it
+                    dimension const minimumLineHeight = paragraphStyle.paragraph().center_small_text().as_std_optional().value_or(false) ? font().height() : 0.0;
+                    auto const line_inset = [&](size const& aLineExtents) -> dimension
+                    {
+                        return std::max(0.0, std::floor((minimumLineHeight - aLineExtents.cy) / 2.0));
+                    };
+
                     // where paragraphs meet, the larger of their margins separates them (CSS margin collapsing)
                     yLine += std::max(previousMarginBottom, paragraphMargin.top);
                     marginBottom = std::max(marginBottom, paragraphMargin.bottom);
@@ -4601,12 +4622,12 @@ namespace neogfx
                                 std::distance(iGlyphParagraphs.begin(), iterParagraph),
                                 column.index(),
                                 span,
-                                point{ xLine, yLine },
+                                point{ xLine, yLine + line_inset(lineExtents) },
                                 lineExtents,
                                 alignBaselinesResult.majorFont,
                                 alignBaselinesResult.baseline);
 
-                            yLine += lines.back().extents.cy;
+                            yLine += std::max(lines.back().extents.cy, minimumLineHeight);
                             iTextExtents->cx = std::max(iTextExtents->cx, line_extent_x(lineStart, lines.back().extents.cx));
                         }
                         else if (WordWrap && static_cast<coordinate>((paragraphLineEnd - 1)->cell[0].x) + static_cast<coordinate>((paragraphLineEnd - 1)->cell_extents().x) - 
@@ -4649,12 +4670,12 @@ namespace neogfx
                                     std::distance(iGlyphParagraphs.begin(), iterParagraph),
                                     column.index(),
                                     span,
-                                    point{ xLine, yLine },
+                                    point{ xLine, yLine + line_inset(lineExtents) },
                                     lineExtents,
                                     alignBaselinesResult.majorFont,
                                     alignBaselinesResult.baseline);
 
-                                yLine += lines.back().extents.cy;
+                                yLine += std::max(lines.back().extents.cy, minimumLineHeight);
                                 iTextExtents->cx = std::max(iTextExtents->cx, line_extent_x(first, lines.back().extents.cx));
                             };
 
@@ -4782,12 +4803,12 @@ namespace neogfx
                                 std::distance(iGlyphParagraphs.begin(), iterParagraph),
                                 column.index(),
                                 span,
-                                point{ xLine, yLine },
+                                point{ xLine, yLine + line_inset(lineExtents) },
                                 lineExtents,
                                 alignBaselinesResult.majorFont,
                                 alignBaselinesResult.baseline);
                             
-                            yLine += lines.back().extents.cy;
+                            yLine += std::max(lines.back().extents.cy, minimumLineHeight);
                             iTextExtents->cx = std::max(iTextExtents->cx, line_extent_x(lineStart, lines.back().extents.cx));
                         }
                     }

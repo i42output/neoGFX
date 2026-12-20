@@ -194,4 +194,7 @@ namespace neogfx
         bool iLayoutStarted;
         bool iInvalidated;
     };
+
+    // (instantiated in layout.cpp, not in every source file that has a layout)
+    extern template class layout_item<object<i_layout>>;
 }

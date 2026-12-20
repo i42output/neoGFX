@@ -564,9 +564,14 @@ namespace neogfx
         }
         i_item_model::iterator append_item(i_item_model::const_iterator aParent, value_type const& aValue, item_cell_data const& aCellData) final
         {
-            auto result = base_iterator{ append_item(aParent, aValue) };
-            insert_cell_data(result, 0, aCellData);
-            return result;
+            if constexpr (container_traits::is_tree)
+            {
+                auto result = base_iterator{ append_item(aParent, aValue) };
+                insert_cell_data(result, 0, aCellData);
+                return result;
+            }
+            else
+                throw typename base_type::wrong_model_type();
         }
         i_item_model::iterator append_item(i_item_model::const_iterator aParent, item_cell_data const& aCellData) final
         {

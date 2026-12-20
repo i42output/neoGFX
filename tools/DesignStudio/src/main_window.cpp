@@ -304,6 +304,18 @@ namespace neogfx::DesignStudio
         }
     };
 
+    namespace
+    {
+        // a dock's width or height: if it is the default, which the settings (made before there is a window) scaled for the first display, 
+        // scaled for the window's
+        ng::size dock_size(ng::i_units_context const& aWindow, neolib::i_setting const& aSetting)
+        {
+            auto const extent = aSetting.value<double>();
+            return ng::size{ !aSetting.is_default() ? extent : 
+                std::round(extent * aWindow.dpi_scale_factor() / ng::service<ng::i_surface_manager>().display().dpi_scale_factor()) };
+        }
+    }
+
     main_window_ex::main_window_ex(main_app& aApp, settings& aSettings, project_manager& aProjectManager) :
         main_window{ aApp },
         iProjectManager{ aProjectManager },
@@ -331,9 +343,9 @@ namespace neogfx::DesignStudio
         workspaceGridSize{ aSettings.setting("environment.workspace.grid_size"_s) },
         workspaceGridSubdivisions{ aSettings.setting("environment.workspace.grid_subdivisions"_s) },
         workspaceGridColor{ aSettings.setting("environment.workspace.grid_color"_s) },
-        iLeftDock{ dock_layout(ng::dock_area::Left), ng::dock_area::Left, ng::size{ leftDockWidth.value<double>() }, ng::size{ leftDockWeight.value<double>() } },
-        iRightDock{ dock_layout(ng::dock_area::Right), ng::dock_area::Right, ng::size{ rightDockWidth.value<double>() }, ng::size{ rightDockWeight.value<double>() } },
-        iBottomDock{ dock_layout(ng::dock_area::Bottom), ng::dock_area::Bottom, ng::size{ bottomDockHeight.value<double>() }, ng::size{ bottomDockWeight.value<double>() } },
+        iLeftDock{ dock_layout(ng::dock_area::Left), ng::dock_area::Left, dock_size(*this, leftDockWidth), ng::size{ leftDockWeight.value<double>() } },
+        iRightDock{ dock_layout(ng::dock_area::Right), ng::dock_area::Right, dock_size(*this, rightDockWidth), ng::size{ rightDockWeight.value<double>() } },
+        iBottomDock{ dock_layout(ng::dock_area::Bottom), ng::dock_area::Bottom, dock_size(*this, bottomDockHeight), ng::size{ bottomDockWeight.value<double>() } },
         iAssets{ ng::make_dockable<ng::widget<>>("Assets"_t, ng::dock_area::Left) },
         iAssetsLayout{ iAssets.docked_widget<ng::widget<>>() },
         iToolbox{ ng::make_dockable<ng::widget<>>("Toolbox"_t, ng::dock_area::Left) },
@@ -464,6 +476,11 @@ namespace neogfx::DesignStudio
             move(workspacePosition.value<ng::point>());
         else
             center(false);
+
+        if (leftDockWidth.is_default())
+            iNewDocks.push_back(&iLeftDock);
+        if (rightDockWidth.is_default())
+            iNewDocks.push_back(&iRightDock);
 
         // todo: tidier way of doing this...
         dock_layout(ng::layout_position::Center).set_weight(ng::size{ 1.0 } - iLeftDock.parent_layout().weight() - iRightDock.parent_layout().weight());
@@ -918,20 +935,8 @@ namespace neogfx::DesignStudio
                 return;
             if (is_code(element))
                 show_editor(element);
-            if (!element.has_layout_item() || element.layout_item().as_widget().root().is_closed())
-            {
-                auto& workspace = iWorkspace.view_stack();
-                auto scratch = ng::make_ref<ng::widget<>>(workspace.root().as_widget());
-                element.create_layout_item(*scratch);
-                if (!element.has_layout_item() || !element.layout_item().is_widget())
-                    return;
-                auto window = ng::ref_ptr<ng::i_widget>{ element.layout_item().as_widget() };
-                workspace.add(window);
-                // (placed, then nested: once nested, a window that remembers where it was (e.g. a script's editor) is put back there)
-                window->move(ng::point{ 32.0_dip, 32.0_dip });
-                if (window->is_root() && window->root().is_nested())
-                    ng::service<ng::i_surface_manager>().nest_for(workspace, ng::nest_type::MDI).add(window->root().native_window());
-            }
+            if (!open_editor(element))
+                return;
             // (given our focus as well as activated: were it left with this tree, a click on the tree would not take the keyboard back from it, 
             // e.g. Delete would edit the source file open in it instead of removing the element selected here)
             if (element.layout_item().as_widget().is_root())
@@ -2303,6 +2308,18 @@ namespace neogfx::DesignStudio
         iLeftDock.show(active && any_shown(iLeftDock));
         iRightDock.show(active && any_shown(iRightDock));
         iBottomDock.show(active && any_shown(iBottomDock));
+        std::erase_if(iNewDocks, [](ng::dock* aDock)
+        {
+            if (!aDock->visible())
+                return false;
+            auto width = aDock->parent_layout().fixed_size().cx;
+            for (auto const& pane : aDock->items())
+                if (pane->as_widget().visible())
+                    width = std::max(width, std::ceil(pane->docked_widget().minimum_size().cx + 
+                        pane->as_widget().internal_spacing().size().cx + aDock->internal_spacing().size().cx));
+            aDock->parent_layout().set_fixed_size(ng::size{ width });
+            return true;
+        });
         for (auto* pane : { &iAssets, &iToolbox, &iWorkflow, &iObjects, &iProperties, &iOutput })
             if (pane->is_floating())
                 pane->floating_window().as_widget().show(active && pane->visible());
@@ -2322,7 +2339,9 @@ namespace neogfx::DesignStudio
 
         auto open_files = [&](ng::file_paths const& aFiles)
         {
-            loading_popup loadingPopup{ mainWindow, aProjectManager };
+            std::optional<loading_popup> loadingPopup;
+            loadingPopup.emplace(mainWindow, aProjectManager);
+            std::vector<i_project*> opened;
             // .nrc files opened together form one project (the first being its primary file); a project file (.dsproj) lists them
             i_project* nrcProject = nullptr;
             for (auto const& file : aFiles)
@@ -2330,14 +2349,14 @@ namespace neogfx::DesignStudio
                 std::filesystem::path const filePath{ file };
                 if (filePath.extension() == ".dsproj")
                 {
-                    aProjectManager.open_project(file);
+                    opened.push_back(&aProjectManager.open_project(file));
                 }
                 else if (filePath.extension() == ".nrc")
                 {
                     try
                     {
                         if (nrcProject == nullptr)
-                            nrcProject = &aProjectManager.open_project(file);
+                            opened.push_back(nrcProject = &aProjectManager.open_project(file));
                         else
                             nrcProject->add_file(ng::string{ file });
                     }
@@ -2357,7 +2376,11 @@ namespace neogfx::DesignStudio
                     aApp.action_file_new().triggered()();
                 }
             }
-            // (its design elements (windows etc.) aren't opened: double-clicking one in Object Explorer opens it)
+            // (its design elements (windows etc.) aren't opened: double-clicking one in Object Explorer opens it; its source file and script 
+            // editors that were open when it was last closed are)
+            loadingPopup.reset();
+            for (auto* project : opened)
+                restore_editors(*project);
         };
 
         // File | Recent Projects: the files of the projects most recently opened or saved (the most recent first; up to 10), as saved in 
@@ -2582,6 +2605,7 @@ namespace neogfx::DesignStudio
     void main_window_ex::close_active_project()
     {
         auto& project = iProjectManager.active_project();
+        save_editors(project);
         project.set_clean(); // (what isn't saved has been asked about: its editors don't ask)
         std::vector<ng::i_window*> editors;
         project.root().visit([&](i_element& aElement)
@@ -2596,10 +2620,91 @@ namespace neogfx::DesignStudio
         iProjectManager.close_project(project);
     }
 
+    void main_window_ex::close_projects()
+    {
+        while (iProjectManager.project_active())
+            close_active_project();
+    }
+
+    // an element whose own window opens in the workspace (it has no caddy: e.g. a source file, whose window is its editor): its window 
+    // opened, unless it is open (false: it has none)
+    bool main_window_ex::open_editor(i_element& aElement)
+    {
+        if (aElement.has_layout_item() && !aElement.layout_item().as_widget().root().is_closed())
+            return true;
+        auto& workspace = iWorkspace.view_stack();
+        auto scratch = ng::make_ref<ng::widget<>>(workspace.root().as_widget());
+        aElement.create_layout_item(*scratch);
+        if (!aElement.has_layout_item() || !aElement.layout_item().is_widget())
+            return false;
+        auto window = ng::ref_ptr<ng::i_widget>{ aElement.layout_item().as_widget() };
+        workspace.add(window);
+        // (placed, then nested: once nested, a window that remembers where it was (e.g. a script's editor) is put back there)
+        window->move(ng::point{ 32.0_dip, 32.0_dip });
+        if (window->is_root() && window->root().is_nested())
+            ng::service<ng::i_surface_manager>().nest_for(workspace, ng::nest_type::MDI).add(window->root().native_window());
+        return true;
+    }
+
+    // a project's source file and script editors that are open kept, for when it is next opened (see editor_panels::save_editors): as it is 
+    // closed
+    void main_window_ex::save_editors(i_project& aProject)
+    {
+        std::map<ng::i_window const*, i_element*> elements;
+        aProject.root().visit([&](i_element& aElement)
+        {
+            if (is_code(aElement) && aElement.has_layout_item() && aElement.layout_item().is_widget() && 
+                aElement.layout_item().as_widget().is_root() && !aElement.layout_item().as_widget().root().is_closed())
+                elements[&aElement.layout_item().as_widget().root()] = &aElement;
+        });
+        editor_panels::open_editors open;
+        for (auto const& editor : iEditorWindows)
+            if (auto const e = elements.find(editor.window); e != elements.end())
+            {
+                auto const& element = *e->second;
+                open.maximized = open.maximized || e->first->is_maximized();
+                open.editors.push_back({ element.type().to_std_string(), iLastCodeEditor.valid() && &*iLastCodeEditor == &element, element.id().to_std_string() });
+            }
+        editor_panels::save_editors(aProject, open);
+    }
+
+    void main_window_ex::restore_editors(i_project& aProject)
+    {
+        auto const saved = editor_panels::load_editors(aProject);
+        i_element* last = nullptr;
+        {
+            neolib::scoped_flag sf{ iSelectingPerspective }; // (the perspective stays the project's: see show_editor)
+            for (auto const& editor : saved.editors)
+            {
+                std::error_code ec;
+                if ((editor.type != "source_file" && editor.type != "script") || !std::filesystem::is_regular_file(std::filesystem::path{ editor.path }, ec))
+                    continue;
+                // (its element the project's, if it has one, else one beside the project, as it was)
+                i_element* element = nullptr;
+                aProject.root().visit([&](i_element& aElement)
+                {
+                    if (is_code(aElement) && aElement.id().to_std_string_view() == editor.path)
+                        element = &aElement;
+                });
+                if (element == nullptr)
+                    element = &aProject.open_element(ng::string{ editor.type }, ng::string{ editor.path });
+                if (open_editor(*element) && (last == nullptr || editor.active))
+                    last = element;
+            }
+        }
+        if (last == nullptr)
+            return;
+        iLastCodeEditor = weak_ref_ptr<i_element>{ *last };
+        if (saved.maximized)
+            last->layout_item().as_widget().root().maximize(); // (and so the others: see nest::add)
+        // (shown, and the last one active, if the project's perspective is Code, else hidden)
+        if (auto const perspective = std::find(iPerspectiveTools.begin(), iPerspectiveTools.end(), iPerspective); perspective != iPerspectiveTools.end())
+            select_perspective(static_cast<std::size_t>(perspective - iPerspectiveTools.begin()));
+    }
+
     void main_window_ex::close()
     {
-        if (iProjectManager.project_active())
-            close_active_project();
+        close_projects();
         main_window::close();
     }
 
@@ -2866,7 +2971,11 @@ namespace neogfx::DesignStudio
         iSink += aApp.quit_requested([this, changed](int)
         {
             if (!changed())
+            {
+                // (closed now: as the app is destroyed the windows, which listen to the projects, have already gone)
+                close_projects();
                 return;
+            }
             ng::service<ng::i_app>().cancel_quit();
             iExitAsked = true;
         });

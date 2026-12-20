@@ -134,6 +134,8 @@ namespace neogfx
             paragraph_style& set_margin(optional_margin const& aMargin = {});
             optional<double> const& line_spacing() const;
             paragraph_style& set_line_spacing(optional<double> const& aLineSpacing = {});
+            optional<bool> const& center_small_text() const; // a line shorter than the default font is centered vertically in the default font's height
+            paragraph_style& set_center_small_text(optional<bool> const& aCenterSmallText = {});
         public:
             paragraph_style& merge(const paragraph_style& aRhs);
         public:
@@ -145,6 +147,7 @@ namespace neogfx
             optional_padding iPadding;
             optional<double> iLineSpacing;
             optional_margin iMargin;
+            optional<bool> iCenterSmallText;
         };
 
         class style

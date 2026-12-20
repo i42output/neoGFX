@@ -23,76 +23,19 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <neogfx/app/app.hpp>
 #include <neogfx/app/action.hpp>
-#include <neogfx/gui/window/window.hpp>
-#include <neogfx/gui/dialog/dialog.hpp>
-#include <neogfx/gui/widget/widget.hpp>
-#include <neogfx/gui/widget/text_widget.hpp>
-#include <neogfx/gui/widget/image_widget.hpp>
-#include <neogfx/gui/widget/menu_bar.hpp>
-#include <neogfx/gui/widget/toolbar.hpp>
-#include <neogfx/gui/widget/status_bar.hpp>
-#include <neogfx/gui/widget/tab_page_container.hpp>
-#include <neogfx/gui/widget/tab_page.hpp>
-#include <neogfx/game/canvas.hpp>
-#include <neogfx/gui/widget/push_button.hpp>
-#include <neogfx/gui/widget/check_box.hpp>
-#include <neogfx/gui/widget/radio_button.hpp>
-#include <neogfx/gui/widget/label.hpp>
-#include <neogfx/gui/widget/text_edit.hpp>
-#include <neogfx/gui/widget/line_edit.hpp>
-#include <neogfx/gui/widget/text_field.hpp>
-#include <neogfx/gui/widget/drop_list.hpp>
-#include <neogfx/gui/widget/table_view.hpp>
-#include <neogfx/gui/widget/tree_view.hpp>
-#include <neogfx/gui/widget/group_box.hpp>
-#include <neogfx/gui/widget/slider.hpp>
-#include <neogfx/gui/widget/spin_box.hpp>
-#include <neogfx/gui/widget/slider_box.hpp>
-#include <neogfx/gui/widget/progress_bar.hpp>
-#include <neogfx/gui/widget/gradient_widget.hpp>
-#include <neogfx/gui/widget/terminal.hpp>
-#include <neogfx/gui/widget/web_view.hpp>
-#include <neogfx/gui/layout/vertical_layout.hpp>
-#include <neogfx/gui/layout/horizontal_layout.hpp>
-#include <neogfx/gui/layout/grid_layout.hpp>
-#include <neogfx/gui/layout/flow_layout.hpp>
-#include <neogfx/gui/layout/stack_layout.hpp>
-#include <neogfx/gui/layout/border_layout.hpp>
-#include <neogfx/gui/layout/spacer.hpp>
+#include <neogfx/app/file_dialog.hpp>
 #include <neogfx/gfx/graphics_context.hpp>
 #include <neogfx/gfx/utility.hpp>
 #include <neogfx/tools/DesignStudio/i_project.hpp>
 #include <neogfx/tools/DesignStudio/i_ide.hpp>
-#include <neogfx/tools/DesignStudio/element.hpp>
-#include "sticky_note.hpp"
-#include "node_widget.hpp"
-#include "script_widget.hpp"
-#include "console_widget.hpp"
 #include "scene_editor.hpp"
 #include "asset_toolbox.hpp"
 #include "code_menu.hpp"
+#include "elements.hpp"
 #include "library.hpp"
 
 namespace neogfx::DesignStudio
 {
-    // a project's source files (source_file elements: edited as scripts are) are in its code element, or in groups (that can be nested) in it
-    struct code {};
-    struct code_group {};
-
-    template <>
-    struct element_traits<code>
-    {
-        typedef i_element base;
-        static constexpr bool needsCaddy = false;
-    };
-
-    template <>
-    struct element_traits<code_group>
-    {
-        typedef i_element base;
-        static constexpr bool needsCaddy = false;
-    };
-
     namespace
     {
         // an icon in its own colours (e.g. the perspectives': see resources/perspectives) with a black outline (as colored_icon's, 
@@ -370,97 +313,31 @@ namespace neogfx::DesignStudio
 
     void default_element_library::create_element(i_project& aProject, const neolib::i_string& aElementType, const neolib::i_string& aElementId, neolib::i_ref_ptr<i_element>& aResult)
     {
-        static const std::map<string, std::function<i_element* (i_project& aProject, const neolib::i_string&)>> sFactoryMethods =
+        if (aElementType.to_std_string_view() == "project")
         {
-            #define MAKE_ROOT_ELEMENT_FACTORY_FUNCTION(Type) { #Type, [this](i_project& aProject, const neolib::i_string& aElementId) -> i_element* { return new element<Type>{ *this, aProject, string{ #Type }, aElementId }; } },
-            #define MAKE_NAMED_ROOT_ELEMENT_FACTORY_FUNCTION(Name, Type) { #Name, [this](i_project& aProject, const neolib::i_string& aElementId) -> i_element* { return new element<Type>{ *this, aProject, string{ #Name }, aElementId }; } },
-            MAKE_NAMED_ROOT_ELEMENT_FACTORY_FUNCTION(project, i_project)
-        };
-        auto method = sFactoryMethods.find(aElementType);
-        if (method != sFactoryMethods.end())
-        {
-            aResult.reset((method->second)(aProject, aElementId));
+            aResult.reset(make_project_element(*this, aProject, aElementId));
             return;
         }
         throw unknown_element_type();
     }
 
-    struct build {}; // todo
-    struct scripting_languages {}; // todo
-
     void default_element_library::create_element(i_element& aParent, const neolib::i_string& aElementType, const neolib::i_string& aElementId, neolib::i_ref_ptr<i_element>& aResult)
     {
-        static const std::map<string, std::function<i_element*(i_element&, const neolib::i_string&, const neolib::i_string&)>> sFactoryMethods =
+        static element_factories const sFactoryMethods = []()
         {
-            #define MAKE_ELEMENT_FACTORY_FUNCTION(Type) { #Type, [this](i_element& aParent, const neolib::i_string& aElementType, const neolib::i_string& aElementId) -> i_element* { return new element<Type>{ *this, aParent, string{ #Type }, aElementId, element_group(aElementType) }; } },
-            #define MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(Name, Type) { #Name, [this](i_element& aParent, const neolib::i_string& aElementType, const neolib::i_string& aElementId) -> i_element* { return new element<Type>{ *this, aParent, string{ #Name }, aElementId, element_group(aElementType) }; } },
-            MAKE_ELEMENT_FACTORY_FUNCTION(user_interface)
-            MAKE_ELEMENT_FACTORY_FUNCTION(build)
-            MAKE_ELEMENT_FACTORY_FUNCTION(scripting_languages)
-            MAKE_ELEMENT_FACTORY_FUNCTION(sticky_note)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(console, console_widget)
-            MAKE_ELEMENT_FACTORY_FUNCTION(app)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(MVC_app, app)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(dialog_app, app)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(2D_game, app)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(2.5D_game, app)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(3D_game, app) // (projects made before the 3D project types)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(3D_FPS_game, app)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(3D_top_down_game, app)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(scene, scene_editor)
-            MAKE_ELEMENT_FACTORY_FUNCTION(code)
-            MAKE_ELEMENT_FACTORY_FUNCTION(code_group)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(source_file, script_widget)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(script, script_widget)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(node, node_widget)
-            MAKE_ELEMENT_FACTORY_FUNCTION(action)
-            MAKE_ELEMENT_FACTORY_FUNCTION(window)
-            MAKE_ELEMENT_FACTORY_FUNCTION(dialog)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(widget, widget<>)
-            MAKE_ELEMENT_FACTORY_FUNCTION(text_widget)
-            MAKE_ELEMENT_FACTORY_FUNCTION(image_widget)
-            MAKE_ELEMENT_FACTORY_FUNCTION(status_bar)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(separator, status_bar::separator) // (nrc's "status_bar::separator": a status bar's "separator")
-            MAKE_ELEMENT_FACTORY_FUNCTION(menu_bar)
-            MAKE_ELEMENT_FACTORY_FUNCTION(menu)
-            MAKE_ELEMENT_FACTORY_FUNCTION(toolbar)
-            MAKE_NAMED_ELEMENT_FACTORY_FUNCTION(tab_page_container, tab_page_container<>)
-            MAKE_ELEMENT_FACTORY_FUNCTION(tab_page)
-            MAKE_ELEMENT_FACTORY_FUNCTION(canvas)
-            MAKE_ELEMENT_FACTORY_FUNCTION(push_button)
-            MAKE_ELEMENT_FACTORY_FUNCTION(check_box)
-            MAKE_ELEMENT_FACTORY_FUNCTION(radio_button)
-            MAKE_ELEMENT_FACTORY_FUNCTION(label)
-            MAKE_ELEMENT_FACTORY_FUNCTION(text_edit)
-            MAKE_ELEMENT_FACTORY_FUNCTION(line_edit)
-            MAKE_ELEMENT_FACTORY_FUNCTION(text_field)
-            MAKE_ELEMENT_FACTORY_FUNCTION(drop_list)
-            MAKE_ELEMENT_FACTORY_FUNCTION(table_view)
-            MAKE_ELEMENT_FACTORY_FUNCTION(tree_view)
-            MAKE_ELEMENT_FACTORY_FUNCTION(group_box)
-            MAKE_ELEMENT_FACTORY_FUNCTION(slider)
-            MAKE_ELEMENT_FACTORY_FUNCTION(double_slider)
-            MAKE_ELEMENT_FACTORY_FUNCTION(spin_box)
-            MAKE_ELEMENT_FACTORY_FUNCTION(double_spin_box)
-            MAKE_ELEMENT_FACTORY_FUNCTION(slider_box)
-            MAKE_ELEMENT_FACTORY_FUNCTION(double_slider_box)
-            MAKE_ELEMENT_FACTORY_FUNCTION(progress_bar)
-            MAKE_ELEMENT_FACTORY_FUNCTION(gradient_widget)
-            MAKE_ELEMENT_FACTORY_FUNCTION(web_view)
-            MAKE_ELEMENT_FACTORY_FUNCTION(vertical_layout)
-            MAKE_ELEMENT_FACTORY_FUNCTION(horizontal_layout)
-            MAKE_ELEMENT_FACTORY_FUNCTION(grid_layout)
-            MAKE_ELEMENT_FACTORY_FUNCTION(flow_layout)
-            MAKE_ELEMENT_FACTORY_FUNCTION(stack_layout)
-            MAKE_ELEMENT_FACTORY_FUNCTION(border_layout)
-            MAKE_ELEMENT_FACTORY_FUNCTION(spacer)
-            MAKE_ELEMENT_FACTORY_FUNCTION(vertical_spacer)
-            MAKE_ELEMENT_FACTORY_FUNCTION(horizontal_spacer)
-        };
+            element_factories result;
+            add_project_elements(result);
+            add_window_elements(result);
+            add_widget_elements(result);
+            add_control_elements(result);
+            add_value_elements(result);
+            add_layout_elements(result);
+            return result;
+        }();
         auto method = sFactoryMethods.find(aElementType);
         if (method != sFactoryMethods.end())
         {
-            aResult.reset((method->second)(aParent, aElementType, aElementId));
+            aResult.reset((method->second)(*this, aParent, aElementId));
             return;
         }
         throw unknown_element_type();

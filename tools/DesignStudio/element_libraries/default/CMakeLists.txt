@@ -10,6 +10,29 @@ neogfx_add_plugin(DesignStudio_default_elements default .nel
     src/code_menu.cpp
     src/native_debugger_dbgeng.cpp
     src/native_debugger_gdb.cpp
+    src/asset_toolbox.cpp
+    src/console_widget.cpp
+    src/elements_control.cpp
+    src/elements_layout.cpp
+    src/elements_project.cpp
+    src/elements_value.cpp
+    src/elements_widget.cpp
+    src/elements_window.cpp
+    src/mesh_modeling.cpp
+    src/node_widget.cpp
+    src/scene_editor.cpp
+    src/scene_editor_inspector.cpp
+    src/scene_editor_modeling.cpp
+    src/scene_editor_nodes.cpp
+    src/scene_editor_paint.cpp
+    src/scene_editor_view.cpp
+    src/scene_viewport.cpp
+    src/script_graph.cpp
+    src/script_widget.cpp
+    src/ssh.cpp
+    src/sticky_note.cpp
+    src/telnet.cpp
+    src/asset_toolbox.hpp
     src/child_process.hpp
     src/cmake_build.hpp
     src/code_debug_pane.hpp
@@ -19,7 +42,9 @@ neogfx_add_plugin(DesignStudio_default_elements default .nel
     src/console_widget.hpp
     src/code_images.hpp
     src/editor_panels.hpp
+    src/elements.hpp
     src/library.hpp
+    src/mesh_modeling.hpp
     src/node_widget.hpp
     src/script_graph.hpp
     src/script_widget.hpp

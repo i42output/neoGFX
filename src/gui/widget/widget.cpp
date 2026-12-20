@@ -40,6 +40,9 @@ namespace neogfx
         return aRect;
     }
 
+    template class layout_item<object<i_widget>>;
+    template class layout_item<object<i_window>>;
+
     template class widget<>;
     template class widget<i_button>;
     template class widget<i_push_button>;

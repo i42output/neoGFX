@@ -180,11 +180,69 @@ namespace neogfx::DesignStudio::editor_panels
         save(locate(aProject), aEditor, aWidths, aAreWidths);
     }
 
+    // a project's source file and script editors that were open when it was last closed: kept between sessions as the numbers above 
+    // are, in a file beside theirs, as lines: a header, the project's path, "maximized" or "normal" (the workspace's windows are 
+    // maximized together), then for each editor (in the order they were opened in) its element's type, 1 if it was the one last active 
+    // (else 0) and its file's path. (Where each is, and its size, it keeps itself: see script_widget::save_placement.)
+    static constexpr std::string_view EditorsHeader = "DesignStudio editors 1";
+
+    struct open_editors
+    {
+        struct editor
+        {
+            std::string type;
+            bool active;
+            std::string path;
+        };
+        bool maximized = false;
+        std::vector<editor> editors;
+    };
+
+    inline open_editors load_editors(i_project const& aProject)
+    {
+        open_editors result;
+        auto const panels = locate(aProject);
+        if (!panels)
+            return result;
+        std::ifstream input{ std::filesystem::path{ panels->file }.replace_extension(".editors"), std::ios::binary };
+        std::string line;
+        if (!std::getline(input, line) || line != EditorsHeader || !std::getline(input, line) || line != panels->projectPath || !std::getline(input, line))
+            return result;
+        result.maximized = (line == "maximized");
+        while (std::getline(input, line))
+        {
+            std::istringstream entry{ line };
+            open_editors::editor editor;
+            if (entry >> editor.type >> editor.active && entry.get() == ' ' && std::getline(entry, editor.path))
+                result.editors.push_back(editor);
+        }
+        return result;
+    }
+
+    inline void save_editors(i_project const& aProject, open_editors const& aEditors)
+    {
+        auto const panels = locate(aProject);
+        if (!panels)
+            return;
+        auto const editorsFile = std::filesystem::path{ panels->file }.replace_extension(".editors");
+        std::error_code ec;
+        if (aEditors.editors.empty())
+        {
+            std::filesystem::remove(editorsFile, ec);
+            return;
+        }
+        std::filesystem::create_directories(editorsFile.parent_path(), ec);
+        std::ofstream output{ editorsFile, std::ios::binary | std::ios::trunc };
+        output << EditorsHeader << '\n' << panels->projectPath << '\n' << (aEditors.maximized ? "maximized" : "normal") << '\n';
+        for (auto const& editor : aEditors.editors)
+            output << editor.type << ' ' << editor.active << ' ' << editor.path << '\n';
+    }
+
     // where an editor opened in the workspace (its MDI nest) goes: aAt (where it was when it was last closed, if that is kept) or, if 
     // another editor is there, as far down and to the right of it as it takes for there not to be one, by 16 dip at a time; and its size 
     // (no larger than the workspace). If it is maximized (as the others in the workspace are), that is where, and the size, it is restored 
-    // to.
-    inline void place_editor(window& aEditor, size const& aExtents, optional_point const& aAt)
+    // to. (The result: where it was put, and its size.)
+    inline rect place_editor(window& aEditor, size const& aExtents, optional_point const& aAt)
     {
         // (where each was put, for those that have since been maximized)
         static std::map<i_native_window const*, point> sPlaced;
@@ -218,6 +276,7 @@ namespace neogfx::DesignStudio::editor_panels
             aEditor.move(at);
         else
             nativeWindow.move_surface(at); // (only where it is restored to: the widget isn't moved, as the nest would put it back first)
+        return rect{ at, aExtents.min(workspace) };
     }
 
     // what is to be done with changes that haven't been saved, as what they are to (aWhat: a file, or a project) is closed: Save, Discard or 

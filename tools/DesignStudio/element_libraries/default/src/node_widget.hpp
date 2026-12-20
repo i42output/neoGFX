@@ -24,6 +24,7 @@
 #include <random>
 
 #include <neogfx/gui/widget/widget.hpp>
+#include <neogfx/gui/layout/spacer.hpp>
 #include <neogfx/gui/widget/label.hpp>
 #include <neogfx/gui/widget/image_widget.hpp>
 #include <neogfx/tools/DesignStudio/i_element.hpp>
@@ -90,96 +91,20 @@ namespace neogfx::DesignStudio
     {
         typedef widget<> base_type;
     public:
-        node_widget(i_element& aElement) :
-            iNode{ static_cast<i_node&>(aElement) },
-            iLayout{ *this, alignment::Left | alignment::Top },
-            iTitleLayout{ iLayout, alignment::Left | alignment::VCenter },
-            iPanelLayout{ iLayout, alignment::Top },
-            iInputPanel{ iPanelLayout, alignment::Left | alignment::Top },
-            iPanelSpacer{ iPanelLayout },
-            iOutputPanel{ iPanelLayout, alignment::Right | alignment::Top },
-            iTitle{ iTitleLayout, "Node"_t }
-        {
-            set_padding(neogfx::padding{ 2.0_dip, 2.0_dip, 2.0_dip, 2.0_dip });
-            set_minimum_size(size{ 128.0_dip, 128.0_dip });
-            iLayout.set_padding(neogfx::padding{ 0.0 });
-            iTitleLayout.set_padding(neogfx::padding{ 4.0_dip, 2.0_dip, 4.0_dip, 2.0_dip });
-            iTitle.set_size_policy(neogfx::size_policy{ size_constraint::Expanding, size_constraint::Minimum });
-            iPanelLayout.set_size_policy(neogfx::size_policy{ size_constraint::Expanding });
-            iInputPanel.set_size_policy(neogfx::size_policy{ size_constraint::Expanding });
-            iOutputPanel.set_size_policy(neogfx::size_policy{ size_constraint::Expanding });
-            iPanelLayout.set_weight(neogfx::size{ 1.0 });
-            iInputPanel.set_weight(neogfx::size{ 1.0 });
-            iOutputPanel.set_weight(neogfx::size{ 1.0 });
-            
-            iSink += aElement.context_menu([&](i_menu& aMenu)
-            {
-            });
-            iSink += iNode.input_added([&](i_node_input_pin& aPin) 
-            {
-                iInputPanel.emplace<node_input_pin_widget>(aPin);
-            });
-            iSink += iNode.output_added([&](i_node_output_pin& aPin) 
-            {
-                iOutputPanel.emplace<node_output_pin_widget>(aPin);
-            });
-
-            iNode.add_input(*make_ref<node_input_pin>(iNode));
-            iNode.add_input(*make_ref<node_input_pin>(iNode));
-            iNode.add_input(*make_ref<node_input_pin>(iNode));
-            iNode.add_output(*make_ref<node_output_pin>(iNode));
-
-            for (auto& e : iNode.parent())
-            {
-                auto n = dynamic_cast<i_node*>(&*e);
-                if (n && n != &iNode && n->connected_inputs() == 0)
-                {
-                    connect_nodes(*iNode.outputs()[0], *n->inputs()[0]);
-                    break;
-                }
-            }
-        }
+        node_widget(i_element& aElement);
     protected:
-        widget_part part(const point& aPosition) const override
-        {
-            return base_type::part(aPosition);
-        }
+        widget_part part(const point& aPosition) const override;
     protected:
-        void layout_items(bool aDefer = false) override
-        {
-            base_type::layout_items(aDefer);
-        }
+        void layout_items(bool aDefer = false) override;
     protected:
-        void paint(i_graphics_context& aGc) const override
-        {
-            base_type::paint(aGc);
-            auto const nodeColor = palette_color(color_role::Void);
-            aGc.draw_rounded_rect(client_rect(), 8.0_dip, nodeColor, nodeColor.with_alpha(0.5));
-            scoped_scissor ss{ aGc, node_title_rect() };
-            aGc.fill_rounded_rect(node_title_rect(), 8.0_dip, nodeColor.shaded(0x30));
-        }
+        void paint(i_graphics_context& aGc) const override;
     protected:
-        double background_opacity() const override
-        {
-            return 0.0;
-        }
-        color palette_color(color_role aColorRole) const override
-        {
-            return base_type::palette_color(aColorRole);
-        }
+        double background_opacity() const override;
+        color palette_color(color_role aColorRole) const override;
     protected:
-        const i_widget& get_widget_at(const point& aPosition) const override
-        {
-            auto& result = base_type::get_widget_at(aPosition);
-            if (&result == this)
-                return base_type::parent();
-            return result;
-        }
+        const i_widget& get_widget_at(const point& aPosition) const override;
     private:
-        rect node_title_rect() const
-        {
-            return rect{ iTitleLayout.position(), iTitleLayout.extents() };
-        }
+        rect node_title_rect() const;
     private:
         i_node& iNode;
         sink iSink;

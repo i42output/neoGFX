@@ -112,6 +112,41 @@ namespace neogfx
         return aLhs = static_cast<decoration_style>(static_cast<std::uint32_t>(aLhs) & static_cast<std::uint32_t>(aRhs));
     }
 
+    // holds a window's dock areas and what is between them; the edge that resizes a dock reaches into what is beside it (see dock::part) 
+    // so it is looked for before what is there
+    class dock_layout_container : public layout_manager<scrollable_widget<>>
+    {
+    public:
+        using layout_manager<scrollable_widget<>>::layout_manager;
+    public:
+        const i_widget& get_widget_at(const point& aPosition) const override
+        {
+            for (auto const& child : children())
+            {
+                if (!child->visible())
+                    continue;
+                auto const part = child->part(aPosition - to_client_coordinates(child->origin()));
+                switch (part.part)
+                {
+                case widget_part::BorderLeft:
+                case widget_part::BorderTop:
+                case widget_part::BorderRight:
+                case widget_part::BorderBottom:
+                    if (child->part_active(part))
+                        return *child;
+                    break;
+                default:
+                    break;
+                }
+            }
+            return layout_manager<scrollable_widget<>>::get_widget_at(aPosition);
+        }
+        i_widget& get_widget_at(const point& aPosition) override
+        {
+            return const_cast<i_widget&>(to_const(*this).get_widget_at(aPosition));
+        }
+    };
+
     template <Widget WidgetType, typename... OtherBases>
     class decorated : public WidgetType, public virtual i_standard_layout_container, public OtherBases...
     {
@@ -705,7 +740,7 @@ namespace neogfx
         std::optional<vertical_layout> iTitleBarLayout;
         std::variant<std::monostate, vertical_layout, horizontal_layout> iMenuLayout;
         std::optional<border_layout> iToolbarLayout;
-        std::optional<layout_manager<scrollable_widget<>>> iDockLayoutContainer;
+        std::optional<dock_layout_container> iDockLayoutContainer;
         std::optional<border_layout> iDockLayout;
         std::optional<vertical_layout> iStatusBarLayout;
         ref_ptr<i_title_bar> iTitleBar;

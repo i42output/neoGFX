@@ -66,6 +66,8 @@ namespace neogfx
     public:
         const i_widget& docked_widget() const override;
         i_widget& docked_widget() override;
+    public:
+        size minimum_size(optional_size const& aAvailableSpace = {}) const override;
     protected:
         void focus_gained(focus_reason aFocusReason) override;
     protected:

@@ -49,7 +49,9 @@ namespace neogfx::DesignStudio
             bool wasDragged;
         };
     public:
-        widget_caddy(i_project& aProject, i_element& aElement, i_widget& aParent, const point& aPosition);
+        // (aDragged: an element being dragged from the toolbox, which may be one that can only be made in its container (e.g. a status bar) or 
+        // can't be made (yet): its caddy then has no item)
+        widget_caddy(i_project& aProject, i_element& aElement, i_widget& aParent, const point& aPosition, bool aDragged = false);
         ~widget_caddy();
     public:
         bool has_element() const;

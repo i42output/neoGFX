@@ -322,6 +322,21 @@ namespace neogfx
         return *iDockedWidget;
     }
 
+    size dockable::minimum_size(optional_size const& aAvailableSpace) const
+    {
+        auto result = base_type::minimum_size(aAvailableSpace);
+        if (!is_docked() || has_minimum_size())
+            return result;
+        // (its dock can be made narrower (a dock across the window: shorter) than its contents, which are then clipped, but not than its 
+        // title bar)
+        auto const least = title_bar().as_widget().minimum_size(aAvailableSpace) + internal_spacing().size();
+        if ((which_dock().area() & dock_area::Vertical) != dock_area::None)
+            result.cx = std::min(result.cx, least.cx);
+        else
+            result.cy = std::min(result.cy, least.cy);
+        return result;
+    }
+
     void dockable::focus_gained(focus_reason aFocusReason)
     {
         base_type::focus_gained(aFocusReason);

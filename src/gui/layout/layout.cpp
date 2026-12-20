@@ -98,6 +98,8 @@ namespace neogfx
             service<i_item_layout>().increment_id();
     }
 
+    template class layout_item<object<i_layout>>;
+
     template size layout::do_minimum_size<layout::row_major<horizontal_layout>>(optional_size const& aAvailableSpace) const;
     template size layout::do_maximum_size<layout::row_major<horizontal_layout>>(optional_size const& aAvailableSpace) const;
     template void layout::do_layout_items<layout::row_major<horizontal_layout>>(const point& aPosition, const size& aSize);

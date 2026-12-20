@@ -42,8 +42,6 @@ Options (default):
 * NEOGFX_PHYSICS_BOX3D (OFF): box3d_physics_3d, Box3D (MIT; alpha: v0.1) as an ECS's 3D physics (needs Box3D: CMake package box3d)
   (each defines NEOGFX_PHYSICS_<ENGINE> for neoGFX and its users; see include/neogfx/game/engine_physics.hpp; a program
   distributed with an engine must carry its licence notice)
-* NEOGFX_BUILD_CORES (empty): number of cores for concurrent compilation; empty or 0 uses all cores
-  (Visual Studio: /MP<n>; Ninja: a compile job pool; Makefiles: use cmake --build -j <n>)
 
 Using an installed neoGFX:
 

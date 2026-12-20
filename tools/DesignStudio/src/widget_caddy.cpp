@@ -369,7 +369,7 @@ namespace neogfx::DesignStudio
         return preview_mode_changed_event();
     }
 
-    widget_caddy::widget_caddy(i_project& aProject, i_element& aElement, i_widget& aParent, const point& aPosition) :
+    widget_caddy::widget_caddy(i_project& aProject, i_element& aElement, i_widget& aParent, const point& aPosition, bool aDragged) :
         widget{ aParent },
         iProject{ aProject },
         iElement{ aElement },
@@ -433,13 +433,18 @@ namespace neogfx::DesignStudio
                     parent().remove(*this);
             }
         });
-        iItem = aElement.has_layout_item() ? aElement.layout_item() : (aElement.create_layout_item(*this), aElement.layout_item());
+        if (!aElement.has_layout_item())
+            aElement.create_layout_item(*this);
+        if (aElement.has_layout_item() || !aDragged)
+            iItem = aElement.layout_item();
         // only register as the element's caddy once it has a layout item (layout_item() throws if the element type can't be created);
         // an element that doesn't need a caddy (e.g. a console) only has one temporarily while being dragged from the toolbox, after
         // which the caddy is destroyed, so it must not be registered (the element would be left referring to a destroyed caddy)
         if (element().needs_caddy())
             element().set_caddy(*this);
-        if (item().is_widget())
+        if (!has_item())
+            ; // (see paint)
+        else if (item().is_widget())
         {
             auto& itemAsWidget = item().as_widget();
             add(itemAsWidget);
@@ -915,6 +920,12 @@ namespace neogfx::DesignStudio
     void widget_caddy::paint(i_graphics_context& aGc) const
     {
         widget::paint(aGc);
+        if (!has_item() && has_element())
+        {
+            auto const r = client_rect(false);
+            size const iconSize{ std::min(r.cx, r.cy) };
+            aGc.draw_texture(rect{ r.center() - point{ iconSize / 2.0 }, iconSize }, element().library().element_icon(element().type()));
+        }
         if (has_item() && has_element() && (item().is_layout() || item().is_spacer()) && !preview_mode() && design_drag_active())
         {
             auto const r = client_rect(false);

@@ -60,6 +60,7 @@ namespace neogfx
     public:
         neogfx::size_policy size_policy() const override;
     public:
+        widget_part part(const point& aPosition) const override;
         bool part_active(widget_part aPart) const override;
     public:
         color palette_color(color_role aColorRole) const override;

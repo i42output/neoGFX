@@ -175,6 +175,36 @@ namespace neogfx
         return base_type::size_policy();
     }
 
+    widget_part dock::part(const point& aPosition) const
+    {
+        // the edge that resizes it is all of the gap (with the grip in the middle of it) between it and what it is docked beside: our 
+        // padding and theirs, which is the same size
+        auto const bounds = to_client_coordinates(non_client_rect());
+        auto const gap = internal_spacing();
+        switch (area())
+        {
+        case dock_area::Left:
+            if (rect{ point{ bounds.right() - gap.right, bounds.top() }, size{ gap.right * 2.0, bounds.height() } }.contains(aPosition))
+                return widget_part{ *this, widget_part::BorderRight };
+            break;
+        case dock_area::Right:
+            if (rect{ point{ bounds.left() - gap.left, bounds.top() }, size{ gap.left * 2.0, bounds.height() } }.contains(aPosition))
+                return widget_part{ *this, widget_part::BorderLeft };
+            break;
+        case dock_area::Top:
+            if (rect{ point{ bounds.left(), bounds.bottom() - gap.bottom }, size{ bounds.width(), gap.bottom * 2.0 } }.contains(aPosition))
+                return widget_part{ *this, widget_part::BorderBottom };
+            break;
+        case dock_area::Bottom:
+            if (rect{ point{ bounds.left(), bounds.top() - gap.top }, size{ bounds.width(), gap.top * 2.0 } }.contains(aPosition))
+                return widget_part{ *this, widget_part::BorderTop };
+            break;
+        default:
+            break;
+        }
+        return base_type::part(aPosition);
+    }
+
     bool dock::part_active(widget_part aPart) const
     {
         switch (aPart.part)

@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cctype>
 #include <cstdio>
 #include <map>
 #include <mutex>
@@ -414,6 +415,17 @@ namespace neogfx::DesignStudio
             }
             return result;
         }
+        // (without the engine's mark of a decimal number: 0n5 is 5 (not in a string or character that the value has: these come last))
+        static std::string without_decimal_marks(std::string aText)
+        {
+            for (auto at = aText.find("0n"); at != std::string::npos && at < aText.find_first_of("\"'"); at = aText.find("0n", at))
+                if ((at == 0u || !std::isalnum(static_cast<unsigned char>(aText[at - 1u]))) && at + 2u < aText.size() && 
+                    (aText[at + 2u] == '-' || std::isdigit(static_cast<unsigned char>(aText[at + 2u]))))
+                    aText.erase(at, 2u);
+                else
+                    at += 2u;
+            return aText;
+        }
         // (a group's symbol's value's text: as given or, if there is none, as the engine writes it: `value**VALUE**`)
         std::string value_text(IDebugSymbolGroup2& aGroup, ULONG aIndex)
         {
@@ -432,7 +444,7 @@ namespace neogfx::DesignStudio
         {
             aValue.name = text_of([&](wchar_t* aBuffer, ULONG aSize) { return aGroup.GetSymbolNameWide(aIndex, aBuffer, aSize, nullptr); });
             aValue.type = text_of([&](wchar_t* aBuffer, ULONG aSize) { return aGroup.GetSymbolTypeNameWide(aIndex, aBuffer, aSize, nullptr); });
-            aValue.text = value_text(aGroup, aIndex);
+            aValue.text = without_decimal_marks(value_text(aGroup, aIndex));
             if (aBudget > 0u)
                 --aBudget;
             DEBUG_SYMBOL_PARAMETERS parameters{};

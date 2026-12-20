@@ -153,6 +153,10 @@ namespace neogfx::DesignStudio
         void activate_next_editor_window(bool aForward);
         bool save_changes(i_project const& aProject);
         void close_active_project();
+        void close_projects();
+        bool open_editor(i_element& aElement);
+        void save_editors(i_project& aProject);
+        void restore_editors(i_project& aProject);
         void update_docks();
     private:
         void paint_workspace(ng::i_graphics_context& aGc);
@@ -174,6 +178,7 @@ namespace neogfx::DesignStudio
         ng::dock iLeftDock;
         ng::dock iRightDock;
         ng::dock iBottomDock;
+        std::vector<ng::dock*> iNewDocks; // (those of the default size: as first shown, made no narrower than their contents: see update_docks)
         ng::dockable iAssets; // (the asset toolbox (see i_ide::asset_toolbox_layout): above the Toolbox)
         ng::vertical_layout iAssetsLayout;
         ng::dockable iToolbox; // (the elements' tools (the tree), or while a scene editor is active its tools (see show_scene_tabs))

@@ -424,4 +424,8 @@ namespace neogfx
         define_property(property_category::other, bool, IgnoreMouseEvents, ignore_mouse_events, false)
         define_property(property_category::other, bool, IgnoreNonClientMouseEvents, ignore_non_client_mouse_events, true)
    };
+
+    // (instantiated in widget.cpp, not in every source file that has a widget or window)
+    extern template class layout_item<object<i_widget>>;
+    extern template class layout_item<object<i_window>>;
 }
