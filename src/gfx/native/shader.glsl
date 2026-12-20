@@ -1,5 +1,5 @@
 #version 460 core
-precision mediump float;
+precision highp float;
 
 layout (binding = %UNIFORM_BLOCK_INDEX%) uniform %UNIFORM_BLOCK_NAME%
 {
