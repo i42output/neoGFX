@@ -20,9 +20,11 @@
 #include <neogfx/neogfx.hpp>
 
 #include <neolib/file/json.hpp>
+#include <neogfx/gfx/i_rendering_engine.hpp>
 #include <neogfx/gfx/text/i_font_manager.hpp>
 #include <neogfx/app/i_app.hpp>
 #include <neogfx/app/style.hpp>
+#include "../gfx/text/native/i_native_font_face.hpp"
 
 namespace neogfx
 {
@@ -281,8 +283,18 @@ namespace neogfx
 
     const font& style::font(font_role aRole) const
     {
-        if (iFont[aRole] != std::nullopt)
-            return *iFont[aRole];
+        auto& existing = iFont[aRole];
+        if (existing != std::nullopt)
+        {
+            // (the main window has moved to a display with a different DPI (or its display's DPI has changed))
+            if (existing->native_font_face().horizontal_dpi() != service<i_rendering_engine>().default_screen_metrics().horizontal_dpi())
+            {
+                *existing = neogfx::font{ font_info(aRole) };
+                if (&service<i_app>().current_style() == this)
+                    service<i_app>().current_style_changed().async_trigger(style_aspect::Font);
+            }
+            return *existing;
+        }
 
         if (font_available(aRole))
             return iFont[aRole].emplace(font_info(aRole));

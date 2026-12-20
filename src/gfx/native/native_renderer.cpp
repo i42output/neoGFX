@@ -31,10 +31,12 @@
 #include <neogfx/core/numerical.hpp>
 #include <neogfx/hid/i_display.hpp>
 #include <neogfx/hid/i_surface_manager.hpp>
+#include <neogfx/hid/i_window_manager.hpp>
 #include <neogfx/gfx/i_rendering_engine.hpp>
 #include <neogfx/app/i_basic_services.hpp>
 #include <neogfx/app/i_app.hpp>
 #include <neogfx/gui/widget/i_widget.hpp>
+#include <neogfx/gui/window/i_window.hpp>
 
 #include "native_renderer.hpp"
 #include "opengl/opengl_surface.hpp"
@@ -135,7 +137,16 @@ namespace neogfx
 
     const i_device_metrics& native_renderer::default_screen_metrics() const
     {
-        return service<i_basic_services>().display().metrics();
+        // the display the main window is on
+        auto const mainWindow = find_main_window();
+        if (mainWindow != nullptr && mainWindow->has_native_window())
+            return mainWindow->device_metrics();
+        // no main window yet: the primary display (the one at the desktop's origin), as that is where a window is made
+        auto& basicServices = service<i_basic_services>();
+        for (std::uint32_t i = 0; i < basicServices.display_count(); ++i)
+            if (basicServices.display(i).rect().contains(point{}))
+                return basicServices.display(i).metrics();
+        return basicServices.display().metrics();
     }
 
     renderer native_renderer::renderer() const
