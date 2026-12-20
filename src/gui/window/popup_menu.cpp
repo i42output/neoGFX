@@ -111,6 +111,8 @@ namespace neogfx
             iOpenSubMenu = std::make_unique<popup_menu>(*this, point{});
         if (!service<i_keyboard>().is_keyboard_grabbed_by(*this))
             service<i_keyboard>().grab_keyboard(*this);
+        // (before the items are made: they are sized for the display the menu is on)
+        service<i_window_manager>().move_window(*this, aPosition);
         for (i_menu::item_index i = 0; i < menu().count(); ++i)
             menu_layout().add(make_ref<menu_item_widget>(*this, menu(), menu().item_at(i)));
         layout_items();

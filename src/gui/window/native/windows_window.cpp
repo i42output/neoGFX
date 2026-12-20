@@ -477,7 +477,7 @@ namespace neogfx
             {
                 RECT rc;
                 ::GetWindowRect(iHandle, &rc);
-                update_position(basic_point<int>{ rc.right - rc.left, rc.bottom - rc.top });
+                update_position(basic_point<int>{ rc.left, rc.top });
             }
             return *iPosition;
         }
@@ -1614,7 +1614,7 @@ namespace neogfx
                 result = wndproc(hwnd, msg, wparam, lparam);
                 break;
             case WM_DPICHANGED:
-                self.surface_window().handle_dpi_changed();
+                self.handle_dpi_changed();
                 result = wndproc(hwnd, msg, wparam, lparam);
                 break;
             case WM_SETTINGCHANGE:

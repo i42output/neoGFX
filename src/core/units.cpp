@@ -23,6 +23,8 @@
 
 #include <neogfx/core/units.hpp>
 #include <neogfx/hid/i_surface_manager.hpp>
+#include <neogfx/hid/i_window_manager.hpp>
+#include <neogfx/gui/window/i_window.hpp>
 
 namespace neogfx
 { 
@@ -75,6 +77,15 @@ namespace neogfx
         auto currentContext = current_context_for_this_thread();
         if (currentContext != nullptr)
             return *currentContext;
+        // no scope (e.g. a dialog being made by a queued event's or timer's handler): the display that the frontmost window is on;
+        // n.b. a window being made isn't where it will be shown yet (a dialog is centered on its parent), so its ultimate ancestor's
+        auto& windowManager = service<i_window_manager>();
+        if (windowManager.window_count() != 0u)
+        {
+            auto const& frontmost = windowManager.window(0u).ultimate_ancestor();
+            if (frontmost.has_native_window())
+                return service<i_surface_manager>().display(frontmost.surface());
+        }
         return service<i_surface_manager>().display();
     }
     

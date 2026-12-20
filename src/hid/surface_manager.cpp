@@ -334,7 +334,13 @@ namespace neogfx
                 matches.insert(std::make_pair(rectIntersection.width() * rectIntersection.height(), i));
         }
         if (matches.empty())
+        {
+            // (an empty surface, e.g. of a popup menu that doesn't have its items yet, intersects nothing: the display it is positioned on)
+            for (std::uint32_t i = 0; i < display_count(); ++i)
+                if (display(i).rect().contains(rectSurface.top_left()))
+                    return display(i);
             return display(0);
+        }
         return display(matches.rbegin()->second);
     }
 

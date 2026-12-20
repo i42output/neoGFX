@@ -435,7 +435,7 @@ namespace neogfx
         {
             if (!item_model().has_parent(to_item_model_index(aIndex)))
                 return default_font().with_style(font_style::Bold);
-            return default_font().with_size(10);
+            return default_font().with_size(service<i_app>().current_style().font().size());
         }
         optional_texture cell_image(item_presentation_model_index const& aIndex) const override
         {
