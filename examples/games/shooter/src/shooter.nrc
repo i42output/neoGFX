@@ -1,6 +1,12 @@
 {
     namespace: shooter
 
+    resource: {
+        files: [
+            resources/Audiowide-Regular.ttf
+        ]
+    }
+
     ui: {
         main_app: {
             app: {

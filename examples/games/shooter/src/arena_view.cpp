@@ -21,8 +21,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <numbers>
 #include <sstream>
 
+#include <neogfx/app/i_app.hpp>
 #include <neogfx/hid/i_keyboard.hpp>
 #include <neogfx/hid/i_mouse.hpp>
 #include <neogfx/gfx/i_graphics_context.hpp>
@@ -45,9 +47,71 @@ namespace shooter
             return text.str();
         }
 
+        // a point transformed by a (column major) matrix
+        vec3 transform_point(neogfx::mat44 const& aMatrix, vec3 const& aPoint)
+        {
+            return vec3{
+                aMatrix[0][0] * aPoint.x + aMatrix[1][0] * aPoint.y + aMatrix[2][0] * aPoint.z + aMatrix[3][0],
+                aMatrix[0][1] * aPoint.x + aMatrix[1][1] * aPoint.y + aMatrix[2][1] * aPoint.z + aMatrix[3][1],
+                aMatrix[0][2] * aPoint.x + aMatrix[1][2] * aPoint.y + aMatrix[2][2] * aPoint.z + aMatrix[3][2] };
+        }
+
+        // the colour a team is identified by on the HUD
         color team_color(std::string const& aTeam)
         {
-            return aTeam == "red" ? color{ 0xFF, 0xB0, 0x60 } : color{ 0x90, 0xC8, 0xFF };
+            return aTeam == "red" ? color{ 0xFF, 0x5A, 0x48 } : color{ 0x5A, 0x9C, 0xFF };
+        }
+
+        // the fighter (other than the player) a ray from the eye first meets, if the level doesn't stop it first, and how far
+        std::optional<std::pair<std::size_t, scalar>> aimed_at(match const& aMatch, neogames::scene::level const& aLevel, vec3 const& aEye, vec3 const& aDirection)
+        {
+            std::optional<std::pair<std::size_t, scalar>> nearest;
+            auto const& fighters = aMatch.fighters();
+            for (std::size_t i = 1u; i < fighters.size(); ++i)
+            {
+                auto const& f = fighters[i];
+                if (!f.alive())
+                    continue;
+                vec3 const min{ f.feet.x - match::Radius, f.feet.y, f.feet.z - match::Radius };
+                vec3 const max{ f.feet.x + match::Radius, f.feet.y + f.height(), f.feet.z + match::Radius };
+                scalar tNear = 0.0;
+                scalar tFar = 1e9;
+                bool missed = false;
+                for (std::uint32_t a = 0u; a < 3u && !missed; ++a)
+                {
+                    if (std::abs(aDirection[a]) < 1e-12)
+                    {
+                        missed = aEye[a] < min[a] || aEye[a] > max[a];
+                        continue;
+                    }
+                    auto t1 = (min[a] - aEye[a]) / aDirection[a];
+                    auto t2 = (max[a] - aEye[a]) / aDirection[a];
+                    if (t1 > t2)
+                        std::swap(t1, t2);
+                    tNear = std::max(tNear, t1);
+                    tFar = std::min(tFar, t2);
+                    missed = tNear > tFar;
+                }
+                if (!missed && (!nearest || tNear < nearest->second))
+                    nearest.emplace(i, tNear);
+            }
+            if (nearest && aLevel.raycast(aEye, aDirection, nearest->second).has_value())
+                nearest = std::nullopt;
+            return nearest;
+        }
+
+        // how fast a soldier's walk cycle (two steps) turns (radians per second) at a speed: strides lengthen as it goes faster (a
+        // cycle 1.5 m long standing still, 0.35 m longer for each m/s), so steps quicken less than its speed (about 1.8 a second
+        // crouched, 2.9 jogging, 3.4 sprinting)
+        scalar stride_rate(scalar aSpeed)
+        {
+            return aSpeed * 2.0 * std::numbers::pi / (1.5 + 0.35 * aSpeed);
+        }
+
+        // a muzzle flash's place: at its rifle's muzzle
+        vec3 muzzle()
+        {
+            return vec3{ 0.0, soldier_assets::MuzzleY, soldier_assets::MuzzleZ };
         }
     }
 
@@ -68,15 +132,26 @@ namespace shooter
         set_shadow_cascade_uniformity(0.5);
         set_focus_policy(neogfx::focus_policy::ClickFocus);
         set_background_color(color{ 0x9C, 0xC4, 0xE4 });
+        // (the HUD's and the menus' font, as Hover Racer's: Audiowide, loaded from the example's resources by main)
+        iSmallFont.emplace("Audiowide", "Regular", 11.0);
+        iFont.emplace("Audiowide", "Regular", 13.0);
+        iRowFont.emplace("Audiowide", "Regular", 20.0);
+        iLargeFont.emplace("Audiowide", "Regular", 26.0);
+        iTitleFont.emplace("Audiowide", "Regular", 54.0);
+        // (the menu, over a demo: the player's place taken by a bot until a game is started)
+        iMatch.set_player(false);
         build_scene();
 
         // mouse look: while the pointer is locked to this view, the mouse's own motion turns the player
         iMouseSink += neogfx::service<neogfx::i_mouse>().moved_relative()([this](neogfx::delta const& aMotion)
         {
-            if (!mouse_look())
+            if (!mouse_look() || iScreen != screen::Playing)
                 return;
-            iYaw -= aMotion.dx * MouseLookSensitivity;
-            iPitch = std::clamp(iPitch - aMotion.dy * MouseLookSensitivity, -1.45, 1.45);
+            // (slower down the sights, in proportion to the zoom)
+            auto const fieldOfView = HipFieldOfView + (AimFieldOfView - HipFieldOfView) * iAim;
+            auto const sensitivity = MouseLookSensitivity * std::tan(neogfx::to_rad(fieldOfView) / 2.0) / std::tan(neogfx::to_rad(HipFieldOfView) / 2.0);
+            iYaw -= aMotion.dx * sensitivity;
+            iPitch = std::clamp(iPitch - aMotion.dy * sensitivity, -1.45, 1.45);
         });
 
         // the match is stepped as each frame is rendered; the timer just requests frames
@@ -85,6 +160,19 @@ namespace shooter
         Painted([this](neogfx::i_graphics_context& aGc) { paint_hud(aGc); });
         iFrameTimer.emplace(*this, [this](neogfx::widget_timer& aTimer)
         {
+            // (not while painting: quitting, and taking the mouse for mouse look as a game starts or resumes)
+            if (iQuitRequested)
+            {
+                iQuitRequested = false;
+                neogfx::service<neogfx::i_app>().quit(0);
+                return;
+            }
+            if (iTakeMouse)
+            {
+                iTakeMouse = false;
+                if (iScreen == screen::Playing && has_focus())
+                    set_mouse_look(true);
+            }
             aTimer.again();
             // (not while painting)
             iSky.apply_when_ready(*this);
@@ -126,53 +214,153 @@ namespace shooter
 
     void arena_view::build_scene()
     {
-        // the level as it was made (in Design Studio) and a node for each fighter (its body, head and gun)
+        // the level as it was made (in Design Studio), a rigged soldier for each fighter, the player's own rifle and hands (first
+        // person), and bullet holes (to be placed where rounds strike)
         iGraph = std::make_shared<sg::scene_graph_3d>(sg::scene_graph_model{ iLevel.model() });
         auto& g = *iGraph;
-        auto const redBody = g.add_box(vec3{ 1.0, 1.0, 1.0 }, color{ 0xB0, 0x3A, 0x30 }, "red body");
-        auto const blueBody = g.add_box(vec3{ 1.0, 1.0, 1.0 }, color{ 0x34, 0x5C, 0xB8 }, "blue body");
-        auto const head = g.add_box(vec3{ 1.0, 1.0, 1.0 }, color{ 0xE0, 0xB8, 0x98 }, "head");
-        auto const gun = g.add_box(vec3{ 1.0, 1.0, 1.0 }, color{ 0x30, 0x30, 0x34 }, "gun");
         if (g.active_scene() == sg::invalid_index)
             g.add_scene("arena", {});
-        vec4 const identity{ 0.0, 0.0, 0.0, 1.0 };
+        iSoldierAssets = add_soldier_assets(g);
+        auto& roots = g.scene(g.active_scene()).nodes();
         for (auto const& f : iMatch.fighters())
         {
-            auto const node = g.add_node(f.name, f.feet, identity);
-            g.add_node(f.name + " body", vec3{ 0.0, 0.65, 0.0 }, identity, vec3{ 0.7, 1.3, 0.45 }, node, f.team == "red" ? redBody : blueBody);
-            g.add_node(f.name + " head", vec3{ 0.0, 1.55, 0.0 }, identity, vec3{ 0.38, 0.38, 0.38 }, node, head);
-            g.add_node(f.name + " gun", vec3{ 0.22, 1.2, -0.45 }, identity, vec3{ 0.08, 0.1, 0.7 }, node, gun);
-            g.scene(g.active_scene()).nodes().push_back(node);
-            iFighterNodes.push_back(node);
+            iRigs.push_back(add_soldier(g, iSoldierAssets, f.name, f.team == "red"));
+            roots.push_back(iRigs.back().root);
+            iStride.push_back(0.0);
+            iAirborne.push_back(0.0);
+            iSprint.push_back(0.0);
+            iFlashFor.push_back(0.0);
+            iLastAmmo.push_back(f.ammo);
+        }
+        vec4 const identity{ 0.0, 0.0, 0.0, 1.0 };
+        vec3 const one{ 1.0, 1.0, 1.0 };
+        iViewRifle = g.add_node("view rifle", vec3{}, identity, one, sg::invalid_index, iSoldierAssets.rifle);
+        iViewArms = g.add_node("view arms", vec3{}, identity, one, iViewRifle, iSoldierAssets.viewArms);
+        iViewFlash = g.add_node("view muzzle flash", vec3{}, identity, one, iViewRifle, iSoldierAssets.flash);
+        roots.push_back(iViewRifle);
+        for (std::size_t i = 0u; i < 64u; ++i)
+        {
+            iBulletHoles.push_back(g.add_node("bullet hole " + std::to_string(i + 1u), vec3{}, identity, one,
+                sg::invalid_index, iSoldierAssets.bulletHole));
+            roots.push_back(iBulletHoles.back());
         }
         g.touch();
         set_graph(std::static_pointer_cast<sg::i_scene_graph>(iGraph));
         auto const& p = iMatch.fighters()[0];
         iYaw = p.yaw;
         iPitch = p.pitch;
+        iLastYaw = iYaw;
+        iLastPitch = iPitch;
     }
+
 
     void arena_view::tick()
     {
         auto const now = std::chrono::steady_clock::now();
-        auto const delta = std::min(std::chrono::duration<scalar>(now - iLastTick).count(), 0.05);
+        auto const elapsed = std::chrono::duration<scalar>(now - iLastTick).count();
+        auto const delta = std::min(elapsed, 0.05);
         iLastTick = now;
+        // (for the statistics: the time between frames, smoothed)
+        if (elapsed > 0.0)
+            iFrameMs = (iFrameMs == 0.0 ? elapsed * 1000.0 : iFrameMs * 0.95 + elapsed * 1000.0 * 0.05);
         iHelpFor = std::max(iHelpFor - delta, 0.0);
         iHitMarker = std::max(iHitMarker - delta, 0.0);
         iDamageFlash = std::max(iDamageFlash - delta, 0.0);
-        iMatch.step(delta, read_input(delta));
+        auto const input = read_input(delta);
+        // (paused: everything stands still, under the pause menu)
+        if (iScreen == screen::Paused)
+        {
+            pose();
+            return;
+        }
+        if (iScreen == screen::Playing)
+            iMatch.step(delta, input);
+        else
+        {
+            iMatch.step(delta);
+            chase(delta);
+        }
         if (iMatch.player_hits() > 0)
             iHitMarker = 0.15;
         if (iMatch.player_hurt() > 0)
             iDamageFlash = 0.25;
+        // (recoil and flinching throw the aim, which then settles back by itself to where the player aims: slowly while it keeps
+        // firing, quickly once it stops)
+        iRecoilYaw += iMatch.player_kick_yaw();
+        iRecoilPitch += iMatch.player_kick_pitch();
+        auto const settle = std::exp(-(iFiring ? 4.0 : 9.0) * delta);
+        iRecoilYaw *= settle;
+        iRecoilPitch *= settle;
         // (respawned: facing where its spawn point faces)
         auto const& p = iMatch.fighters()[0];
         if (p.alive() && !iWasAlive)
         {
             iYaw = p.yaw;
             iPitch = p.pitch;
+            iRecoilYaw = 0.0;
+            iRecoilPitch = 0.0;
+            iLandDip = 0.0;
         }
         iWasAlive = p.alive();
+        // (the sights raised and lowered, the stride, and the dip of a landing)
+        iAim = std::clamp(iAim + (iScreen == screen::Playing && p.alive() && p.aiming ? 1.0 : -1.0) * delta / AimTime, 0.0, 1.0);
+        if (p.alive() && p.grounded)
+            iBobPhase += stride_rate(std::hypot(p.velocity.x, p.velocity.z)) * delta;
+        if (p.alive() && p.grounded && !iWasGrounded)
+            iLandDip = std::max(iLandDip, std::min(iFallSpeed * 0.025, 0.2));
+        iLandDip = std::max(iLandDip - delta * 0.6, 0.0);
+        iFallSpeed = p.grounded ? 0.0 : std::max(-p.velocity.y, 0.0);
+        iWasGrounded = p.grounded;
+        // the soldiers: their strides (see stride_rate), easing into the air and into a sprint, and their muzzle flashes (as each
+        // fires: its magazine goes down)
+        auto const& fighters = iMatch.fighters();
+        auto ease = [&](scalar& aValue, bool aTowardsOne, scalar aRate)
+        {
+            aValue = std::clamp(aValue + (aTowardsOne ? aRate : -aRate) * delta, 0.0, 1.0);
+        };
+        for (std::size_t i = 0u; i < fighters.size(); ++i)
+        {
+            auto const& f = fighters[i];
+            if (f.alive() && f.grounded)
+                iStride[i] += stride_rate(std::hypot(f.velocity.x, f.velocity.z)) * delta;
+            ease(iAirborne[i], f.alive() && !f.grounded, 6.0);
+            ease(iSprint[i], f.alive() && f.sprinting, 5.0);
+            iFlashFor[i] = std::max(iFlashFor[i] - delta, 0.0);
+            if (f.alive() && f.ammo < iLastAmmo[i])
+            {
+                iFlashFor[i] = 0.045;
+                if (i == 0u)
+                    iViewKick = std::min(iViewKick + 0.6, 1.0);
+            }
+            iLastAmmo[i] = f.ammo;
+        }
+        iRandomRoll = std::fmod(iRandomRoll + 2.39996, 2.0 * std::numbers::pi);
+        // the view rifle: recoil settling, and lagging the turn
+        iViewKick *= std::exp(-14.0 * delta);
+        auto const lag = std::min(10.0 * delta, 1.0);
+        if (delta > 0.0)
+        {
+            iSwayYaw += (std::clamp((iYaw - iLastYaw) / delta * 0.012, -0.05, 0.05) - iSwayYaw) * lag;
+            iSwayPitch += (std::clamp((iPitch - iLastPitch) / delta * 0.012, -0.05, 0.05) - iSwayPitch) * lag;
+        }
+        iLastYaw = iYaw;
+        iLastPitch = iPitch;
+        // bullet holes where rounds struck the level (the oldest moved to the newest)
+        auto const& impacts = iMatch.impacts();
+        auto const fresh = static_cast<std::size_t>(std::min<std::uint64_t>(iMatch.impact_count() - iImpactsSeen, impacts.size()));
+        iImpactsSeen = iMatch.impact_count();
+        for (auto i = impacts.size() - fresh; i < impacts.size(); ++i)
+        {
+            auto const& impact = impacts[i];
+            if (impact.flesh)
+                continue;
+            auto const up = std::abs(impact.normal.y) > 0.9 ? vec3{ 0.0, 0.0, 1.0 } : vec3{ 0.0, 1.0, 0.0 };
+            auto const facing = sg::scene_graph_3d::multiply(sg::scene_graph_3d::look_at(impact.point, impact.point - impact.normal, up),
+                sg::scene_graph_3d::axis_angle(vec3{ 0.0, 0.0, 1.0 }, iRandomRoll));
+            iGraph->node(iBulletHoles[iNextBulletHole]).set_trs(sg::i_node::trs_transform{ impact.point + impact.normal * 0.002, facing });
+            iNextBulletHole = (iNextBulletHole + 1u) % iBulletHoles.size();
+            iBulletHolesUsed = std::max(iBulletHolesUsed, iNextBulletHole == 0u ? iBulletHoles.size() : iNextBulletHole);
+        }
         pose();
     }
 
@@ -186,15 +374,43 @@ namespace shooter
         {
             set_mouse_look(false);
             iFiring = false;
+            iAiming = false;
             iLooking = false;
+            // (a game pauses)
+            if (iScreen == screen::Playing)
+                pause_game();
         }
         auto key = [&](neogfx::scan_code_e aScanCode) { return focused && keyboard.is_key_pressed(aScanCode); };
+        // (a key pressed since the last frame)
+        auto pressed = [&](bool& aWasDown, bool aDown) { bool const result = aDown && !aWasDown; aWasDown = aDown; return result; };
+        bool const escape = pressed(iEscapeKey, key(neogfx::ScanCode_ESCAPE));
+        if (pressed(iStatisticsKey, key(neogfx::ScanCode_F3)))
+            iStatistics = !iStatistics;
+        bool const up = pressed(iUpKey, key(neogfx::ScanCode_UP) || key(neogfx::ScanCode_W));
+        bool const down = pressed(iDownKey, key(neogfx::ScanCode_DOWN) || key(neogfx::ScanCode_S));
+        bool const select = pressed(iSelectKey, key(neogfx::ScanCode_RETURN) || key(neogfx::ScanCode_KEYPAD_ENTER) || key(neogfx::ScanCode_SPACE));
+        if (iScreen != screen::Playing)
+        {
+            // the menus: Esc resumes a paused game
+            auto const items = menu_items().size();
+            if (up)
+                iMenuSelection = (iMenuSelection + items - 1u) % items;
+            if (down)
+                iMenuSelection = (iMenuSelection + 1u) % items;
+            if (escape && iScreen == screen::Paused)
+                resume_game();
+            else if (select)
+                select_menu_item(iMenuSelection);
+            return match::input{};
+        }
+        if (escape)
+        {
+            pause_game();
+            return match::input{};
+        }
         if (key(neogfx::ScanCode_F1) && !iHelpKey)
             iHelpFor = iHelpFor > 0.0 ? 0.0 : 1e9;
         iHelpKey = key(neogfx::ScanCode_F1);
-        if (key(neogfx::ScanCode_ESCAPE) && !iEscapeKey)
-            set_mouse_look(false);
-        iEscapeKey = key(neogfx::ScanCode_ESCAPE);
         scalar const turn = 1.8 * aDelta;
         if (key(neogfx::ScanCode_LEFT)) iYaw += turn;
         if (key(neogfx::ScanCode_RIGHT)) iYaw -= turn;
@@ -211,9 +427,13 @@ namespace shooter
             input.wish = input.wish.normalized();
         input.run = key(neogfx::ScanCode_LSHIFT) || key(neogfx::ScanCode_RSHIFT);
         input.jump = key(neogfx::ScanCode_SPACE);
+        input.crouch = key(neogfx::ScanCode_LCTRL) || key(neogfx::ScanCode_C);
+        input.reload = key(neogfx::ScanCode_R);
+        input.aim = iAiming;
         input.fire = iFiring;
-        input.yaw = iYaw;
-        input.pitch = iPitch;
+        // (where the player aims, thrown by recoil)
+        input.yaw = iYaw + iRecoilYaw;
+        input.pitch = std::clamp(iPitch + iRecoilPitch, -1.45, 1.45);
         return input;
     }
 
@@ -221,28 +441,324 @@ namespace shooter
     {
         auto& g = *iGraph;
         auto const& fighters = iMatch.fighters();
+        // (what isn't drawn this frame: muzzle flashes but while they flash, the player's own soldier while it's alive (it's seen
+        // from inside), the view rifle when it isn't seen through, and bullet holes not yet used)
+        std::vector<bool> hidden(g.node_count(), false);
+        auto hide = [&](sg::index aNode) { if (aNode < hidden.size()) hidden[aNode] = true; };
+        std::vector<sg::index> flashing;
+        for (std::size_t i = iBulletHolesUsed; i < iBulletHoles.size(); ++i)
+            hide(iBulletHoles[i]);
+        // the soldiers
         for (std::size_t i = 0u; i < fighters.size(); ++i)
         {
             auto const& f = fighters[i];
-            // (the dead, and the player (seen from inside), out of sight below the level)
-            bool const hidden = !f.alive() || i == 0u;
-            vec3 const at = hidden ? vec3{ f.feet.x, iLevel.bounds().min.y - 100.0, f.feet.z } : f.feet;
-            g.node(iFighterNodes[i]).set_trs(sg::i_node::trs_transform{ at, sg::scene_graph_3d::axis_angle(vec3{ 0.0, 1.0, 0.0 }, f.yaw) });
+            auto const& rig = iRigs[i];
+            auto const forward = match::facing(f.yaw);
+            vec3 const right{ -forward.z, 0.0, forward.x };
+            auto const speed = std::hypot(f.velocity.x, f.velocity.z);
+            soldier_pose pose;
+            pose.feet = f.feet;
+            pose.yaw = f.yaw;
+            if (f.alive())
+            {
+                pose.aim = f.pitch;
+                pose.crouch = f.crouch;
+                pose.stride = iStride[i];
+                pose.gait = speed / 4.3;
+                if (speed > 0.1)
+                {
+                    pose.forward = (f.velocity.x * forward.x + f.velocity.z * forward.z) / speed;
+                    pose.sideways = (f.velocity.x * right.x + f.velocity.z * right.z) / speed;
+                }
+                pose.sprint = iSprint[i];
+                pose.airborne = iAirborne[i];
+            }
+            else
+                pose.fallen = std::clamp((match::RespawnDelay - f.respawnIn) / 0.6, 0.0, 1.0);
+            pose_soldier(g, rig, pose);
+            g.node(rig.flash).set_trs(sg::i_node::trs_transform{ muzzle(), sg::scene_graph_3d::axis_angle(vec3{ 0.0, 0.0, 1.0 }, iRandomRoll + static_cast<scalar>(i)) });
+            bool const own = f.alive() && !f.bot;
+            if (own)
+            {
+                hide(rig.body);
+                hide(rig.rifle);
+            }
+            if (own || iFlashFor[i] <= 0.0)
+                hide(rig.flash);
+            else
+                flashing.push_back(rig.flash);
         }
+        // the camera: in the demo, the chase camera; in a game, the player's eye (and the view rifle in front of it)
         auto const& p = fighters[0];
-        auto eye = p.eye();
-        auto yaw = iYaw;
-        auto pitch = iPitch;
-        if (!p.alive())
+        bool viewRifle = false;
+        if (iScreen == screen::MainMenu)
         {
-            // (rising above where it died, looking down)
-            eye += vec3{ 0.0, 2.5, 0.0 } * std::clamp(match::RespawnDelay - p.respawnIn, 0.0, 1.0);
-            yaw = p.yaw;
-            pitch = -0.6;
+            auto const target = (iChaseLook - iChaseEye).magnitude() > 1e-6 ? iChaseLook : iChaseEye + vec3{ 0.0, 0.0, -1.0 };
+            set_camera_view(camera_view{ sg::i_node::to_matrix(sg::i_node::trs_transform{ iChaseEye, sg::scene_graph_3d::look_at(iChaseEye, target) }),
+                neogfx::to_rad(60.0), 0.05, 1000.0 });
+            iEye = iChaseEye;
         }
-        auto const rotation = sg::scene_graph_3d::multiply(sg::scene_graph_3d::axis_angle(vec3{ 0.0, 1.0, 0.0 }, yaw),
-            sg::scene_graph_3d::axis_angle(vec3{ 1.0, 0.0, 0.0 }, pitch));
-        set_camera_view(camera_view{ sg::i_node::to_matrix(sg::i_node::trs_transform{ eye, rotation }), neogfx::to_rad(75.0), 0.05, 1000.0 });
+        else
+        {
+            auto eye = p.eye();
+            auto yaw = iYaw + iRecoilYaw;
+            auto pitch = std::clamp(iPitch + iRecoilPitch, -1.45, 1.45);
+            if (!p.alive())
+            {
+                // (rising above where it died, looking down)
+                eye += vec3{ 0.0, 2.5, 0.0 } * std::clamp(match::RespawnDelay - p.respawnIn, 0.0, 1.0);
+                yaw = p.yaw;
+                pitch = -0.6;
+            }
+            else
+            {
+                // (the stride bobs the view, less down the sights; a hard landing dips it)
+                auto const stride = std::min(std::hypot(p.velocity.x, p.velocity.z) / 4.3, 1.5) * (1.0 - 0.75 * iAim);
+                auto const forward = match::facing(yaw);
+                vec3 const right{ -forward.z, 0.0, forward.x };
+                eye += vec3{ 0.0, std::cos(2.0 * iBobPhase) * 0.025 * stride - iLandDip, 0.0 } + right * (std::sin(iBobPhase) * 0.02 * stride);
+            }
+            auto const rotation = sg::scene_graph_3d::multiply(sg::scene_graph_3d::axis_angle(vec3{ 0.0, 1.0, 0.0 }, yaw),
+                sg::scene_graph_3d::axis_angle(vec3{ 1.0, 0.0, 0.0 }, pitch));
+            auto const fieldOfView = HipFieldOfView + (AimFieldOfView - HipFieldOfView) * iAim;
+            set_camera_view(camera_view{ sg::i_node::to_matrix(sg::i_node::trs_transform{ eye, rotation }), neogfx::to_rad(fieldOfView), 0.05, 1000.0 });
+            iEye = eye;
+            if (p.alive())
+            {
+                pose_view_rifle(p, rotation);
+                viewRifle = true;
+            }
+        }
+        if (!viewRifle || iFlashFor[0] <= 0.0)
+            hide(iViewFlash);
+        else
+            flashing.push_back(iViewFlash);
+        if (!viewRifle)
+        {
+            hide(iViewRifle);
+            hide(iViewArms);
+        }
+        set_hidden_nodes(std::move(hidden));
+        // (the flashes light their surroundings while they show; n.b. a point light isn't hidden with its node)
+        if (flashing != iLitFlashes)
+        {
+            clear_point_lights();
+            for (auto flash : flashing)
+                add_point_light(flash, vec3{ 9.0, 6.0, 2.6 }, 7.0, false, 0.05);
+            iLitFlashes = std::move(flashing);
+        }
+    }
+
+    void arena_view::pose_view_rifle(match::fighter const& aPlayer, vec4 const& aCameraRotation)
+    {
+        // the player's rifle and hands, in front of its eye: low and to the right from the hip, its sights on the eye's line down the
+        // sights; bobbing with the stride, lagging the turn, kicking as it fires, lowered and turned sprinting, dipped and rolled
+        // reloading, and pulled back (its muzzle down) against a wall
+        auto& g = *iGraph;
+        auto const aim = iAim;
+        auto const steady = 1.0 - 0.7 * aim;
+        auto const sprint = iSprint[0] * (1.0 - aim);
+        auto const reload = aPlayer.reloadIn > 0.0 ? std::sin(std::numbers::pi * (1.0 - aPlayer.reloadIn / match::ReloadTime)) : 0.0;
+        auto const wall = iLevel.raycast(iEye, match::facing(iYaw + iRecoilYaw, iPitch + iRecoilPitch), 1.2);
+        auto const pull = wall ? std::clamp(1.2 - wall->distance, 0.0, 0.55) : 0.0;
+        auto const stride = aPlayer.grounded ? std::min(std::hypot(aPlayer.velocity.x, aPlayer.velocity.z) / 4.3, 1.5) * (1.0 - 0.8 * aim) : 0.0;
+        vec3 const hip{ 0.13, -0.175, 0.08 };
+        vec3 const sights{ 0.0, -soldier_assets::SightHeight, 0.07 };
+        auto const offset = hip + (sights - hip) * aim
+            + vec3{ std::sin(iBobPhase) * 0.006 * stride + iSwayYaw * 0.1 * steady,
+                std::cos(2.0 * iBobPhase) * 0.004 * stride - iSwayPitch * 0.06 * steady - 0.08 * reload,
+                0.035 * iViewKick + pull }
+            + vec3{ -0.05, -0.06, 0.02 } * sprint;
+        auto const turn = 0.03 * (1.0 - aim) - iSwayYaw * steady + 0.45 * sprint;
+        auto const tilt = 0.02 * (1.0 - aim) + 0.06 * iViewKick - 1.2 * pull - 0.5 * sprint - 0.25 * reload - iSwayPitch * steady;
+        auto const roll = 0.5 * reload;
+        auto const local = sg::scene_graph_3d::multiply(sg::scene_graph_3d::axis_angle(vec3{ 0.0, 1.0, 0.0 }, turn),
+            sg::scene_graph_3d::multiply(sg::scene_graph_3d::axis_angle(vec3{ 1.0, 0.0, 0.0 }, tilt), sg::scene_graph_3d::axis_angle(vec3{ 0.0, 0.0, 1.0 }, roll)));
+        auto const camera = sg::i_node::to_matrix(sg::i_node::trs_transform{ iEye, aCameraRotation });
+        g.node(iViewRifle).set_trs(sg::i_node::trs_transform{ transform_point(camera, offset), sg::scene_graph_3d::multiply(aCameraRotation, local) });
+        g.node(iViewFlash).set_trs(sg::i_node::trs_transform{ muzzle(), sg::scene_graph_3d::axis_angle(vec3{ 0.0, 0.0, 1.0 }, iRandomRoll) });
+    }
+
+    void arena_view::start_game()
+    {
+        // the player takes its place (from the bot in it) in a new match
+        iMatch.set_player(true);
+        iMatch.new_match();
+        auto const& fighters = iMatch.fighters();
+        iYaw = fighters[0].yaw;
+        iPitch = fighters[0].pitch;
+        iLastYaw = iYaw;
+        iLastPitch = iPitch;
+        iWasAlive = true;
+        iAim = 0.0;
+        iViewKick = 0.0;
+        iLandDip = 0.0;
+        iRecoilYaw = 0.0;
+        iRecoilPitch = 0.0;
+        iDamageFlash = 0.0;
+        iHitMarker = 0.0;
+        iHelpFor = 10.0;
+        for (std::size_t i = 0u; i < fighters.size(); ++i)
+        {
+            iLastAmmo[i] = fighters[i].ammo;
+            iFlashFor[i] = 0.0;
+        }
+        iScreen = screen::Playing;
+        iTakeMouse = true;
+    }
+
+    void arena_view::pause_game()
+    {
+        iScreen = screen::Paused;
+        iMenuSelection = 0u;
+        set_mouse_look(false);
+        iFiring = false;
+        iAiming = false;
+        iLooking = false;
+    }
+
+    void arena_view::resume_game()
+    {
+        iScreen = screen::Playing;
+        iLastTick = std::chrono::steady_clock::now();
+        iTakeMouse = true;
+    }
+
+    std::vector<std::string> arena_view::menu_items() const
+    {
+        // (the first starts or resumes a game; the second exits)
+        if (iScreen == screen::Paused)
+            return { "Resume Game", "Exit" };
+        return { "New Game", "Exit" };
+    }
+
+    neogfx::rect arena_view::menu_item_rect(std::size_t aItem) const
+    {
+        auto const area = client_rect();
+        scalar const width = 320.0;
+        scalar const height = 46.0;
+        scalar const spacing = 58.0;
+        return neogfx::rect{ point{ (area.width() - width) / 2.0, area.height() * 0.48 + spacing * static_cast<scalar>(aItem) }, neogfx::size{ width, height } };
+    }
+
+    std::optional<std::size_t> arena_view::menu_item_at(point const& aPosition) const
+    {
+        auto const items = menu_items().size();
+        for (std::size_t i = 0u; i < items; ++i)
+        {
+            auto const r = menu_item_rect(i);
+            if (aPosition.x >= r.x && aPosition.x < r.x + r.cx && aPosition.y >= r.y && aPosition.y < r.y + r.cy)
+                return i;
+        }
+        return std::nullopt;
+    }
+
+    void arena_view::select_menu_item(std::size_t aItem)
+    {
+        if (aItem == 0u)
+        {
+            if (iScreen == screen::Paused)
+                resume_game();
+            else
+                start_game();
+        }
+        else if (aItem == 1u)
+            iQuitRequested = true;
+    }
+
+    void arena_view::chase(scalar aDelta)
+    {
+        // the demo's camera: over the shoulder of one soldier at a time, a new one every ten seconds (or soon after it dies),
+        // one in a fight if any is; it follows smoothly, closer where a wall would come between them, and cuts between soldiers
+        auto const& fighters = iMatch.fighters();
+        iChaseFor -= aDelta;
+        auto const& current = fighters[iChaseTarget];
+        bool const lost = !current.alive() && current.respawnIn < match::RespawnDelay - 2.5;
+        if (iChaseFor <= 0.0 || lost)
+        {
+            std::optional<std::size_t> fighting;
+            std::optional<std::size_t> living;
+            for (std::size_t n = 1u; n <= fighters.size(); ++n)
+            {
+                auto const i = (iChaseTarget + n) % fighters.size();
+                if (!fighters[i].alive())
+                    continue;
+                if (!living)
+                    living = i;
+                if (fighters[i].enemy)
+                {
+                    fighting = i;
+                    break;
+                }
+            }
+            if (fighting || living)
+            {
+                iChaseTarget = fighting ? *fighting : *living;
+                iChaseCut = true;
+            }
+            iChaseFor = 10.0;
+        }
+        auto const& f = fighters[iChaseTarget];
+        auto const forward = match::facing(f.yaw);
+        vec3 const right{ -forward.z, 0.0, forward.x };
+        auto const head = f.eye();
+        auto wanted = head + vec3{ 0.0, 0.45, 0.0 } - forward * 3.0 + right * 0.55;
+        auto const toCamera = wanted - head;
+        auto const reach = toCamera.magnitude();
+        if (auto const blocked = iLevel.raycast(head, toCamera, reach))
+            wanted = head + toCamera * (std::max(blocked->distance - 0.25, 0.3) / reach);
+        auto const look = head + match::facing(f.yaw, f.pitch * 0.5) * 8.0;
+        if (iChaseCut)
+        {
+            iChaseEye = wanted;
+            iChaseLook = look;
+            iChaseCut = false;
+        }
+        else
+        {
+            iChaseEye += (wanted - iChaseEye) * std::min(5.0 * aDelta, 1.0);
+            iChaseLook += (look - iChaseLook) * std::min(6.0 * aDelta, 1.0);
+        }
+    }
+
+    void arena_view::paint_menu(neogfx::i_graphics_context& aGc) const
+    {
+        // n.b. game coordinates: y up, origin at the bottom left (the items' rects are client coordinates: flipped)
+        auto const area = client_rect();
+        scalar const w = area.width();
+        scalar const h = area.height();
+        auto const& title = *iTitleFont;
+        auto const& row = *iRowFont;
+        auto const& small = *iSmallFont;
+        color const accent{ 0xFF, 0x9A, 0x3C };
+        auto centred = [&](std::string const& aText, neogfx::font const& aFont, color const& aColor, scalar aY)
+        {
+            neogfx::string const label{ aText };
+            auto const extents = aGc.text_extent(label, aFont);
+            // (the outline fades with the text: a faded label is fainter, not darker)
+            aGc.draw_text(point{ (w - extents.cx) / 2.0, aY }, label, aFont, neogfx::text_format{ aColor, neogfx::text_effect{ neogfx::text_effect_type::Outline, color::Black.with_alpha(aColor.alpha<scalar>()), 2.0 } });
+            return extents;
+        };
+        // (the scene dimmed behind it: a little over the demo, more over a paused game)
+        aGc.fill_rect(area, color::Black.with_alpha(iScreen == screen::Paused ? 0.45 : 0.2));
+        auto const titleY = h * 0.68;
+        centred(iScreen == screen::Paused ? "PAUSED" : "SHOOTER", title, accent, titleY);
+        if (iScreen != screen::Paused)
+            centred("a neoGFX example", small, color::White.with_alpha(0.85), titleY - 20.0);
+        auto const items = menu_items();
+        for (std::size_t i = 0u; i < items.size(); ++i)
+        {
+            auto const r = menu_item_rect(i);
+            neogfx::rect const shown{ point{ r.x, h - r.y - r.cy }, neogfx::size{ r.cx, r.cy } };
+            bool const selected = i == iMenuSelection;
+            aGc.fill_rect(shown, selected ? accent.with_alpha(0.32) : color::Black.with_alpha(0.35));
+            if (selected)
+                aGc.fill_rect(neogfx::rect{ shown.top_left(), neogfx::size{ 4.0, shown.cy } }, accent);
+            auto const extents = aGc.text_extent(neogfx::string{ items[i] }, row);
+            centred(items[i], row, selected ? accent : color::White, shown.y + (shown.cy - extents.cy) / 2.0);
+        }
+        centred(std::string{ "Up/Down or the mouse to choose   Enter or click to select" } + (iScreen == screen::Paused ? "   Esc to resume" : ""),
+            small, color::White.with_alpha(0.75), 24.0);
     }
 
     void arena_view::mouse_button_clicked(neogfx::mouse_button aButton, const point& aPosition, neogfx::key_modifier aKeyModifier)
@@ -250,6 +766,14 @@ namespace shooter
         widget::mouse_button_clicked(aButton, aPosition, aKeyModifier);
         set_focus();
         iLastMouse = aPosition;
+        if (iScreen != screen::Playing)
+        {
+            // (a menu's item clicked)
+            if (aButton == neogfx::mouse_button::Left)
+                if (auto const item = menu_item_at(aPosition))
+                    select_menu_item(*item);
+            return;
+        }
         if (aButton == neogfx::mouse_button::Left)
         {
             // the click that takes the mouse for mouse look doesn't fire
@@ -259,7 +783,13 @@ namespace shooter
             iFiring = !takeMouse || !mouse_look();
         }
         else if (aButton == neogfx::mouse_button::Right)
-            iLooking = true;
+        {
+            // (down the sights while looking with the mouse, else dragging to look)
+            if (mouse_look())
+                iAiming = true;
+            else
+                iLooking = true;
+        }
     }
 
     void arena_view::mouse_button_double_clicked(neogfx::mouse_button aButton, const point& aPosition, neogfx::key_modifier aKeyModifier)
@@ -273,7 +803,10 @@ namespace shooter
         if (aButton == neogfx::mouse_button::Left)
             iFiring = false;
         else if (aButton == neogfx::mouse_button::Right)
+        {
+            iAiming = false;
             iLooking = false;
+        }
     }
 
     void arena_view::mouse_moved(const point& aPosition, neogfx::key_modifier aKeyModifier)
@@ -282,6 +815,13 @@ namespace shooter
         auto const dx = aPosition.x - iLastMouse.x;
         auto const dy = aPosition.y - iLastMouse.y;
         iLastMouse = aPosition;
+        if (iScreen != screen::Playing)
+        {
+            // (a menu's item under the pointer is selected)
+            if (auto const item = menu_item_at(aPosition))
+                iMenuSelection = *item;
+            return;
+        }
         if (!iLooking)
             return;
         iYaw -= dx * 0.004;
@@ -301,8 +841,8 @@ namespace shooter
         scalar const h = area.height();
         scalar const margin = 16.0;
         auto const to_gc = [h](point const& aPoint) { return point{ aPoint.x, h - aPoint.y }; };
-        neogfx::font const font{ neogfx::font{}, neogfx::font_style::Bold, 13.0 };
-        neogfx::font const large{ neogfx::font{}, neogfx::font_style::Bold, 26.0 };
+        auto const& font = *iFont;
+        auto const& large = *iLargeFont;
         enum class align { Left, Centre, Right };
         auto text = [&](std::string const& aText, neogfx::font const& aFont, color const& aColor, scalar aX, scalar aY, align aAlign = align::Left)
         {
@@ -313,30 +853,125 @@ namespace shooter
                 x -= extents.cx / 2.0;
             else if (aAlign == align::Right)
                 x -= extents.cx;
-            aGc.draw_text(point{ x, aY }, label, aFont, neogfx::text_format{ aColor, neogfx::text_effect{ neogfx::text_effect_type::Outline, color::Black, 2.0 } });
+            // (the outline fades with the text: a faded label is fainter, not darker)
+            aGc.draw_text(point{ x, aY }, label, aFont, neogfx::text_format{ aColor, neogfx::text_effect{ neogfx::text_effect_type::Outline, color::Black.with_alpha(aColor.alpha<scalar>()), 2.0 } });
             return extents;
         };
         auto const lineHeight = aGc.text_extent(neogfx::string{ "0" }, font).cy;
 
-        // shots
+        auto const fieldOfView = neogfx::to_rad(HipFieldOfView + (AimFieldOfView - HipFieldOfView) * iAim);
+        // (how many pixels a length is, at a distance)
+        auto const pixels = [&](scalar aLength, scalar aDistance) { return aLength / std::max(aDistance, 0.05) / std::tan(fieldOfView / 2.0) * (h / 2.0); };
+
+        // tracers: glowing streaks flying from the muzzle to where they strike
         for (auto const& t : iMatch.tracers())
         {
-            auto const a = project(t.from);
-            auto const b = project(t.to);
-            if (a && b)
-                aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ team_color(t.team).with_alpha(std::clamp(t.ttl / 0.07, 0.0, 1.0)), 2.0 });
+            auto const path = t.to - t.from;
+            auto const length = path.magnitude();
+            if (length < 1e-3 || t.life <= 0.0)
+                continue;
+            auto const flown = std::clamp(1.0 - t.ttl / t.life, 0.0, 1.0);
+            auto const head = t.from + path * flown;
+            auto const tail = head - path * (std::min(4.0, length * flown) / length);
+            auto const a = project(tail);
+            auto const b = project(head);
+            if (!a || !b)
+                continue;
+            aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xFF, 0x8C, 0x40 }.with_alpha(0.35), 4.0 });
+            aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xFF, 0xE0, 0xA8 }.with_alpha(0.9), 1.5 });
         }
-        // hurt
+        // impacts: dust thrown up from the surface (or a red mist from a fighter), spreading and fading
+        for (auto const& i : iMatch.impacts())
+        {
+            auto const age = match::ImpactTime - i.ttl;
+            auto const fade = std::clamp(i.ttl / match::ImpactTime, 0.0, 1.0);
+            auto const spread = (i.flesh ? 0.03 + age * 0.25 : 0.04 + age * 0.45);
+            vec3 const drift{ 0.0, age * 0.25, 0.0 };
+            for (int puff = 0; puff < 3; ++puff)
+            {
+                auto const at = i.point + i.normal * (spread * (0.4 + 0.3 * puff)) + drift * (0.5 + 0.5 * puff);
+                auto const shown = project(at);
+                if (!shown)
+                    continue;
+                auto const radius = pixels(spread * (1.0 - 0.2 * puff), (at - iEye).magnitude());
+                if (radius < 0.5)
+                    continue;
+                auto const tint = i.flesh ? color{ 0x8A, 0x12, 0x10 } : color{ 0xB4, 0xA8, 0x94 };
+                aGc.fill_circle(to_gc(*shown), radius, tint.with_alpha(fade * (i.flesh ? 0.55 : 0.4)));
+            }
+        }
+        // hurt (and badly hurt): red at the edges of the view
+        auto vignette = [&](color const& aColor, scalar aStrength)
+        {
+            for (int band = 1; band <= 6; ++band)
+            {
+                auto const depth = std::min(w, h) * 0.035 * band;
+                auto const tint = aColor.with_alpha(std::clamp(aStrength * 0.18, 0.0, 1.0));
+                aGc.fill_rect(neogfx::rect{ point{ 0.0, 0.0 }, neogfx::size{ w, depth } }, tint);
+                aGc.fill_rect(neogfx::rect{ point{ 0.0, h - depth }, neogfx::size{ w, depth } }, tint);
+                aGc.fill_rect(neogfx::rect{ point{ 0.0, depth }, neogfx::size{ depth, h - 2.0 * depth } }, tint);
+                aGc.fill_rect(neogfx::rect{ point{ w - depth, depth }, neogfx::size{ depth, h - 2.0 * depth } }, tint);
+            }
+        };
         if (iDamageFlash > 0.0)
-            aGc.fill_rect(area, color{ 0xFF, 0x20, 0x20 }.with_alpha(iDamageFlash * 1.2));
+            vignette(color{ 0xC0, 0x10, 0x10 }, iDamageFlash * 4.0);
+        bool const inGame = iScreen != screen::MainMenu;
+        if (auto const& player = iMatch.fighters()[0]; inGame && player.alive() && player.health < 35)
+            vignette(color{ 0x80, 0x00, 0x00 }, (1.0 - player.health / 35.0) * 0.8);
 
         auto const& p = iMatch.fighters()[0];
         point const centre{ w / 2.0, h / 2.0 };
-        if (p.alive())
+        auto const& small = *iSmallFont;
+        color const friendly{ 0x50, 0xE8, 0x78 };
+        color const hostile{ 0xFF, 0x40, 0x30 };
+
+        // friends: a chevron in the team's colour over each one's head, with its name when it's in sight and near enough (behind
+        // cover, dimmed, so that the player knows where its team is); enemies have none: they're to be spotted
+        for (std::size_t i = 1u; i < iMatch.fighters().size(); ++i)
         {
-            // crosshair (and a hit marker)
-            for (auto const& d : { point{ 1.0, 0.0 }, point{ -1.0, 0.0 }, point{ 0.0, 1.0 }, point{ 0.0, -1.0 } })
-                aGc.draw_line(centre + d * 5.0, centre + d * 13.0, neogfx::pen{ color::White.with_alpha(0.9), 2.0 });
+            auto const& f = iMatch.fighters()[i];
+            if (!inGame || !f.alive() || f.team != p.team)
+                continue;
+            auto const over = f.feet + vec3{ 0.0, f.height() + 0.35, 0.0 };
+            auto const shown = project(over);
+            if (!shown)
+                continue;
+            auto const distance = (f.eye() - iEye).magnitude();
+            bool const inSight = distance < 1e-3 || !iLevel.raycast(iEye, f.eye() - iEye, distance - 0.05).has_value();
+            auto const size = std::clamp(9.0 - distance * 0.08, 5.0, 9.0);
+            auto const alpha = inSight ? 0.95 : 0.45;
+            auto const at = to_gc(*shown);
+            point const left{ at.x - size, at.y + size * 0.9 };
+            point const right{ at.x + size, at.y + size * 0.9 };
+            aGc.draw_line(left, at, neogfx::pen{ color::Black.with_alpha(alpha * 0.8), 4.5 });
+            aGc.draw_line(at, right, neogfx::pen{ color::Black.with_alpha(alpha * 0.8), 4.5 });
+            aGc.draw_line(left, at, neogfx::pen{ team_color(f.team).with_alpha(alpha), 2.5 });
+            aGc.draw_line(at, right, neogfx::pen{ team_color(f.team).with_alpha(alpha), 2.5 });
+            if (inSight && distance < 30.0)
+                text(f.name, small, team_color(f.team).with_alpha(alpha), at.x, at.y + size + 4.0, align::Centre);
+        }
+
+        if (inGame && p.alive())
+        {
+            // who the aim is on (if anyone, in sight): the crosshair turns green on a friend, red on an enemy, and names them
+            auto const target = aimed_at(iMatch, iLevel, iEye, match::facing(iYaw + iRecoilYaw, iPitch + iRecoilPitch));
+            std::optional<color> identified;
+            if (target && target->second < 80.0)
+            {
+                auto const& f = iMatch.fighters()[target->first];
+                bool const isFriend = f.team == p.team;
+                identified = isFriend ? friendly : hostile;
+                text(isFriend ? f.name + "  (friendly)" : f.name, small, *identified, centre.x, centre.y - 34.0, align::Centre);
+            }
+            // crosshair, its gap the weapon's spread (fading out down the sights, where the iron sights are used, but for a dot when
+            // someone is identified; none while sprinting), and a hit marker
+            auto const gap = 3.0 + std::tan(2.0 * p.spread) / std::tan(fieldOfView / 2.0) * (h / 2.0);
+            auto const crosshair = (1.0 - iAim) * (p.sprinting ? 0.0 : 0.9);
+            if (crosshair > 0.0)
+                for (auto const& d : { point{ 1.0, 0.0 }, point{ -1.0, 0.0 }, point{ 0.0, 1.0 }, point{ 0.0, -1.0 } })
+                    aGc.draw_line(centre + d * gap, centre + d * (gap + 8.0), neogfx::pen{ identified.value_or(color::White).with_alpha(crosshair), 2.0 });
+            if (identified && iAim > 0.5)
+                aGc.fill_circle(centre, 2.0, identified->with_alpha((iAim - 0.5) * 2.0));
             if (iHitMarker > 0.0)
                 for (auto const& d : { point{ 1.0, 1.0 }, point{ -1.0, 1.0 }, point{ 1.0, -1.0 }, point{ -1.0, -1.0 } })
                     aGc.draw_line(centre + d * 7.0, centre + d * 14.0, neogfx::pen{ color{ 0xFF, 0x50, 0x40 }, 2.0 });
@@ -346,8 +981,24 @@ namespace shooter
             aGc.fill_rect(neogfx::rect{ point{ margin + 2.0, margin + 2.0 }, neogfx::size{ (barWidth - 4.0) * std::clamp(p.health / 100.0, 0.0, 1.0), 10.0 } },
                 p.health > 35 ? color{ 0x60, 0xE0, 0x70 } : color{ 0xFF, 0x50, 0x40 });
             text("HEALTH " + std::to_string(std::max(p.health, 0)), font, color::White, margin, margin + 18.0);
+            // (the player's own team)
+            text(p.team == "red" ? "RED TEAM" : "BLUE TEAM", small, team_color(p.team), margin, margin + 18.0 + lineHeight * 1.3);
+            // ammunition (the magazine and the rounds spare), and a reload's progress
+            auto const low = p.ammo <= match::Magazine / 5;
+            text(std::to_string(p.ammo) + " / " + std::to_string(p.reserve), large, low ? color{ 0xFF, 0x50, 0x40 } : color::White,
+                w - margin, margin + lineHeight * 1.5, align::Right);
+            if (p.reloadIn > 0.0)
+            {
+                scalar const reloadWidth = 120.0;
+                point const at{ centre.x - reloadWidth / 2.0, centre.y - 48.0 };
+                aGc.fill_rect(neogfx::rect{ at, neogfx::size{ reloadWidth, 6.0 } }, color{ 0x00, 0x00, 0x00, 0x90 });
+                aGc.fill_rect(neogfx::rect{ at + point{ 1.0, 1.0 }, neogfx::size{ (reloadWidth - 2.0) * (1.0 - p.reloadIn / match::ReloadTime), 4.0 } }, color::White);
+                text("RELOADING", font, color::White, centre.x, centre.y - 40.0, align::Centre);
+            }
+            else if (p.ammo == 0 && p.reserve == 0)
+                text("OUT OF AMMO - back to base for more", font, color{ 0xFF, 0x50, 0x40 }, centre.x, centre.y - 40.0, align::Centre);
         }
-        else if (!iMatch.over())
+        else if (inGame && !iMatch.over())
             text("Respawning in " + std::to_string(static_cast<int>(std::ceil(p.respawnIn))), large, color::White, centre.x, centre.y, align::Centre);
 
         // score and time
@@ -356,7 +1007,14 @@ namespace shooter
         text(clock_text(iMatch.time_left()), font, color::White, centre.x, top + 6.0, align::Centre);
         text(std::to_string(iMatch.score("blue")) + " BLUE", large, color{ 0x80, 0xB8, 0xFF }, centre.x + 70.0, top);
         text("first to " + std::to_string(iMatch.score_limit()), font, color::White.with_alpha(0.7), centre.x, top - lineHeight, align::Centre);
-        text("K " + std::to_string(p.kills) + "  D " + std::to_string(p.deaths), font, color::White, w - margin, margin, align::Right);
+        if (inGame)
+            text("K " + std::to_string(p.kills) + "  D " + std::to_string(p.deaths), font, color::White, w - margin, margin, align::Right);
+        else
+        {
+            // (who the demo's camera is following)
+            auto const& watched = iMatch.fighters()[iChaseTarget];
+            text("watching " + watched.name, small, team_color(watched.team), w - margin, margin, align::Right);
+        }
 
         // kill feed
         auto y = h - margin - lineHeight;
@@ -372,8 +1030,47 @@ namespace shooter
             text(iMatch.winner(), large, color::White, centre.x, centre.y + 20.0, align::Centre);
             text("Next match in " + std::to_string(static_cast<int>(std::ceil(iMatch.next_match_in()))), font, color::White, centre.x, centre.y - 10.0, align::Centre);
         }
-        if (iHelpFor > 0.0)
-            text("click to look with the mouse (Esc frees it)   W/A/S/D move   Shift run   Space jump   left button fire   F1 help",
+        if (iScreen == screen::Playing && iHelpFor > 0.0)
+            text("click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)",
                 font, color::White.with_alpha(std::clamp(iHelpFor / 2.0, 0.0, 1.0)), centre.x, margin + 40.0, align::Centre);
+        if (iScreen != screen::Playing)
+            paint_menu(aGc);
+        if (iStatistics)
+            paint_statistics(aGc);
+    }
+
+    void arena_view::paint_statistics(neogfx::i_graphics_context& aGc) const
+    {
+        // F3: the frame rate and times (as Hover Racer's), top left
+        auto const area = client_rect();
+        neogfx::font const font{ neogfx::font{}, neogfx::font_style::Bold, 12.0 };
+        auto const number = [](scalar aValue, int aDecimals)
+        {
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(aDecimals) << aValue;
+            return oss.str();
+        };
+        auto const& window = root();
+        std::vector<std::string> const lines = {
+            "FPS " + number(window.fps(), 1) + " (rendering alone: " + number(window.potential_fps(), 1) + ")",
+            "frame " + number(iFrameMs, 2) + " ms   view " +
+                std::to_string(static_cast<int>(window.device_metrics().horizontal_dpi() / 96.0 * area.width())) + " x " +
+                std::to_string(static_cast<int>(window.device_metrics().vertical_dpi() / 96.0 * area.height())) + " px",
+            "shadows cascaded   lighting PBR   soldiers " + std::to_string(iMatch.fighters().size()) };
+        scalar width = 0.0;
+        for (auto const& line : lines)
+            width = std::max(width, aGc.text_extent(neogfx::string{ line }, font).cx);
+        scalar const lineHeight = aGc.text_extent(neogfx::string{ "0" }, font).cy;
+        // (y up)
+        scalar const margin = 8.0;
+        neogfx::rect const box{ point{ margin, area.height() - lineHeight * lines.size() - margin * 3.0 },
+            neogfx::size{ width + margin * 2.0, lineHeight * lines.size() + margin * 2.0 } };
+        aGc.fill_rect(box, color{ 0x00, 0x00, 0x00, 0xB0 });
+        scalar y = box.bottom() - margin - lineHeight;
+        for (auto const& line : lines)
+        {
+            aGc.draw_text(point{ box.x + margin, y }, neogfx::string{ line }, font, neogfx::text_format{ color::White });
+            y -= lineHeight;
+        }
     }
 }

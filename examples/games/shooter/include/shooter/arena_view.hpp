@@ -18,19 +18,23 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #pragma once
 
+#include <array>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include <neogfx/gfx/scene_graph.hpp>
+#include <neogfx/gfx/text/font.hpp>
 #include <neogfx/game/scene_graph_canvas.hpp>
 #include <neogfx/gui/widget/timer.hpp>
 
 #include <game_scene/level.hpp>
 #include <game_scene/sky.hpp>
 #include <shooter/match.hpp>
+#include <shooter/soldier.hpp>
 
 namespace shooter
 {
@@ -38,16 +42,26 @@ namespace shooter
     // in it (see match), seen in the first person:
     // the player (red) with red bots against blue bots. Single player for now (the networked game will run the match on a
     // server, over neogames::game_net).
+    // The fighters are rigged soldiers (see soldier.hpp), animated from the match each frame (walking, kneeling, aiming, sprinting,
+    // jumping, falling dead) and flashing at the muzzle as they fire; the player sees its own rifle and gloved hands (iron sights
+    // when aiming), swaying, kicking as it fires and pulled back against walls. Rounds fly as tracers, and kick up dust and leave
+    // holes where they strike.
     //
-    //   click in the view to look with the mouse (Esc frees the mouse), W/A/S/D move, Shift run, Space jump, left button fire,
-    //   F1 help; right drag or the arrow keys also look; the dead respawn after 3 seconds. Mouse look locks the pointer to the
-    //   view (see neogfx::i_mouse::lock_pointer).
+    // It opens on a menu (New Game, Exit) over a demo: the match played by bots alone (the player's place too), followed by a chase
+    // camera from soldier to soldier. In a game:
+    //   click in the view to look with the mouse, W/A/S/D move, Shift sprint, Ctrl or C crouch, Space jump, left button fire, right
+    //   button aim down the sights, R reload, F1 help, F3 statistics (on any screen), Esc pause (a menu: Resume Game, Exit; the game
+    //   also pauses when the view loses the focus); without mouse look right drag looks (the arrow keys always do); the dead respawn after 3 seconds. Mouse look locks
+    //   the pointer to the view (see neogfx::i_mouse::lock_pointer). The menus: Up/Down (or W/S) and Enter (or Space), or the mouse.
     class arena_view : public neogfx::scene_graph_canvas
     {
     public:
         static constexpr int RedBots = 3;
         static constexpr int BlueBots = 4;
-        static constexpr scalar MouseLookSensitivity = 0.0022; // radians per mouse count
+        static constexpr scalar MouseLookSensitivity = 0.0022; // radians per mouse count (less when aiming: in proportion to the zoom)
+        static constexpr scalar HipFieldOfView = 65.0;         // degrees, vertical
+        static constexpr scalar AimFieldOfView = 40.0;         // down the sights
+        static constexpr scalar AimTime = 0.2;                 // seconds to raise or lower the sights
     public:
         arena_view(neogfx::i_layout& aLayout, std::string const& aLevel);
         ~arena_view();
@@ -58,10 +72,29 @@ namespace shooter
         void mouse_moved(const neogfx::point& aPosition, neogfx::key_modifier aKeyModifier) override;
         bool mouse_wheel_scrolled(neogfx::mouse_wheel aWheel, const neogfx::point& aPosition, neogfx::delta aDelta, neogfx::key_modifier aKeyModifier) override;
     private:
+        enum class screen
+        {
+            MainMenu,   // over the demo
+            Playing,
+            Paused      // (the pause menu)
+        };
+    private:
         void build_scene();
+        void start_game();
+        void pause_game();
+        void resume_game();
+        std::vector<std::string> menu_items() const;
+        neogfx::rect menu_item_rect(std::size_t aItem) const;                  // (client coordinates)
+        std::optional<std::size_t> menu_item_at(neogfx::point const& aPosition) const;
+        void select_menu_item(std::size_t aItem);
+        void paint_menu(neogfx::i_graphics_context& aGc) const;
+        // F3: the frame rate and times (as Hover Racer's)
+        void paint_statistics(neogfx::i_graphics_context& aGc) const;
+        void chase(scalar aDelta);
         void tick();
         match::input read_input(scalar aDelta);
         void pose();
+        void pose_view_rifle(match::fighter const& aPlayer, neogfx::vec4 const& aCameraRotation);
         void paint_hud(neogfx::i_graphics_context& aGc) const;
         bool mouse_look() const;
         void set_mouse_look(bool aMouseLook);
@@ -70,17 +103,68 @@ namespace shooter
         neogames::scene::sky_loader iSky;
         match iMatch;
         std::shared_ptr<neogfx::scene_graph::scene_graph_3d> iGraph;
-        std::vector<neogfx::scene_graph::index> iFighterNodes;
-        scalar iYaw = 0.0;
+        soldier_assets iSoldierAssets;
+        std::vector<soldier_rig> iRigs;             // (by fighter)
+        std::vector<scalar> iStride;                // (by fighter: radians, where each is in its walk cycle)
+        std::vector<scalar> iAirborne;              // (by fighter: 0 .. 1, eased)
+        std::vector<scalar> iSprint;                // (by fighter: 0 .. 1, eased)
+        std::vector<scalar> iFlashFor;              // (by fighter: seconds its muzzle flash shows for)
+        std::vector<int> iLastAmmo;                 // (by fighter: to see that it fired)
+        neogfx::scene_graph::index iViewRifle = neogfx::scene_graph::invalid_index;
+        neogfx::scene_graph::index iViewArms = neogfx::scene_graph::invalid_index;
+        neogfx::scene_graph::index iViewFlash = neogfx::scene_graph::invalid_index;
+        std::vector<neogfx::scene_graph::index> iLitFlashes;    // (the flashes lit: see scene_graph_canvas::add_point_light)
+        std::vector<neogfx::scene_graph::index> iBulletHoles;
+        std::size_t iNextBulletHole = 0u;
+        std::size_t iBulletHolesUsed = 0u;                      // (those not yet used are hidden)
+        std::uint64_t iImpactsSeen = 0u;
+        vec3 iEye;                                  // (the camera's, as last posed)
+        scalar iViewKick = 0.0;                     // 0 .. 1: the rifle's recoil
+        scalar iSwayYaw = 0.0;                      // radians: the rifle lagging the turn
+        scalar iSwayPitch = 0.0;
+        scalar iLastYaw = 0.0;
+        scalar iLastPitch = 0.0;
+        scalar iRandomRoll = 0.0;                   // (the flashes', varied each frame)
+        scalar iYaw = 0.0;                          // where the player aims
         scalar iPitch = 0.0;
+        scalar iRecoilYaw = 0.0;                    // and how far recoil (and flinching) has thrown it, settling back
+        scalar iRecoilPitch = 0.0;
         bool iWasAlive = false;
+        bool iWasGrounded = true;
+        scalar iFallSpeed = 0.0;
+        scalar iLandDip = 0.0;      // metres the view drops on a hard landing
+        scalar iBobPhase = 0.0;     // radians: the player's stride
+        scalar iAim = 0.0;          // 0 from the hip .. 1 down the sights
         scalar iHelpFor = 10.0;
         scalar iHitMarker = 0.0;
         scalar iDamageFlash = 0.0;
         bool iFiring = false;
+        bool iAiming = false;
         bool iLooking = false;
         bool iHelpKey = false;
         bool iEscapeKey = false;
+        screen iScreen = screen::MainMenu;
+        std::size_t iMenuSelection = 0u;
+        bool iUpKey = false;
+        bool iDownKey = false;
+        bool iSelectKey = false;
+        bool iQuitRequested = false;
+        bool iStatistics = false;
+        bool iStatisticsKey = false;
+        scalar iFrameMs = 0.0;                      // the time between frames (smoothed)
+        // the HUD's and the menus' fonts (Audiowide, as Hover Racer's)
+        std::optional<neogfx::font> iSmallFont;
+        std::optional<neogfx::font> iFont;
+        std::optional<neogfx::font> iRowFont;
+        std::optional<neogfx::font> iLargeFont;
+        std::optional<neogfx::font> iTitleFont;
+        bool iTakeMouse = false;                    // (for mouse look, as a game starts or resumes)
+        // the demo's chase camera: who it follows (and for how much longer), where it is and what it looks at
+        std::size_t iChaseTarget = 0u;
+        scalar iChaseFor = 0.0;
+        vec3 iChaseEye;
+        vec3 iChaseLook;
+        bool iChaseCut = true;
         bool iNoPointerLock = false;
         neolib::sink iMouseSink;
         neogfx::point iLastMouse;

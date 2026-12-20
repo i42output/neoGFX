@@ -30,15 +30,47 @@ namespace shooter
     namespace
     {
         constexpr scalar StepHeight = 0.4;
-        constexpr scalar Gravity = 20.0;
-        constexpr scalar JumpSpeed = 6.5;
-        constexpr scalar WalkSpeed = 5.0;
-        constexpr scalar RunSpeed = 7.5;
-        constexpr scalar BotSpeed = 4.8;
+        constexpr scalar Gravity = 9.81;
+        constexpr scalar JumpSpeed = 4.2;           // (about 0.9 m up)
+        constexpr scalar GroundTraction = 10.0;     // per second: how quickly feet on the ground reach the speed wanted
+        constexpr scalar AirControl = 1.0;          // per second, likewise in the air
+        constexpr scalar WalkSpeed = 4.3;
+        constexpr scalar SprintSpeed = 6.5;
+        constexpr scalar AimSpeed = 2.6;            // moving while aiming down the sights
+        constexpr scalar CrouchSpeed = 1.9;
+        constexpr scalar CrouchRate = 5.0;          // per second (down or up in a fifth of a second)
+        constexpr scalar SafeFallSpeed = 8.0;       // m/s on landing (a drop of about 3.3 m) before it hurts
+        constexpr scalar FallDamage = 14.0;         // health per m/s over that
         constexpr scalar WeaponRange = 200.0;
         constexpr scalar SightRange = 50.0;
-        constexpr int BodyDamage = 20;
-        constexpr int HeadDamage = 50;
+        constexpr scalar FireInterval = 0.1;        // 600 rounds a minute
+        constexpr scalar HipSpread = 0.012;         // radians, standing still
+        constexpr scalar AimedSpread = 0.0015;
+        constexpr scalar MovingSpread = 0.04;       // more at a sprint (less when aiming)
+        constexpr scalar AirborneSpread = 0.08;
+        constexpr scalar BloomPerShot = 0.005;
+        constexpr scalar MaxBloom = 0.035;
+        constexpr scalar BloomRecovery = 0.08;      // radians per second
+        constexpr scalar ResupplyDistance = 3.0;    // from one of the team's spawn points
+        constexpr int HeadDamage = 110;
+        constexpr int BodyDamage = 34;
+        constexpr int LegDamage = 24;
+        constexpr scalar FullDamageRange = 25.0;    // then falling off to 70% at 100 m
+        constexpr scalar HeadFrom = 0.77;           // of the height hit
+        constexpr scalar HeadRadius = 0.14;
+        constexpr scalar LegsBelow = 0.45;
+
+        // the weapon's spread now (radians: the standard deviation of a round's deviation from the aim, each way)
+        scalar weapon_spread(match::fighter const& aFighter)
+        {
+            auto const speed = std::hypot(aFighter.velocity.x, aFighter.velocity.z);
+            scalar spread = aFighter.aiming ? AimedSpread : HipSpread;
+            spread += std::min(speed / SprintSpeed, 1.0) * MovingSpread * (aFighter.aiming ? 0.4 : 1.0);
+            if (!aFighter.grounded)
+                spread += AirborneSpread;
+            spread *= 1.0 - 0.35 * aFighter.crouch;
+            return spread + aFighter.bloom;
+        }
 
         scalar wrap_angle(scalar aAngle)
         {
@@ -52,10 +84,32 @@ namespace shooter
         {
             return aFrom + std::clamp(wrap_angle(aTo - aFrom), -aMaximum, aMaximum);
         }
+
+        scalar across(vec3 const& aVector)
+        {
+            return std::hypot(aVector.x, aVector.z);
+        }
+
+        // the floor of a level: its lowest spawn point's height (else the bottom of its bounds)
+        scalar floor_of(neogames::scene::level const& aLevel)
+        {
+            auto const spawns = aLevel.spawn_points();
+            if (spawns.empty())
+                return aLevel.bounds().min.y;
+            scalar lowest = spawns.front().position.y;
+            for (auto const& p : spawns)
+                lowest = std::min(lowest, p.position.y);
+            return lowest;
+        }
     }
 
     match::match(neogames::scene::level const& aLevel, bool aPlayer, int aRedBots, int aBlueBots, std::uint32_t aSeed) :
-        iLevel{ aLevel }, iHasPlayer{ aPlayer }, iRandom{ aSeed }
+        iLevel{ aLevel },
+        iFloor{ floor_of(aLevel) },
+        // (wider than a fighter, so that paths keep off walls and round corners, rotated colliders' boxes' corners too)
+        iNavigation{ aLevel, iFloor, Radius + 0.15, Height, StepHeight },
+        iHasPlayer{ aPlayer },
+        iRandom{ aSeed }
     {
         // the rules: the level's game_mode (on a root node)
         auto const& model = iLevel.model();
@@ -102,6 +156,24 @@ namespace shooter
             spawn(f);
     }
 
+    void match::set_player(bool aPlayer)
+    {
+        if (iFighters.empty())
+            return;
+        auto& f = iFighters[0];
+        iHasPlayer = aPlayer;
+        f.bot = !aPlayer;
+        if (aPlayer)
+            f.name = "You";
+        else
+            f.name = "Red " + std::to_string(std::count_if(iFighters.begin(), iFighters.end(), [](fighter const& aOther) { return aOther.team == "red"; }));
+        f.goal = std::nullopt;
+        f.enemy = std::nullopt;
+        f.burst = 0;
+        f.sprinting = false;
+        f.aiming = false;
+    }
+
     vec3 match::facing(scalar aYaw, scalar aPitch)
     {
         return vec3{ -std::sin(aYaw) * std::cos(aPitch), std::sin(aPitch), -std::cos(aYaw) * std::cos(aPitch) };
@@ -116,10 +188,16 @@ namespace shooter
     {
         iPlayerHits = 0;
         iPlayerHurt = 0;
+        iPlayerKickYaw = 0.0;
+        iPlayerKickPitch = 0.0;
         for (auto& t : iTracers)
             t.ttl -= aDelta;
         while (!iTracers.empty() && iTracers.front().ttl <= 0.0)
             iTracers.pop_front();
+        for (auto& i : iImpacts)
+            i.ttl -= aDelta;
+        while (!iImpacts.empty() && iImpacts.front().ttl <= 0.0)
+            iImpacts.pop_front();
         for (auto& k : iKillFeed)
             k.second -= aDelta;
         while (!iKillFeed.empty() && iKillFeed.front().second <= 0.0)
@@ -149,6 +227,8 @@ namespace shooter
             }
             if (!f.alive())
             {
+                // (the body falls where it is)
+                move(f, vec3{}, false, 0.0, aDelta);
                 f.respawnIn -= aDelta;
                 if (f.respawnIn <= 0.0)
                     spawn(f);
@@ -159,8 +239,14 @@ namespace shooter
             auto wish = vec3{ aPlayer.wish.x, 0.0, aPlayer.wish.z };
             if (wish.magnitude() > 1.0)
                 wish = wish.normalized();
-            move(f, wish, aPlayer.jump, aPlayer.run ? RunSpeed : WalkSpeed, aDelta);
-            if (aPlayer.fire && f.fireCooldown <= 0.0)
+            stance(f, aPlayer.crouch, aDelta);
+            auto const forward = facing(f.yaw);
+            f.sprinting = aPlayer.run && !aPlayer.aim && !aPlayer.fire && f.crouch < 0.1 && wish.x * forward.x + wish.z * forward.z > 0.7;
+            f.aiming = aPlayer.aim && !f.sprinting;
+            weapon(f, aPlayer.reload, aDelta);
+            auto const speed = f.sprinting ? SprintSpeed : f.aiming ? AimSpeed : WalkSpeed;
+            move(f, wish, aPlayer.jump, speed + (CrouchSpeed - speed) * f.crouch, aDelta);
+            if (f.alive() && aPlayer.fire && !f.sprinting && f.fireCooldown <= 0.0 && f.ammo > 0 && f.reloadIn <= 0.0)
                 fire(i, facing(f.yaw, f.pitch));
         }
     }
@@ -197,38 +283,109 @@ namespace shooter
         aFighter.pitch = 0.0;
         aFighter.velocity = vec3{};
         aFighter.grounded = false;
+        aFighter.crouch = 0.0;
+        aFighter.sprinting = false;
+        aFighter.aiming = false;
         aFighter.health = 100;
         aFighter.respawnIn = 0.0;
         aFighter.fireCooldown = 0.5;
+        aFighter.ammo = Magazine;
+        aFighter.reserve = MaxReserve;
+        aFighter.reloadIn = 0.0;
+        aFighter.bloom = 0.0;
+        aFighter.spread = weapon_spread(aFighter);
+        aFighter.burst = 0;
         aFighter.goal = std::nullopt;
         aFighter.enemy = std::nullopt;
+        aFighter.lastSeen = std::nullopt;
+        aFighter.path.clear();
+        aFighter.waypoint = 0u;
+        aFighter.pathTo = std::nullopt;
+        aFighter.repathIn = 0.0;
         aFighter.lastProgressAt = aFighter.feet;
         aFighter.stuckFor = 0.0;
+    }
+
+    void match::stance(fighter& aFighter, bool aCrouch, scalar aDelta)
+    {
+        auto target = aCrouch ? 1.0 : 0.0;
+        // (standing up only where there's room overhead)
+        if (!aCrouch && aFighter.crouch > 0.0)
+        {
+            auto const& feet = aFighter.feet;
+            neogames::scene::box const standing{ vec3{ feet.x - Radius, feet.y + 0.05, feet.z - Radius },
+                vec3{ feet.x + Radius, feet.y + Height, feet.z + Radius }, {} };
+            if (!iLevel.clear(standing))
+                target = aFighter.crouch;
+        }
+        aFighter.crouch += std::clamp(target - aFighter.crouch, -CrouchRate * aDelta, CrouchRate * aDelta);
+    }
+
+    void match::weapon(fighter& aFighter, bool aReload, scalar aDelta)
+    {
+        aFighter.bloom = std::max(aFighter.bloom - BloomRecovery * aDelta, 0.0);
+        // (spare rounds topped up at the team's own spawn points)
+        if (aFighter.reserve < MaxReserve)
+            for (auto const& p : iLevel.spawn_points(aFighter.team))
+                if (std::hypot(p.position.x - aFighter.feet.x, p.position.z - aFighter.feet.z) < ResupplyDistance)
+                {
+                    aFighter.reserve = MaxReserve;
+                    break;
+                }
+        if (aFighter.reloadIn > 0.0)
+        {
+            aFighter.reloadIn -= aDelta;
+            if (aFighter.reloadIn <= 0.0)
+            {
+                aFighter.reloadIn = 0.0;
+                auto const rounds = std::min(Magazine - aFighter.ammo, aFighter.reserve);
+                aFighter.ammo += rounds;
+                aFighter.reserve -= rounds;
+            }
+        }
+        // (a reload when asked for, or when the magazine is empty)
+        else if ((aReload || aFighter.ammo == 0) && aFighter.ammo < Magazine && aFighter.reserve > 0)
+            aFighter.reloadIn = ReloadTime;
+        aFighter.spread = weapon_spread(aFighter);
     }
 
     void match::move(fighter& aFighter, vec3 const& aWish, bool aJump, scalar aSpeed, scalar aDelta)
     {
         auto& v = aFighter.velocity;
         vec3 const target{ aWish.x * aSpeed, 0.0, aWish.z * aSpeed };
+        bool const wasGrounded = aFighter.grounded;
         if (aFighter.grounded)
         {
-            v.x = target.x;
-            v.z = target.z;
+            // (getting up to speed, and stopping, take a moment)
+            auto const traction = std::min(GroundTraction * aDelta, 1.0);
+            v.x += (target.x - v.x) * traction;
+            v.z += (target.z - v.z) * traction;
             if (aJump)
                 v.y = JumpSpeed;
         }
         else
         {
-            // (some control in the air)
-            auto const control = std::min(2.0 * aDelta, 1.0);
+            // (a little control in the air)
+            auto const control = std::min(AirControl * aDelta, 1.0);
             v.x += (target.x - v.x) * control;
             v.z += (target.z - v.z) * control;
         }
         v.y -= Gravity * aDelta;
+        auto const impact = -v.y;
         bool grounded = false;
         auto const from = aFighter.feet;
-        aFighter.feet = iLevel.move(aFighter.feet, v * aDelta, Radius, Height, StepHeight, grounded);
+        aFighter.feet = iLevel.move(aFighter.feet, v * aDelta, Radius, aFighter.height(), StepHeight, grounded);
         aFighter.grounded = grounded;
+        // (a hard landing hurts)
+        if (grounded && !wasGrounded && aFighter.alive() && impact > SafeFallSpeed)
+        {
+            auto const index = static_cast<std::size_t>(&aFighter - iFighters.data());
+            aFighter.health -= static_cast<int>(std::round((impact - SafeFallSpeed) * FallDamage));
+            if (iHasPlayer && index == 0u)
+                ++iPlayerHurt;
+            if (aFighter.health <= 0)
+                killed(index, index);
+        }
         // (fighters don't overlap: pushed out of any living one it's in (its feet and head within the other's), through the level,
         // which still blocks it)
         for (auto const& other : iFighters)
@@ -245,7 +402,7 @@ namespace shooter
             else
                 apart = apart / distance;
             bool pushedGrounded = false;
-            aFighter.feet = iLevel.move(aFighter.feet, apart * (2.0 * Radius - distance), Radius, Height, StepHeight, pushedGrounded);
+            aFighter.feet = iLevel.move(aFighter.feet, apart * (2.0 * Radius - distance), Radius, aFighter.height(), StepHeight, pushedGrounded);
         }
         if (grounded && v.y < 0.0)
             v.y = 0.0;
@@ -256,18 +413,65 @@ namespace shooter
             spawn(aFighter);
     }
 
+    vec3 match::steer(fighter& aBot, vec3 const& aDestination)
+    {
+        // (a way planned again when the destination moves, the way runs out, or every couple of seconds (things move); with no way
+        // known (e.g. off the floor, on the tower), straight there)
+        if (!aBot.pathTo || across(*aBot.pathTo - aDestination) > 1.5 || aBot.repathIn <= 0.0 || aBot.waypoint >= aBot.path.size())
+        {
+            aBot.pathTo = aDestination;
+            aBot.repathIn = 1.5 + std::uniform_real_distribution<scalar>{ 0.0, 1.0 }(iRandom);
+            aBot.path.clear();
+            aBot.waypoint = 0u;
+            if (auto way = iNavigation.path(aBot.feet, aDestination))
+                aBot.path = std::move(*way);
+            if (aBot.path.empty())
+                aBot.path.push_back(aDestination);
+        }
+        // (on to the next point of the way once this one's reached, or the one after can be walked to straight)
+        while (aBot.waypoint + 1u < aBot.path.size() &&
+            (across(aBot.path[aBot.waypoint] - aBot.feet) < 0.7 || iNavigation.direct(aBot.feet, aBot.path[aBot.waypoint + 1u])))
+            ++aBot.waypoint;
+        auto const to = aBot.path[aBot.waypoint] - aBot.feet;
+        auto const distance = across(to);
+        return distance > 1e-6 ? vec3{ to.x / distance, 0.0, to.z / distance } : vec3{};
+    }
+
+    vec3 match::clear_way(fighter const& aBot, vec3 const& aDirection) const
+    {
+        // (on the floor (the navigation's): the way ahead (0.7 m) looked at, and if it's blocked, turned aside, either way, a little
+        // then more; off the floor (e.g. on the tower), as it is)
+        auto const length = across(aDirection);
+        if (length < 1e-6 || aBot.feet.y > iFloor + StepHeight)
+            return aDirection;
+        vec3 const along{ aDirection.x / length, 0.0, aDirection.z / length };
+        auto const open = [&](vec3 const& aWay) { return iNavigation.walkable(aBot.feet + aWay * 0.7); };
+        if (open(along))
+            return aDirection;
+        for (scalar turn : { 0.6, -0.6, 1.2, -1.2, 1.8, -1.8 })
+        {
+            vec3 const turned{ along.x * std::cos(turn) + along.z * std::sin(turn), 0.0, -along.x * std::sin(turn) + along.z * std::cos(turn) };
+            if (open(turned))
+                return turned * length;
+        }
+        return vec3{};
+    }
+
     void match::think(std::size_t aBot, scalar aDelta)
     {
         auto& bot = iFighters[aBot];
         if (!bot.alive())
         {
+            // (the body falls where it is)
+            move(bot, vec3{}, false, 0.0, aDelta);
             bot.respawnIn -= aDelta;
             if (bot.respawnIn <= 0.0)
                 spawn(bot);
             return;
         }
         std::uniform_real_distribution<scalar> unit{ 0.0, 1.0 };
-        // (what it sees: the nearest enemy in sight, looked for a few times a second)
+        bot.repathIn -= aDelta;
+        // (what it sees: the nearest enemy in sight, looked for a few times a second; an enemy it loses sight of, it remembers where)
         bot.thinkIn -= aDelta;
         if (bot.thinkIn <= 0.0)
         {
@@ -288,6 +492,8 @@ namespace shooter
             }
             if (nearest != bot.enemy)
                 bot.reaction = 0.35 + unit(iRandom) * 0.35;
+            if (bot.enemy && !nearest && iFighters[*bot.enemy].alive())
+                bot.lastSeen = iFighters[*bot.enemy].feet;
             bot.enemy = nearest;
             if (unit(iRandom) < 0.15)
                 bot.strafe = -bot.strafe;
@@ -295,60 +501,116 @@ namespace shooter
         bot.reaction = std::max(bot.reaction - aDelta, 0.0);
         if (bot.enemy && !iFighters[*bot.enemy].alive())
             bot.enemy = std::nullopt;
+        // (out of rounds altogether: it breaks off, back to its base for more)
+        bool const resupply = bot.reserve == 0 && bot.ammo < Magazine / 3;
+        if (resupply && bot.ammo == 0)
+        {
+            bot.enemy = std::nullopt;
+            bot.lastSeen = std::nullopt;
+        }
         vec3 wish{};
         bool jump = false;
+        bool crouch = false;
+        bot.sprinting = false;
+        bot.aiming = false;
         if (bot.enemy)
         {
-            // fight: face the enemy, strafe, close in (or back off), fire when on target
+            // fight: face the enemy, strafe (the other way if a wall is that way), close in (round cover, if it's far) or back off,
+            // fire bursts when on target (crouched and aiming down the sights further away)
             auto const& enemy = iFighters[*bot.enemy];
-            auto const toTarget = (enemy.eye() - vec3{ 0.0, 0.35, 0.0 }) - bot.eye();
+            bot.lastSeen = std::nullopt;
+            // (at the body's centre)
+            auto const toTarget = (enemy.eye() - vec3{ 0.0, 0.45, 0.0 }) - bot.eye();
             auto const flat = std::hypot(toTarget.x, toTarget.z);
             auto const wantedYaw = std::atan2(-toTarget.x, -toTarget.z);
             auto const wantedPitch = std::atan2(toTarget.y, flat);
             bot.yaw = turn_towards(bot.yaw, wantedYaw, 4.0 * aDelta);
             bot.pitch = turn_towards(bot.pitch, wantedPitch, 3.0 * aDelta);
+            crouch = flat > 14.0 && bot.reloadIn <= 0.0;
+            bot.aiming = flat > 10.0 && bot.reloadIn <= 0.0;
             auto const forward = facing(bot.yaw);
             vec3 const right{ -forward.z, 0.0, forward.x };
+            if (across(clear_way(bot, right * bot.strafe) - right * bot.strafe) > 1e-6)
+                bot.strafe = -bot.strafe;
             wish = right * bot.strafe;
             if (flat > 18.0)
-                wish += forward;
-            else if (flat < 6.0)
+                wish += steer(bot, enemy.feet);
+            else if (flat < 6.0 || bot.reloadIn > 0.0)
                 wish -= forward;
             auto const error = std::abs(wrap_angle(wantedYaw - bot.yaw)) + std::abs(wantedPitch - bot.pitch);
-            if (bot.reaction <= 0.0 && error < 0.12 && bot.fireCooldown <= 0.0)
+            if (bot.reaction <= 0.0 && error < 0.12 && bot.fireCooldown <= 0.0 && bot.ammo > 0 && bot.reloadIn <= 0.0)
             {
-                // (less accurate further away)
-                std::normal_distribution<scalar> jitter{ 0.0, 0.02 + flat * 0.0012 };
+                if (bot.burst <= 0)
+                    bot.burst = flat < 8.0 ? std::uniform_int_distribution<int>{ 5, 9 }(iRandom) : std::uniform_int_distribution<int>{ 3, 5 }(iRandom);
+                // (its aim is less sure further away)
+                std::normal_distribution<scalar> jitter{ 0.0, 0.01 + flat * 0.0008 };
                 auto const direction = facing(bot.yaw, bot.pitch) + vec3{ jitter(iRandom), jitter(iRandom), jitter(iRandom) };
                 fire(aBot, direction.normalized());
-                bot.fireCooldown += 0.1;
+                // (a pause between bursts to bring the aim back down)
+                if (--bot.burst <= 0)
+                    bot.fireCooldown = 0.25 + unit(iRandom) * 0.3;
             }
         }
         else
         {
-            // roam: towards a goal (an enemy spawn point, or somewhere near any spawn point); another when it's reached
-            if (!bot.goal || std::hypot(bot.goal->x - bot.feet.x, bot.goal->z - bot.feet.z) < 2.5)
+            // roam: along a way to a goal (an enemy spawn point, or somewhere near any spawn point; its own base when out of rounds;
+            // where it last saw an enemy, if it lost sight of one); another goal when it's reached (or as near as it can get)
+            std::optional<vec3> destination;
+            bool hunting = false;
+            if (resupply)
             {
-                auto const all = iLevel.spawn_points();
-                auto const enemySpawns = iLevel.spawn_points(bot.team == "red" ? "blue" : "red");
-                if (unit(iRandom) < 0.5 && !enemySpawns.empty())
-                    bot.goal = enemySpawns[std::uniform_int_distribution<std::size_t>{ 0u, enemySpawns.size() - 1u }(iRandom)].position;
-                else if (!all.empty())
+                std::optional<vec3> nearest;
+                for (auto const& p : iLevel.spawn_points(bot.team))
+                    if (!nearest || (p.position - bot.feet).magnitude() < (*nearest - bot.feet).magnitude())
+                        nearest = p.position;
+                if (nearest)
+                    bot.goal = nearest;
+                destination = bot.goal;
+            }
+            else if (bot.lastSeen)
+            {
+                // (no one there: it gives up)
+                if (across(*bot.lastSeen - bot.feet) < 1.5)
+                    bot.lastSeen = std::nullopt;
+                else
                 {
-                    auto const& base = all[std::uniform_int_distribution<std::size_t>{ 0u, all.size() - 1u }(iRandom)].position;
-                    std::uniform_real_distribution<scalar> offset{ -14.0, 14.0 };
-                    bot.goal = base + vec3{ offset(iRandom), 0.0, offset(iRandom) };
+                    destination = bot.lastSeen;
+                    hunting = true;
                 }
             }
-            if (bot.goal)
+            if (!destination)
             {
-                auto const toGoal = *bot.goal - bot.feet;
-                bot.yaw = turn_towards(bot.yaw, std::atan2(-toGoal.x, -toGoal.z), 3.0 * aDelta);
+                bool const reached = bot.goal && (across(*bot.goal - bot.feet) < 2.5 ||
+                    (bot.pathTo && across(*bot.pathTo - *bot.goal) < 1e-6 && bot.waypoint + 1u >= bot.path.size() && !bot.path.empty() &&
+                        across(bot.path.back() - bot.feet) < 1.0));
+                if (!bot.goal || reached)
+                {
+                    auto const all = iLevel.spawn_points();
+                    auto const enemySpawns = iLevel.spawn_points(bot.team == "red" ? "blue" : "red");
+                    if (unit(iRandom) < 0.5 && !enemySpawns.empty())
+                        bot.goal = enemySpawns[std::uniform_int_distribution<std::size_t>{ 0u, enemySpawns.size() - 1u }(iRandom)].position;
+                    else if (!all.empty())
+                    {
+                        auto const& base = all[std::uniform_int_distribution<std::size_t>{ 0u, all.size() - 1u }(iRandom)].position;
+                        std::uniform_real_distribution<scalar> offset{ -14.0, 14.0 };
+                        bot.goal = base + vec3{ offset(iRandom), 0.0, offset(iRandom) };
+                    }
+                }
+                destination = bot.goal;
+            }
+            if (destination)
+            {
+                wish = steer(bot, *destination);
+                if (across(wish) > 1e-6)
+                    bot.yaw = turn_towards(bot.yaw, std::atan2(-wish.x, -wish.z), 3.0 * aDelta);
                 bot.pitch = turn_towards(bot.pitch, 0.0, 2.0 * aDelta);
-                wish = facing(bot.yaw);
+                // (sprinting while the destination is far, but not while turning, nor hunting (it goes carefully))
+                bot.sprinting = !hunting && across(*destination - bot.feet) > 12.0 && across(wish) > 1e-6 &&
+                    std::abs(wrap_angle(std::atan2(-wish.x, -wish.z) - bot.yaw)) < 0.3;
             }
         }
-        // (stuck: jump, and another goal)
+        wish = clear_way(bot, wish);
+        // (stuck even so: jump, the other way, another goal, a new way)
         bot.stuckFor += aDelta;
         if ((bot.feet - bot.lastProgressAt).magnitude() > 0.75)
         {
@@ -359,34 +621,92 @@ namespace shooter
         {
             jump = true;
             bot.goal = std::nullopt;
+            bot.lastSeen = std::nullopt;
+            bot.repathIn = 0.0;
             bot.strafe = -bot.strafe;
             bot.stuckFor = 0.0;
         }
         if (wish.magnitude() > 0.0)
             wish = wish.normalized();
-        move(bot, wish, jump, BotSpeed, aDelta);
+        stance(bot, crouch, aDelta);
+        // (topping up the magazine when there's no one to fight, or when it's empty)
+        weapon(bot, !bot.enemy && bot.ammo < Magazine / 2, aDelta);
+        auto const speed = bot.sprinting ? SprintSpeed : bot.aiming ? AimSpeed : WalkSpeed;
+        move(bot, wish, jump, speed + (CrouchSpeed - speed) * bot.crouch, aDelta);
     }
 
     void match::fire(std::size_t aShooter, vec3 const& aDirection)
     {
         auto& shooter = iFighters[aShooter];
-        shooter.fireCooldown = shooter.bot ? 0.16 : 0.11;
+        shooter.fireCooldown = FireInterval;
+        --shooter.ammo;
+        // (the round goes within the weapon's spread of where it's aimed)
+        std::normal_distribution<scalar> scatter{ 0.0, weapon_spread(shooter) };
+        auto const direction = (aDirection + vec3{ scatter(iRandom), scatter(iRandom), scatter(iRandom) }).normalized();
+        shooter.bloom = std::min(shooter.bloom + BloomPerShot * (shooter.aiming ? 0.5 : 1.0), MaxBloom);
+        // (recoil: the aim kicks up, and a little to one side)
+        auto const steadiness = (1.0 - 0.4 * shooter.crouch) * (shooter.aiming ? 0.7 : 1.0);
+        auto const kickPitch = std::uniform_real_distribution<scalar>{ 0.007, 0.011 }(iRandom) * steadiness;
+        auto const kickYaw = std::uniform_real_distribution<scalar>{ -0.004, 0.004 }(iRandom) * steadiness;
+        shooter.pitch = std::clamp(shooter.pitch + kickPitch, -1.45, 1.45);
+        shooter.yaw += kickYaw;
+        if (iHasPlayer && aShooter == 0u)
+        {
+            iPlayerKickPitch += kickPitch;
+            iPlayerKickYaw += kickYaw;
+        }
         auto const origin = shooter.eye();
-        auto const levelHit = iLevel.raycast(origin, aDirection, WeaponRange);
+        auto const levelHit = iLevel.raycast(origin, direction, WeaponRange);
         auto const maxDistance = levelHit ? levelHit->distance : WeaponRange;
-        bool head = false;
-        auto const fighterHit = hit_fighter(origin, aDirection, maxDistance, aShooter, head);
+        scalar height = 0.0;
+        auto fighterHit = hit_fighter(origin, direction, maxDistance, aShooter, height);
+        if (fighterHit)
+        {
+            // (the head is narrower than the shoulders: a round at head height that passes it to one side misses, going on)
+            auto const& target = iFighters[fighterHit->second];
+            scalar lateral = 0.0;
+            if (auto const across = std::hypot(direction.x, direction.z); across > 1e-6)
+                lateral = std::abs((target.feet.x - origin.x) * direction.z - (target.feet.z - origin.z) * direction.x) / across;
+            if (height > HeadFrom && lateral > HeadRadius)
+                fighterHit = std::nullopt;
+        }
         auto const distance = fighterHit ? fighterHit->first : maxDistance;
-        // (drawn from the gun)
-        auto const forward = facing(shooter.yaw);
-        vec3 const right{ -forward.z, 0.0, forward.x };
-        iTracers.push_back(tracer{ origin + right * 0.18 - vec3{ 0.0, 0.25, 0.0 } + aDirection * 0.5, origin + aDirection * distance, shooter.team, 0.07 });
+        // (a tracer every third round, flying from the muzzle)
+        if (shooter.ammo % 3 == 0)
+        {
+            auto const forward = facing(shooter.yaw);
+            vec3 const right{ -forward.z, 0.0, forward.x };
+            auto const from = origin + right * 0.12 - vec3{ 0.0, 0.12, 0.0 } + direction * 1.0;
+            auto const flight = (origin + direction * distance - from).magnitude() / TracerSpeed;
+            iTracers.push_back(tracer{ from, origin + direction * distance, shooter.team, flight, flight });
+        }
+        // (where it struck: dust and a hole in the level, or a fighter)
+        if (fighterHit || levelHit)
+        {
+            iImpacts.push_back(impact{ origin + direction * distance, fighterHit ? -direction : levelHit->normal, fighterHit.has_value(), ImpactTime });
+            ++iImpactCount;
+            if (iImpacts.size() > 64u)
+                iImpacts.pop_front();
+        }
         if (!fighterHit)
             return;
         auto& victim = iFighters[fighterHit->second];
-        victim.health -= head ? HeadDamage : BodyDamage;
+        bool const head = height > HeadFrom;
+        auto const damage = head ? HeadDamage : height < LegsBelow ? LegDamage : BodyDamage;
+        auto const falloff = std::clamp(1.0 - (distance - FullDamageRange) / (100.0 - FullDamageRange) * 0.3, 0.7, 1.0);
+        victim.health -= static_cast<int>(std::round(damage * falloff));
+        // (being hit throws the aim)
+        std::uniform_real_distribution<scalar> flinch{ -0.02, 0.02 };
+        auto const flinchYaw = flinch(iRandom);
+        auto const flinchPitch = std::abs(flinch(iRandom)) + 0.005;
+        victim.yaw += flinchYaw;
+        victim.pitch = std::clamp(victim.pitch + flinchPitch, -1.45, 1.45);
         if (iHasPlayer && fighterHit->second == 0u)
+        {
             ++iPlayerHurt;
+            iPlayerKickYaw += flinchYaw;
+            iPlayerKickPitch += flinchPitch;
+        }
         if (iHasPlayer && aShooter == 0u)
             ++iPlayerHits;
         if (victim.bot && !victim.enemy)
@@ -396,7 +716,7 @@ namespace shooter
             victim.reaction = 0.4;
         }
         if (victim.health <= 0)
-            killed(fighterHit->second, aShooter);
+            killed(fighterHit->second, aShooter, head);
     }
 
     bool match::can_see(fighter const& aFrom, fighter const& aTo) const
@@ -406,7 +726,7 @@ namespace shooter
         return distance < 1e-6 || !iLevel.raycast(aFrom.eye(), toTarget, distance).has_value();
     }
 
-    std::optional<std::pair<scalar, std::size_t>> match::hit_fighter(vec3 const& aOrigin, vec3 const& aDirection, scalar aMaxDistance, std::size_t aExcept, bool& aHead) const
+    std::optional<std::pair<scalar, std::size_t>> match::hit_fighter(vec3 const& aOrigin, vec3 const& aDirection, scalar aMaxDistance, std::size_t aExcept, scalar& aHeight) const
     {
         std::optional<std::pair<scalar, std::size_t>> nearest;
         auto const& shooter = iFighters[aExcept];
@@ -417,7 +737,7 @@ namespace shooter
             if (i == aExcept || !f.alive() || f.team == shooter.team)
                 continue;
             vec3 const min{ f.feet.x - Radius, f.feet.y, f.feet.z - Radius };
-            vec3 const max{ f.feet.x + Radius, f.feet.y + Height, f.feet.z + Radius };
+            vec3 const max{ f.feet.x + Radius, f.feet.y + f.height(), f.feet.z + Radius };
             scalar tNear = 0.0;
             scalar tFar = aMaxDistance;
             bool missed = false;
@@ -439,21 +759,28 @@ namespace shooter
             if (missed || (nearest && tNear >= nearest->first))
                 continue;
             nearest.emplace(tNear, i);
-            aHead = (aOrigin + aDirection * tNear).y > f.feet.y + 1.38;
+            aHeight = ((aOrigin + aDirection * tNear).y - f.feet.y) / f.height();
         }
         return nearest;
     }
 
-    void match::killed(std::size_t aVictim, std::size_t aKiller)
+    void match::killed(std::size_t aVictim, std::size_t aKiller, bool aHeadshot)
     {
         auto& victim = iFighters[aVictim];
         auto& killer = iFighters[aKiller];
         victim.respawnIn = RespawnDelay;
         victim.health = 0;
+        victim.reloadIn = 0.0;
         ++victim.deaths;
-        ++killer.kills;
-        (killer.team == "red" ? iRedScore : iBlueScore) += 1;
-        iKillFeed.emplace_back(killer.name + "  >  " + victim.name, 6.0);
+        // (a fall scores for no one)
+        if (aKiller == aVictim)
+            iKillFeed.emplace_back(victim.name + " fell", 6.0);
+        else
+        {
+            ++killer.kills;
+            (killer.team == "red" ? iRedScore : iBlueScore) += 1;
+            iKillFeed.emplace_back(killer.name + "  >  " + victim.name + (aHeadshot ? "  (headshot)" : ""), 6.0);
+        }
         if (iKillFeed.size() > 5u)
             iKillFeed.pop_front();
         if (iRedScore >= iScoreLimit || iBlueScore >= iScoreLimit)

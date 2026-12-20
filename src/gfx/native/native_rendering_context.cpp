@@ -2373,6 +2373,11 @@ namespace neogfx
                 for (auto const& entry : tModelEntries)
                     table.data()[entry.first] = matrices.range().first + entry.second;
                 tModelTableBase = table.range().first;
+                // (given back now: they're reused only once the GPU is done with them, frames later (see native_buffer::blocks_to_free);
+                // never given back, the buffers grew every pass of every frame until they were more than the GPU could address, and
+                // models were then drawn with the wrong matrices)
+                program.model_matrices().free(matrices.range());
+                program.model_table().free(table.range());
             }
         }
         if (!tMeshDrawables[aLayer].empty())

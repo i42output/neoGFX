@@ -20,6 +20,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <string>
 
 #include <neogfx/app/app.hpp>
+#include <neogfx/gfx/text/font.hpp>
 #include <neogfx/gui/window/window.hpp>
 #include <neogfx/hid/i_surface_manager.hpp>
 
@@ -52,6 +53,8 @@ int main(int argc, char* argv[])
     try
     {
         app.change_style("Dark");
+        // (the HUD's and the menus' font, as Hover Racer's)
+        (void)ng::font::load_from_file(":/shooter/resources/Audiowide-Regular.ttf");
 
         shooter::main_window window;
         shooter::arena_view arena{ window.client_layout(), find_level(argv[0]) };

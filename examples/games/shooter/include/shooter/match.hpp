@@ -29,6 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/gfx/color.hpp>
 
 #include <game_scene/level.hpp>
+#include <game_scene/navigation.hpp>
 
 namespace shooter
 {
@@ -38,20 +39,36 @@ namespace shooter
     // A team deathmatch on a level (its spawn points by team, its colliders and its game_mode's score and time limits): the
     // simulation, without drawing (the view draws it; a server will run it). Fighter 0 is the player when there is one (its
     // input is given to step()); the others are bots.
+    //
+    // Everyone carries the same automatic rifle: 30 round magazines (90 rounds spare, topped up at the team's own spawn points),
+    // a reload of a few seconds, a spread that grows when moving, in the air or firing (less crouched or aiming down the sights),
+    // recoil that kicks the aim up, damage by where a round hits (head, body, legs) falling off with range, and a flinch when hit.
+    // Movement has momentum (it takes a moment to get up to speed and to stop), real gravity, crouching, sprinting (not while
+    // firing or aiming) and damage from long falls. Bots find their way round walls (along paths across the level's floor: see
+    // neogames::scene::navigation), keep from walking into them while fighting, and hunt enemies they lose sight of where they
+    // last saw them.
     class match
     {
     public:
         static constexpr scalar Radius = 0.35;
         static constexpr scalar Height = 1.8;
+        static constexpr scalar CrouchHeight = 1.35;    // (kneeling)
         static constexpr scalar EyeHeight = 1.6;
+        static constexpr scalar CrouchEyeHeight = 1.2;
         static constexpr scalar RespawnDelay = 3.0;
+        static constexpr int Magazine = 30;
+        static constexpr int MaxReserve = 90;
+        static constexpr scalar ReloadTime = 2.4;
     public:
         struct input
         {
             vec3 wish;              // the direction to move in (world, horizontal; zero to stand)
-            bool run = false;
+            bool run = false;       // sprint (forwards only; not while crouched, aiming or firing)
             bool jump = false;
+            bool crouch = false;
+            bool aim = false;       // down the sights
             bool fire = false;
+            bool reload = false;
             scalar yaw = 0.0;       // radians about +y; 0 faces -z
             scalar pitch = 0.0;     // radians up
         };
@@ -66,20 +83,35 @@ namespace shooter
             scalar pitch = 0.0;
             int health = 100;
             bool grounded = false;
+            scalar crouch = 0.0;    // 0 standing .. 1 crouched
+            bool sprinting = false;
+            bool aiming = false;
             scalar respawnIn = 0.0; // seconds (dead while positive)
             scalar fireCooldown = 0.0;
+            int ammo = Magazine;    // in the magazine
+            int reserve = MaxReserve;
+            scalar reloadIn = 0.0;  // seconds (reloading while positive)
+            scalar bloom = 0.0;     // radians: spread added by firing, recovering when not
+            scalar spread = 0.0;    // radians: the weapon's spread now (for the view's crosshair)
             int kills = 0;
             int deaths = 0;
             // (bots)
             std::optional<vec3> goal;
             std::optional<std::size_t> enemy;
+            std::optional<vec3> lastSeen;   // where it last saw an enemy it has lost sight of (it goes there)
+            std::vector<vec3> path;         // the way it's following (see steer), and how far along it is
+            std::size_t waypoint = 0u;
+            std::optional<vec3> pathTo;     // (where the way leads)
+            scalar repathIn = 0.0;
             scalar thinkIn = 0.0;
             scalar reaction = 0.0;  // before firing at an enemy just seen
             scalar strafe = 1.0;
+            int burst = 0;          // rounds left in the burst being fired
             vec3 lastProgressAt;
             scalar stuckFor = 0.0;
             bool alive() const { return respawnIn <= 0.0; }
-            vec3 eye() const { return feet + vec3{ 0.0, EyeHeight, 0.0 }; }
+            scalar height() const { return Height - crouch * (Height - CrouchHeight); }
+            vec3 eye() const { return feet + vec3{ 0.0, EyeHeight - crouch * (EyeHeight - CrouchEyeHeight), 0.0 }; }
         };
         struct tracer
         {
@@ -87,17 +119,35 @@ namespace shooter
             vec3 to;
             std::string team;
             scalar ttl;
+            scalar life;            // (its ttl when fired: it flies from 'from' to 'to' at TracerSpeed)
         };
+        // where a round struck: the level (leaving a hole) or a fighter
+        struct impact
+        {
+            vec3 point;
+            vec3 normal;
+            bool flesh;
+            scalar ttl;
+        };
+        static constexpr scalar TracerSpeed = 850.0;    // m/s
+        static constexpr scalar ImpactTime = 0.6;       // seconds an impact's dust (or blood) lingers
     public:
         match(neogames::scene::level const& aLevel, bool aPlayer, int aRedBots, int aBlueBots, std::uint32_t aSeed = 2026u);
     public:
         void new_match();
+        // fighter 0 the player's (its input given to step()) or another red bot (e.g. for a demo behind a menu); n.b. for a match
+        // made with a player
+        void set_player(bool aPlayer);
+        bool has_player() const { return iHasPlayer; }
         // advance by aDelta seconds; aPlayer: the player's input (if there is a player and it's alive)
         void step(scalar aDelta);
         void step(scalar aDelta, input const& aPlayer);
     public:
         std::vector<fighter> const& fighters() const { return iFighters; }
         std::deque<tracer> const& tracers() const { return iTracers; }
+        // the impacts still lingering (oldest first) and how many there have ever been (so a view can tell which are new)
+        std::deque<impact> const& impacts() const { return iImpacts; }
+        std::uint64_t impact_count() const { return iImpactCount; }
         std::deque<std::pair<std::string, scalar>> const& kill_feed() const { return iKillFeed; }
         int score(std::string const& aTeam) const { return aTeam == "red" ? iRedScore : iBlueScore; }
         int score_limit() const { return iScoreLimit; }
@@ -108,22 +158,37 @@ namespace shooter
         // the player's hits on others and hits it has taken since the last step (for the view's hit marker and damage flash)
         int player_hits() const { return iPlayerHits; }
         int player_hurt() const { return iPlayerHurt; }
+        // how far the player's aim was thrown (radians: recoil and flinching) since the last step (the view adds it to its aim)
+        scalar player_kick_yaw() const { return iPlayerKickYaw; }
+        scalar player_kick_pitch() const { return iPlayerKickPitch; }
         int matches_played() const { return iMatchesPlayed; }
         static vec3 facing(scalar aYaw, scalar aPitch = 0.0);
     private:
         void spawn(fighter& aFighter);
+        void stance(fighter& aFighter, bool aCrouch, scalar aDelta);
+        void weapon(fighter& aFighter, bool aReload, scalar aDelta);
         void move(fighter& aFighter, vec3 const& aWish, bool aJump, scalar aSpeed, scalar aDelta);
         void think(std::size_t aBot, scalar aDelta);
+        // (bots) which way to go (horizontal, unit length) to get to a destination round what's in the way (by the level's
+        // navigation: a path, planned again every couple of seconds or when the destination moves)
+        vec3 steer(fighter& aBot, vec3 const& aDestination);
+        // (bots) a direction (any length) turned aside from a wall just ahead, if need be (zero if there's no way on)
+        vec3 clear_way(fighter const& aBot, vec3 const& aDirection) const;
         void fire(std::size_t aShooter, vec3 const& aDirection);
         bool can_see(fighter const& aFrom, fighter const& aTo) const;
-        std::optional<std::pair<scalar, std::size_t>> hit_fighter(vec3 const& aOrigin, vec3 const& aDirection, scalar aMaxDistance, std::size_t aExcept, bool& aHead) const;
-        void killed(std::size_t aVictim, std::size_t aKiller);
+        // aHeight: how far up the fighter hit (0 its feet, 1 the top of its head)
+        std::optional<std::pair<scalar, std::size_t>> hit_fighter(vec3 const& aOrigin, vec3 const& aDirection, scalar aMaxDistance, std::size_t aExcept, scalar& aHeight) const;
+        void killed(std::size_t aVictim, std::size_t aKiller, bool aHeadshot = false);
         void end(std::string const& aWinner);
     private:
         neogames::scene::level const& iLevel;
+        scalar iFloor;                              // (the floor's height: the lowest spawn point's)
+        neogames::scene::navigation iNavigation;    // (the ways across its floor, for the bots)
         bool iHasPlayer;
         std::vector<fighter> iFighters;
         std::deque<tracer> iTracers;
+        std::deque<impact> iImpacts;
+        std::uint64_t iImpactCount = 0u;
         std::deque<std::pair<std::string, scalar>> iKillFeed;
         int iRedScore = 0;
         int iBlueScore = 0;
@@ -134,6 +199,8 @@ namespace shooter
         std::string iWinner;
         int iPlayerHits = 0;
         int iPlayerHurt = 0;
+        scalar iPlayerKickYaw = 0.0;
+        scalar iPlayerKickPitch = 0.0;
         int iMatchesPlayed = 0;
         std::mt19937 iRandom;
     };

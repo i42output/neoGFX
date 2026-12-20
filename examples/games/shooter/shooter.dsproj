@@ -8,6 +8,7 @@
             code: [
                 "include/shooter/arena_view.hpp"
                 "include/shooter/match.hpp"
+                "include/shooter/soldier.hpp"
             ]
         }
         {
@@ -16,6 +17,7 @@
                 "src/arena_view.cpp"
                 "src/main.cpp"
                 "src/match.cpp"
+                "src/soldier.cpp"
             ]
         }
     ]

@@ -3,7 +3,8 @@
 add_executable(shooter
     src/arena_view.cpp
     src/main.cpp
-    src/match.cpp)
+    src/match.cpp
+    src/soldier.cpp)
 neogfx_gui_executable(shooter)
 # (its app and window: as designed in Design Studio)
 neogfx_add_resources(shooter src/shooter.nrc)
