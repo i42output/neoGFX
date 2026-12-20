@@ -889,6 +889,13 @@ namespace neogfx::DesignStudio
             vec3 right;                 ///< (free: the camera's right and up (world))
             vec3 up;
         };
+        // (a directional light moved: what it was turned to keep pointing at (see aim_light))
+        struct light_aim
+        {
+            node_index node;
+            scene_graph::i_node::trs_transform turned;  ///< (the light as it was left: if it isn't still, this is out of date)
+            vec3 target;                                ///< (world)
+        };
         struct drag
         {
             int axis = -1;                      ///< (gizmo handle: 0 x, 1 y, 2 z (Rotate: their rings, ViewRing, FreeRotation); -1 none)
@@ -1021,6 +1028,9 @@ namespace neogfx::DesignStudio
         std::optional<node_index> parent_of(node_index aNode) const;
         bool is_self_or_descendant(node_index aNode, node_index aAncestor) const;
         std::optional<mat44> world_of(node_index aNode) const;
+        bool is_directional_light(node_index aNode) const;
+        std::optional<vec3> light_target(node_index aNode) const;
+        bool aim_light(node_index aNode, scene_graph::i_node::trs_transform& aMoved);
         node_index new_node_parent() const;
         void attach_root(node_index aNode);
         node_index copy_node(node_index aNode, node_index aParent);
@@ -1135,6 +1145,7 @@ namespace neogfx::DesignStudio
         std::optional<node_index> iSelection;   ///< (the selection's primary (current) node)
         std::vector<node_index> iSelected;      ///< (the selection: its nodes, iSelection's included (several: selected in the hierarchy))
         std::optional<drag> iDrag;
+        std::optional<light_aim> iLightAim;
         tool iTool = tool::Move;
         std::function<void(tool)> iChooseTool;
         scalar iGrid = 1.0;

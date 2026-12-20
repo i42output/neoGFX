@@ -995,6 +995,9 @@ namespace neogfx::DesignStudio
         // (n.b. the nodes whose ancestors are selected move with them)
         auto const roots = selection_roots();
         auto const is_root = [&](node_index aNode) { return std::find(roots.begin(), roots.end(), aNode) != roots.end(); };
+        // (a directional light (e.g. the sun) moved on its own is turned to keep shining at the same place)
+        if (iTool == tool::Move && is_root(*iSelection) && roots.size() == 1u)
+            aim_light(*iSelection, trs);
         if (is_root(*iSelection))
             iModel->node(*iSelection).set_trs(trs);
         if (others)
@@ -1024,6 +1027,59 @@ namespace neogfx::DesignStudio
         iDrag = std::nullopt;
         if (changed)
             end_change(false);
+    }
+
+    bool scene_editor::is_directional_light(node_index aNode) const
+    {
+        auto const& node = iModel->node(aNode);
+        return node.has_light() && node.light() < iModel->light_count() &&
+            iModel->light(node.light()).type() == scene_graph::light_type::Directional;
+    }
+
+    // (where a light that shines along its -z shines on the ground (world), if it does)
+    std::optional<vec3> scene_editor::light_target(node_index aNode) const
+    {
+        auto const world = world_of(aNode);
+        if (!world)
+            return {};
+        auto const position = scene_editing::translation_of(*world);
+        auto const facing = scene_editing::transform_direction(*world, vec3{ 0.0, 0.0, -1.0 }).normalized();
+        if (facing.y >= -1e-3 || position.y <= 0.0)
+            return {};
+        return position + facing * (position.y / -facing.y);
+    }
+
+    // a directional light about to be moved (aMoved: its new transformation): turned to keep shining at the same place on the ground, as
+    // where such a light is makes no difference to the scene, only which way it faces; false if not turned (it isn't such a light, or 
+    // doesn't shine on the ground)
+    bool scene_editor::aim_light(node_index aNode, scene_graph::i_node::trs_transform& aMoved)
+    {
+        if (!is_directional_light(aNode))
+            return false;
+        // (while it is moved again and again (dragged, or its position typed) the place is the one it began with, even if it has since been 
+        // somewhere it can't be told from, e.g. on the ground)
+        auto const before = scene_editing::node_trs(iModel->node(aNode));
+        bool const again = iLightAim && iLightAim->node == aNode && iLightAim->turned.translation == before.translation && 
+            iLightAim->turned.rotation == before.rotation;
+        auto const target = again ? iLightAim->target : light_target(aNode);
+        if (!target)
+            return false;
+        auto const parent = parent_of(aNode);
+        auto const parentWorld = parent ? world_of(*parent) : std::nullopt;
+        auto const inverseParent = parentWorld ? scene_editing::inverse(*parentWorld) : std::nullopt;
+        auto const towards = (inverseParent ? scene_editing::transform_point(*inverseParent, *target) : *target) - aMoved.translation;
+        if (towards.magnitude() > 1e-6)
+        {
+            auto const facing = towards.normalized();
+            auto euler = scene_editing::to_euler(before.rotation);
+            euler.x = std::asin(std::clamp(facing.y, -1.0, 1.0));
+            // (straight down (or up): its yaw as it was)
+            if (std::abs(facing.x) > 1e-6 || std::abs(facing.z) > 1e-6)
+                euler.y = std::atan2(-facing.x, -facing.z);
+            aMoved.rotation = scene_editing::from_euler(euler);
+        }
+        iLightAim = light_aim{ aNode, aMoved, *target };
+        return true;
     }
 
     // (a drag's starts: the primary's transformation, and the selection's (local and world positions))
@@ -1241,10 +1297,9 @@ namespace neogfx::DesignStudio
             aGc.draw_circle(to_gc(*at), selected ? 7.0_dip : 5.0_dip, pen{ selected ? selectionColor : markerColor, 2.0 }, brush{ markerColor.with_alpha(0.5) });
             // (facing: -z; a directional light (e.g. the sun), shining along it: its ray down to the ground)
             auto const facing = scene_editing::transform_direction(*world[n], vec3{ 0.0, 0.0, -1.0 }).normalized();
-            bool const directional = node.has_light() && node.light() < iModel->light_count() &&
-                iModel->light(node.light()).type() == scene_graph::light_type::Directional;
-            auto const reach = directional ? (facing.y < -1e-3 && position.y > 0.0 ? position.y / -facing.y : 10.0) : 0.8;
-            world_line(position, position + facing * reach, pen{ selected ? selectionColor : markerColor, directional ? 1.5 : 2.0 });
+            bool const directional = is_directional_light(n);
+            auto const target = directional ? light_target(n) : std::nullopt;
+            world_line(position, target ? *target : position + facing * (directional ? 10.0 : 0.8), pen{ selected ? selectionColor : markerColor, directional ? 1.5 : 2.0 });
             if (auto monsters = game::find_scene_component(node, "monster_spawn"))
             {
                 // (its radius on the ground)

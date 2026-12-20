@@ -295,7 +295,7 @@ namespace neogfx::DesignStudio
         iCollapseAll{ "Collapse All"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/collapse_all.svg" },
         iExpandAll{ "Expand All"_t, ":/neogfx/DesignStudio/default_nel/resources/scene_editor/expand_all.svg" }
     {
-        set_minimum_size(size{ 640.0_dip, 400.0_dip });
+        set_minimum_size(size{ 320.0_dip, 320.0_dip });
         title_bar().set_icon(aElement.library().element_icon(aElement.type()));
         create_status_bar<neogfx::status_bar>(neogfx::status_bar::style::DisplayMessage | neogfx::status_bar::style::DisplaySizeGrip |
             neogfx::status_bar::style::BackgroundAsWindowBorder);

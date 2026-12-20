@@ -142,8 +142,12 @@ namespace neogfx::DesignStudio
                 aMaterial.set_emissive_factor(vec3{ linear.red<scalar>(), linear.green<scalar>(), linear.blue<scalar>() });
             });
         });
+        // (n.b. a check box's Toggled comes later (queued), so also once iUpdatingInspector is over: ignored if it only shows what is so)
         iSink += iDoubleSided.Toggled([this, edit_material]()
         {
+            auto const material = selected_material();
+            if (material && iModel->material(*material).double_sided() == iDoubleSided.is_checked())
+                return;
             edit_material(4, [this](scene_graph::material& aMaterial) { aMaterial.set_double_sided(iDoubleSided.is_checked()); });
         });
         iMakeUnique.set_focus_policy(focus_policy::NoFocus);
@@ -169,7 +173,8 @@ namespace neogfx::DesignStudio
             end_change(false);
             update_hierarchy_names();
         });
-        auto transform_changed = [this]()
+        // (aMoved: its position changed)
+        auto transform_changed = [this](bool aMoved)
         {
             if (iUpdatingInspector || !iSelection)
                 return;
@@ -184,6 +189,13 @@ namespace neogfx::DesignStudio
             }
             vec3 const euler{ to_rad(iRotation[0].value()), to_rad(iRotation[1].value()), to_rad(iRotation[2].value()) };
             trs.rotation = scene_editing::from_euler(euler);
+            // (a directional light (e.g. the sun) moved on its own is turned to keep shining at the same place)
+            if (aMoved && selection_roots().size() == 1u && aim_light(*iSelection, trs))
+            {
+                auto const turned = scene_editing::to_euler(trs.rotation);
+                for (std::uint32_t a = 0u; a < 3u; ++a)
+                    iRotation[a].set_value(to_deg(a == 0u ? turned.x : a == 1u ? turned.y : turned.z), false);
+            }
             iModel->node(*iSelection).set_trs(trs);
             // the rest of the selection: the same change (moved, turned (about their own origins) and scaled by as much)
             for (auto n : selection_roots())
@@ -211,7 +223,7 @@ namespace neogfx::DesignStudio
                 for (std::uint32_t a = 0u; a < 3u; ++a)
                     if (a != aAxis && aRow[a].wheel_locked())
                         aRow[a].set_value(aRow[a].value() + step, false);
-            transform_changed();
+            transform_changed(row == 0u);
             remember_transform_boxes();
         };
         for (auto* boxes : { &iTranslation, &iRotation, &iScale })
@@ -228,10 +240,12 @@ namespace neogfx::DesignStudio
         // (the selection's "collider" game components: see game_scene::level)
         iSink += iColliderMesh.Toggled([this]()
         {
-            if (iUpdatingInspector || iSelected.empty())
+            if (iUpdatingInspector || !iSelection || iSelected.empty())
+                return;
+            bool const collider = iColliderMesh.is_checked();
+            if (game::find_scene_component(iModel->node(*iSelection), "collider").has_value() == collider)
                 return;
             begin_change();
-            bool const collider = iColliderMesh.is_checked();
             for (auto const n : iSelected)
                 iModel->node(n).set_extensions(string{ game::with_scene_component(iModel->node(n).extensions().to_std_string(), "collider", collider) });
             end_change(false);
@@ -241,10 +255,13 @@ namespace neogfx::DesignStudio
         // (the selection's models' own colliders: see game::model_component)
         iSink += iColliderModel.Toggled([this]()
         {
-            if (iUpdatingInspector || iSelected.empty())
+            if (iUpdatingInspector || !iSelection || iSelected.empty())
+                return;
+            bool const colliders = iColliderModel.is_checked();
+            auto const shown = game::find_scene_component(iModel->node(*iSelection), game::model_component);
+            if ((shown && model_has_colliders(*iSelection) && shown->boolean("colliders", true)) == colliders)
                 return;
             begin_change();
-            bool const colliders = iColliderModel.is_checked();
             for (auto const n : iSelected)
             {
                 auto const reference = game::find_scene_component(iModel->node(n), game::model_component);
