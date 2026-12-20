@@ -227,6 +227,24 @@ namespace neogfx
 
     dialog_result message_box::exec()
     {
+        // (it starts with the focus on its default button (an accepting one, e.g. Save, OK or Yes, unless it was given another), which 
+        // Return presses, rather than on whatever would take the focus first)
+        try
+        {
+            auto const defaultButton = button_box().default_button() ? *button_box().default_button() : button_box().button_with_role(button_role::Accept);
+            // (none if it has no accepting button: e.g. not a destructive one (Discard) for want of one)
+            auto const role = button_box().role_of_button(defaultButton);
+            if (button_box().default_button() || role == button_role::Accept || role == button_role::Yes)
+            {
+                auto& button = button_box().button(defaultButton);
+                button_box().set_default_button(defaultButton);
+                set_focused_widget(button, focus_reason::Other);
+            }
+        }
+        catch (dialog_button_box::button_not_found const&)
+        {
+            // (it has no buttons)
+        }
         auto result = dialog::exec();
         if (!has_response())
             set_response(button_box().button_with_role(result != dialog_result::Rejected ? button_role::Accept : button_role::Reject));

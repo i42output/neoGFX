@@ -95,6 +95,10 @@ namespace neogfx
         restoreButton{ aMenuBar.layout(), push_button_style::TitleBar },
         closeButton{ aMenuBar.layout(), push_button_style::TitleBar }
     {
+        // (title bar buttons are clicked, never given the focus (otherwise e.g. a dialog's close box would have it when the dialog opens))
+        minimizeButton.set_focus_policy(focus_policy::NoFocus);
+        restoreButton.set_focus_policy(focus_policy::NoFocus);
+        closeButton.set_focus_policy(focus_policy::NoFocus);
         // the buttons go at the end of the menu bar's row, not just after its items
         menuBar.set_size_policy(neogfx::size_policy{ size_constraint::Expanding, menuBar.size_policy().vertical_constraint() });
         set_title(aTitle);
@@ -319,6 +323,11 @@ namespace neogfx
         title_widget().set_size_policy(size_constraint::Expanding, size_constraint::Minimum);
         title_widget().set_alignment(alignment::Left | alignment::VCenter);
         title_widget().set_font_role(neogfx::font_role::Caption);
+
+        // (title bar buttons are clicked, never given the focus (otherwise e.g. a dialog's close box would have it when the dialog 
+        // opens, as the first widget that would take it))
+        for (i_widget* button : std::initializer_list<i_widget*>{ &iMinimizeButton, &iMaximizeButton, &iRestoreButton, &iCloseButton })
+            button->set_focus_policy(focus_policy::NoFocus);
 
         // a top-level window's title bar buttons are handled by the native window's non-client hit testing; a nested 
         // window has no native non-client area so its title bar buttons are ordinary button clicks

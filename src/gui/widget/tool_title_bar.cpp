@@ -53,6 +53,11 @@ namespace neogfx
         iUnpinButton.set_size_policy(neogfx::size_policy{ size_constraint::Minimum, size_constraint::Minimum });
         iCloseButton.set_size_policy(neogfx::size_policy{ size_constraint::Minimum, size_constraint::Minimum });
 
+        // (title bar buttons are clicked, never given the focus)
+        iPinButton.set_focus_policy(focus_policy::NoFocus);
+        iUnpinButton.set_focus_policy(focus_policy::NoFocus);
+        iCloseButton.set_focus_policy(focus_policy::NoFocus);
+
         iPinButton.hide();
 
         // (closing a tool (e.g. a docked pane) hides it: whatever shows it (e.g. a menu) shows it again)

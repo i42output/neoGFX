@@ -637,7 +637,9 @@ namespace neogfx::DesignStudio
             slotsMesh.emplace(*iSelection, *mesh);
             elements = iModel->mesh(*mesh).primitive_count();
         }
-        if (slotsMesh != iSlotsMesh || elements != iSlotButtons.size())
+        // (a row for all elements, then one for each)
+        std::uint32_t const rows = elements > 0u ? elements + 1u : 0u;
+        if (slotsMesh != iSlotsMesh || rows != iSlotButtons.size())
         {
             iSlotSink.clear();
             iHoveredSlot = std::nullopt;
@@ -657,7 +659,7 @@ namespace neogfx::DesignStudio
                     break;
                 }
             // (the rows: first all elements' (e AllSlots), then each element's)
-            for (std::uint32_t row = 0u; row < (elements > 0u ? elements + 1u : 0u); ++row)
+            for (std::uint32_t row = 0u; row < rows; ++row)
             {
                 std::uint32_t const e = row == 0u ? AllSlots : row - 1u;
                 auto& button = *iSlotButtons.emplace_back(std::make_unique<radio_button>(iMaterialSlots, 

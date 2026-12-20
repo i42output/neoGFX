@@ -588,6 +588,10 @@ namespace neogfx
         if (iUpdatingScrollbarVisibility)
             return;
 
+        // (constructed before there were any device metrics, e.g. as a member with no parent: the steps are still a scrollbar's default)
+        if (vertical_scrollbar().step() == 1.0 && horizontal_scrollbar().step() == 1.0)
+            init_scrollbars();
+
 #ifdef NEOGFX_DEBUG
         if (service<i_debug>().layout_item() == this)
             service<debug::logger>() << neolib::logger::severity::Debug << "widget:layout_items: update_scrollbar_visibility..."  << std::endl;
