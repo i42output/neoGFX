@@ -139,7 +139,7 @@ namespace shooter
         std::vector<soldier_rig> iRigs;             // (by fighter)
         std::optional<ct_assets> iCtAssets;         // (the CT team's model, if there is one: see add_ct_assets)
         std::vector<std::optional<ct_rig>> iCtRigs; // (by fighter: the CT team's)
-        std::vector<ct_gait> iCtGaits;              // (by fighter: the CT team's, where they are in their clips)
+        std::vector<ct_gait> iGaits;                // (by fighter: how their legs are turned; the CT team's, where they are in their clips)
         std::vector<neogfx::scene_graph::index> iDroppedCtRifles;   // (by fighter: the CT team's dropped rifles' models)
         neogfx::scene_graph::index iViewCtRifle = neogfx::scene_graph::invalid_index;
         neogfx::scene_graph::index iViewCtArms = neogfx::scene_graph::invalid_index;

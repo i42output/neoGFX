@@ -545,37 +545,60 @@ namespace shooter
         auto const& p = bind_positions();
         std::array<vec4, JointCount> rotation;
         rotation.fill(Identity);
-        auto const kneel = std::clamp(aPose.crouch, 0.0, 1.0);
+        auto const crouch = std::clamp(aPose.crouch, 0.0, 1.0);
         auto const air = std::clamp(aPose.airborne, 0.0, 1.0);
         auto const sprint = std::clamp(aPose.sprint, 0.0, 1.0);
         auto const aim = std::clamp(aPose.aim, -0.9, 0.9) * (1.0 - sprint);
-        // walking: the thighs swing in turn (in the direction of travel), the leg swinging forwards lifts its knee (its thigh up, its
-        // foot clearing the ground), and the hips dip as the legs part (so that the feet stay on the ground)
+        // crouched: still, on its right knee (kneeling); moving, low on both feet (crouch-walking)
+        auto const moving = std::clamp((aPose.speed - 0.15) / 0.5, 0.0, 1.0);
+        auto const kneel = crouch * (1.0 - moving * moving * (3.0 - 2.0 * moving));
+        auto const low = crouch - kneel;
+        // walking: the thighs swing in turn (forwards and backwards in the way its steps go: its hips turned towards the way it is
+        // going, its legs about them the rest of the way, and backwards if it is going backwards (see turn_legs)), as far as its
+        // feet on the ground keep pace with it (its steps as long as they are at its speed: see soldier_step_length); the leg swinging
+        // forwards lifts its knee (its thigh up, its foot clearing the ground), and the hips dip as the legs part (so that the feet
+        // stay on the ground)
         auto const step = std::clamp(aPose.gait, 0.0, 1.6) * (1.0 - 0.6 * kneel) * (1.0 - air);
-        auto const swing = 0.5 * step * std::sin(aPose.stride);
+        auto const turn = aPose.hips + aPose.steps;
+        auto const along = std::clamp(aPose.forward * std::cos(turn) + aPose.sideways * std::sin(turn), -1.0, 1.0);
+        auto const kneelDrop = 0.40 * kneel + 0.24 * low;
+        auto const drop = p[joint::ThighL].y - kneelDrop - p[joint::FootL].y;
+        auto const stride = std::asin(std::clamp(soldier_step_length(aPose.speed, crouch) / (2.0 * drop), 0.0, std::sin(0.72)));
+        // (a leg's swing, -1 behind .. 1 in front, through its cycle (from where it's furthest behind): on the ground (half its
+        // cycle), going back steadily, as the ground goes by; in the air, swinging forwards again (the left leg's cycle from the
+        // stride's -pi/2, the right's half a cycle on))
+        auto const wave = [](scalar aPhase)
+        {
+            auto const u = aPhase / (2.0 * std::numbers::pi) - std::floor(aPhase / (2.0 * std::numbers::pi));
+            return u < 0.5 ? -std::cos(2.0 * std::numbers::pi * u) : 1.0 - 4.0 * (u - 0.5);
+        };
+        auto const reach = stride * along * (1.0 - air) * (1.0 - kneel);
+        auto const swingL = reach * wave(aPose.stride + std::numbers::pi / 2.0);
+        auto const swingR = reach * wave(aPose.stride + 3.0 * std::numbers::pi / 2.0);
         auto const liftL = 0.75 * step * std::max(std::cos(aPose.stride), 0.0);
         auto const liftR = 0.75 * step * std::max(-std::cos(aPose.stride), 0.0);
-        auto const kneelDrop = 0.40 * kneel;
-        vec3 const hips{ 0.0, -kneelDrop - (ThighLength + ShinLength) * (1.0 - std::cos(swing)), 0.05 * kneel };
+        auto const planted = std::cos(aPose.stride) <= 0.0 ? swingL : swingR;
+        vec3 const hips{ 0.0, -kneelDrop - drop * (1.0 - std::cos(planted)), 0.05 * kneel + 0.04 * low };
         // the legs: standing, both reach straight down; kneeling (on the right knee, its toes tucked under), the left foot is planted
-        // in front (n.b. the walk's dip isn't reached for: the swung legs reach the ground with it)
-        auto const drop = p[joint::ThighL].y - kneelDrop - p[joint::FootL].y;
+        // in front (n.b. the walk's dip isn't reached for: the swung legs reach the ground with it); its feet kept flat, pointing
+        // between its hips' way and its steps'
         auto const [standThigh, standKnee] = leg_reach(drop, hips.z);
         auto const [plantThigh, plantKnee] = leg_reach(drop, hips.z + 0.36 * kneel);
-        scalar const thighL = plantThigh + swing * aPose.forward + 0.5 * liftL + 0.35 * air;
+        scalar const thighL = plantThigh + swingL + 0.5 * liftL + 0.35 * air;
         scalar const shinL = -plantKnee - liftL - 0.7 * air;
-        scalar const thighR = mix(standThigh, -0.1, kneel) - swing * aPose.forward + 0.5 * liftR + 0.35 * air;
+        scalar const thighR = mix(standThigh, -0.1, kneel) + swingR + 0.5 * liftR + 0.35 * air;
         scalar const shinR = mix(-standKnee, -1.7, kneel) - liftR - 0.7 * air;
-        rotation[joint::ThighL] = sg::scene_graph_3d::multiply(about_z(swing * aPose.sideways), about_x(thighL));
+        rotation[joint::Hips] = about_y(-aPose.hips);
+        rotation[joint::ThighL] = sg::scene_graph_3d::multiply(about_y(-aPose.steps), about_x(thighL));
         rotation[joint::ShinL] = about_x(shinL);
-        rotation[joint::FootL] = about_x(-(thighL + shinL) * (1.0 - 0.6 * air));
-        rotation[joint::ThighR] = sg::scene_graph_3d::multiply(about_z(-swing * aPose.sideways), about_x(thighR));
+        rotation[joint::FootL] = sg::scene_graph_3d::multiply(about_x(-(thighL + shinL) * (1.0 - 0.6 * air)), about_y(0.5 * aPose.steps));
+        rotation[joint::ThighR] = sg::scene_graph_3d::multiply(about_y(-aPose.steps), about_x(thighR));
         rotation[joint::ShinR] = about_x(shinR);
-        rotation[joint::FootR] = about_x(mix(-(thighR + shinR) * (1.0 - 0.6 * air), 0.25, kneel));
-        // the torso: leaning forwards kneeling and sprinting (the chest making up for it, so the rifle stays level), pitched with
-        // the aim; sprinting, the rifle lowered and the head up
-        rotation[joint::Spine] = about_x(-0.22 * kneel - 0.12 * sprint + 0.4 * aim);
-        rotation[joint::Chest] = sg::scene_graph_3d::multiply(about_y(0.06 * step * std::sin(aPose.stride)), about_x(0.22 * kneel + 0.12 * sprint - 0.65 * sprint + 0.6 * aim));
+        rotation[joint::FootR] = sg::scene_graph_3d::multiply(about_x(mix(-(thighR + shinR) * (1.0 - 0.6 * air), 0.25, kneel)), about_y(0.5 * aPose.steps));
+        // the torso: facing its way (its waist twisting back from its hips), leaning forwards crouched and sprinting (the chest
+        // making up for it, so the rifle stays level), pitched with the aim; sprinting, the rifle lowered and the head up
+        rotation[joint::Spine] = sg::scene_graph_3d::multiply(about_y(aPose.hips), about_x(-0.22 * crouch - 0.12 * sprint + 0.4 * aim));
+        rotation[joint::Chest] = sg::scene_graph_3d::multiply(about_y(0.06 * step * std::abs(along) * std::sin(aPose.stride)), about_x(0.22 * crouch + 0.12 * sprint - 0.65 * sprint + 0.6 * aim));
         rotation[joint::Neck] = about_x(0.45 * sprint);
         for (std::size_t j = 0u; j < JointCount; ++j)
         {
@@ -1138,27 +1161,37 @@ namespace shooter
         return rig;
     }
 
-    void advance_ct(ct_assets const& aAssets, ct_gait& aGait, scalar aSpeed, scalar aForward, scalar aSideways, bool aOnItsFeet, scalar aDelta)
+    void turn_legs(ct_gait& aGait, scalar aSpeed, scalar aForward, scalar aSideways, bool aOnItsFeet, scalar aDelta)
     {
-        // (its legs: turned to the way it is going, as far as 75 degrees from its facing (its waist twisting no further: going
-        // sideways, its feet slip a little); going backwards (more than a little), facing away from it, its clips played backwards)
-        scalar constexpr MaxLegTurn = std::numbers::pi * 75.0 / 180.0;
+        // (its hips: turned towards the way it is going, as far as 45 degrees from its facing (its waist twisting no further), its
+        // steps turned, about its hips, the rest of the way (as far as 60 degrees more: going sideways, its feet crossing over); going
+        // backwards, facing away from it, its steps (a CT's clips) going backwards (going from one to the other only once it is well
+        // past going sideways, so that it doesn't keep turning around))
+        scalar constexpr MaxHipTurn = std::numbers::pi * 45.0 / 180.0;
+        scalar constexpr MaxStepTurn = std::numbers::pi * 60.0 / 180.0;
+        scalar constexpr Backwards = std::numbers::pi * 100.0 / 180.0;
+        scalar constexpr Forwards = std::numbers::pi * 80.0 / 180.0;
         aGait.speed = aSpeed;
-        scalar legs = 0.0;
-        scalar direction = 1.0;
-        if (aOnItsFeet && aSpeed > 0.3)
+        scalar way = 0.0;
+        bool const moving = aOnItsFeet && aSpeed > 0.3;
+        if (moving)
         {
             auto const heading = std::atan2(aSideways, aForward);
-            if (aForward < -0.2)
-            {
-                direction = -1.0;
-                legs = heading - std::copysign(std::numbers::pi, heading);
-            }
-            else
-                legs = heading;
-            legs = std::clamp(legs, -MaxLegTurn, MaxLegTurn);
+            if (!aGait.backwards && std::abs(heading) > Backwards)
+                aGait.backwards = true;
+            else if (aGait.backwards && std::abs(heading) < Forwards)
+                aGait.backwards = false;
+            way = aGait.backwards ? heading - std::copysign(std::numbers::pi, heading) : heading;
         }
-        aGait.legs += (legs - aGait.legs) * std::min(10.0 * aDelta, 1.0);
+        auto const legs = std::clamp(way, -MaxHipTurn, MaxHipTurn);
+        aGait.legs += (legs - aGait.legs) * std::min(8.0 * aDelta, 1.0);
+        auto const warp = std::clamp(way - aGait.legs, -MaxStepTurn, MaxStepTurn);
+        aGait.warp += (warp - aGait.warp) * std::min(12.0 * aDelta, 1.0);
+    }
+
+    void advance_ct(ct_assets const& aAssets, ct_gait& aGait, scalar aSpeed, bool aOnItsFeet, scalar aDelta)
+    {
+        scalar const direction = aGait.backwards ? -1.0 : 1.0;
         if (!aOnItsFeet || (!aAssets.walking && !aAssets.running))
             return;
         // (its cycle: a cycle's length on the ground (the walking clip's and the running clip's, mixed by its speed) at a time)
@@ -1179,9 +1212,9 @@ namespace shooter
         auto const& role = aAssets.role;
         auto const units = aAssets.armature.scale.x;
         auto const root = aAssets.order.front();
-        // moving on its feet, its hips and legs (and its toes) its clips' (its legs turned to the way it is going, its waist
-        // twisting back, up its spine, to its facing), and the soldier's hips moved with its own (so its upper body, and the rifle,
-        // with them)
+        // moving on its feet, its hips and legs (and its toes) its clips' (its hips turned towards the way it is going, its waist
+        // twisting back, up its spine, to its facing, and its steps turned the rest of the way), and the soldier's hips moved with
+        // its own (so its upper body, and the rifle, with them)
         auto const clipped = clip_weight(aAssets, aAlive, aPose, aGait);
         std::vector<bool> lower(joints.size(), false);
         std::vector<vec4> clipRotation;
@@ -1205,8 +1238,18 @@ namespace shooter
             }
             auto const legs = times(about_y(-aGait.legs), aAssets.armature.rotation);
             clipRotation.resize(joints.size());
+            // (its steps turned the rest of the way: each leg turned about its hip, its foot turned back halfway (its toes pointing
+            // between its hips' way and its steps'))
+            auto const warp = about_y(-aGait.warp);
+            auto const unwarp = about_y(0.5 * aGait.warp);
             for (auto j : aAssets.order)
+            {
                 clipRotation[j] = times(joints[j].parent == NoParent ? legs : clipRotation[joints[j].parent], turns[j]);
+                if (j == role[ct_assets::UpLegL] || j == role[ct_assets::UpLegR])
+                    clipRotation[j] = times(warp, clipRotation[j]);
+                else if (j == role[ct_assets::FootL] || j == role[ct_assets::FootR])
+                    clipRotation[j] = times(unwarp, clipRotation[j]);
+            }
             auto const ownHips = joints[root].bindPosition + (soldier[joint::Hips].position - p[joint::Hips]);
             auto const clipHips = rotate(legs, hips);
             auto hipsTransform = aGraph.node(aSoldier.joints[joint::Hips]).trs();

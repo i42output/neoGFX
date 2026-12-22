@@ -111,7 +111,7 @@ namespace shooter
             return nearest;
         }
 
-        // how fast a soldier's walk cycle (two steps) turns (radians per second) at a speed: strides lengthen as it goes faster (a
+        // how fast the player's view bobs (radians per second, a cycle two steps) at a speed: strides lengthen as it goes faster (a
         // cycle 1.5 m long standing still, 0.35 m longer for each m/s), so steps quicken less than its speed (about 1.8 a second
         // crouched, 2.9 jogging, 3.4 sprinting)
         scalar stride_rate(scalar aSpeed)
@@ -476,7 +476,7 @@ namespace shooter
             iRigs.push_back(add_soldier(g, iSoldierAssets, f.name, f.team == "blue"));
             roots.push_back(iRigs.back().root);
             iCtRigs.push_back(std::nullopt);
-            iCtGaits.emplace_back();
+            iGaits.emplace_back();
             if (iCtAssets && f.team == "red")
                 iCtRigs.back() = add_ct(g, *iCtAssets, iRigs.back(), f.name);
             // (its ragdoll's skeleton, for when it dies: a CT's (a human's), else a soldier's (a cyborg's))
@@ -552,6 +552,13 @@ namespace shooter
             pose();
             return;
         }
+        // (the demo, with Scroll Lock on: it stands still too, under the main menu)
+        if (iScreen == screen::MainMenu &&
+            (neogfx::service<neogfx::i_keyboard>().locks() & neogfx::keyboard_locks::ScrollLock) == neogfx::keyboard_locks::ScrollLock)
+        {
+            pose();
+            return;
+        }
         if (iScreen == screen::Playing)
             iMatch.step(delta, input);
         else
@@ -590,7 +597,7 @@ namespace shooter
         iLandDip = std::max(iLandDip - delta * 0.6, 0.0);
         iFallSpeed = p.grounded ? 0.0 : std::max(-p.velocity.y, 0.0);
         iWasGrounded = p.grounded;
-        // the soldiers: their strides (see stride_rate), easing into the air and into a sprint, and their muzzle flashes (as each
+        // the soldiers: their strides (see soldier_stride_rate), easing into the air and into a sprint, and their muzzle flashes (as each
         // fires: its magazine goes down)
         auto const& fighters = iMatch.fighters();
         auto ease = [&](scalar& aValue, bool aTowardsOne, scalar aRate)
@@ -601,17 +608,17 @@ namespace shooter
         {
             auto const& f = fighters[i];
             auto const speed = std::hypot(f.velocity.x, f.velocity.z);
+            // (the way it is going, relative to its facing (as in pose))
+            auto const forward = match::facing(f.yaw);
+            vec3 const right{ -forward.z, 0.0, forward.x };
+            auto const ahead = speed > 0.1 ? (f.velocity.x * forward.x + f.velocity.z * forward.z) / speed : 0.0;
+            auto const sideways = speed > 0.1 ? (f.velocity.x * right.x + f.velocity.z * right.z) / speed : 0.0;
             if (f.alive() && f.grounded)
-                iStride[i] += stride_rate(speed) * delta;
+                iStride[i] += soldier_stride_rate(speed, f.crouch) * delta;
+            // (its hips and steps turned to the way it is going; a CT, its clips' cycle)
+            turn_legs(iGaits[i], speed, ahead, sideways, f.alive() && f.grounded, delta);
             if (iCtRigs[i])
-            {
-                // (a CT: its clips' cycle, and its legs turned to the way it is going (as in pose))
-                auto const forward = match::facing(f.yaw);
-                vec3 const right{ -forward.z, 0.0, forward.x };
-                auto const ahead = speed > 0.1 ? (f.velocity.x * forward.x + f.velocity.z * forward.z) / speed : 0.0;
-                auto const sideways = speed > 0.1 ? (f.velocity.x * right.x + f.velocity.z * right.z) / speed : 0.0;
-                advance_ct(*iCtAssets, iCtGaits[i], speed, ahead, sideways, f.alive() && f.grounded, delta);
-            }
+                advance_ct(*iCtAssets, iGaits[i], speed, f.alive() && f.grounded, delta);
             ease(iAirborne[i], f.alive() && !f.grounded, 6.0);
             ease(iSprint[i], f.alive() && f.sprinting, 5.0);
             iFlashFor[i] = std::max(iFlashFor[i] - delta, 0.0);
@@ -807,7 +814,10 @@ namespace shooter
                 pose.aim = f.pitch;
                 pose.crouch = f.crouch;
                 pose.stride = iStride[i];
+                pose.speed = speed;
                 pose.gait = speed / 4.3;
+                pose.hips = iGaits[i].legs;
+                pose.steps = iGaits[i].warp;
                 if (speed > 0.1)
                 {
                     pose.forward = (f.velocity.x * forward.x + f.velocity.z * forward.z) / speed;
@@ -830,7 +840,7 @@ namespace shooter
                 if (dead)
                     pose_ct_ragdoll(g, *iCtAssets, *ct, rig, dead->origin, ragdoll_bones(iPhysics->ecs(), dead->ragdoll));
                 else
-                    pose_ct(g, *iCtAssets, *ct, rig, f.alive(), pose, iCtGaits[i]);
+                    pose_ct(g, *iCtAssets, *ct, rig, f.alive(), pose, iGaits[i]);
                 hide(rig.body);
                 hide(rig.rifle);
             }

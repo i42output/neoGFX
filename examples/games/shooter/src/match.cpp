@@ -204,6 +204,13 @@ namespace shooter
             iKillFeed.pop_front();
         if (iMatchOverFor > 0.0)
         {
+            // (the match over, everyone comes to a stop where they are (and, in the air, lands))
+            for (auto& f : iFighters)
+            {
+                f.sprinting = false;
+                f.aiming = false;
+                move(f, vec3{}, false, 0.0, aDelta);
+            }
             iMatchOverFor -= aDelta;
             if (iMatchOverFor <= 0.0)
                 new_match();
@@ -377,7 +384,7 @@ namespace shooter
         aFighter.feet = iLevel.move(aFighter.feet, v * aDelta, Radius, aFighter.height(), StepHeight, grounded);
         aFighter.grounded = grounded;
         // (a hard landing hurts)
-        if (grounded && !wasGrounded && aFighter.alive() && impact > SafeFallSpeed)
+        if (grounded && !wasGrounded && aFighter.alive() && !over() && impact > SafeFallSpeed)
         {
             auto const index = static_cast<std::size_t>(&aFighter - iFighters.data());
             aFighter.health -= static_cast<int>(std::round((impact - SafeFallSpeed) * FallDamage));

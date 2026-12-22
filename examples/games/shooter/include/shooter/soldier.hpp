@@ -18,7 +18,9 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #pragma once
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -78,10 +80,13 @@ namespace shooter
         scalar yaw = 0.0;       // radians about +y; 0 faces -z
         scalar aim = 0.0;       // radians up
         scalar crouch = 0.0;    // 0 standing .. 1 kneeling (on its right knee)
-        scalar stride = 0.0;    // radians: where it is in its walk cycle (a cycle is two steps)
-        scalar gait = 0.0;      // 0 still, 1 walking, about 1.5 sprinting: the size of its steps
+        scalar stride = 0.0;    // radians: where it is in its walk cycle (a cycle is two steps: see soldier_stride_rate)
+        scalar speed = 0.0;     // m/s, over the ground
+        scalar gait = 0.0;      // 0 still, 1 walking, about 1.5 sprinting: how high it lifts its feet
         scalar forward = 0.0;   // the direction it's moving in, relative to its facing: -1 .. 1 forwards
         scalar sideways = 0.0;  //  and -1 .. 1 to its right
+        scalar hips = 0.0;      // radians: its hips turned to its right (towards the way it's going: see turn_legs)
+        scalar steps = 0.0;     // radians: its steps turned further to its right, about its hips
         scalar sprint = 0.0;    // 0 .. 1: rifle lowered, leaning into it
         scalar airborne = 0.0;  // 0 .. 1: legs tucked
         scalar fallen = 0.0;    // 0 alive .. 1 lying dead (fallen backwards)
@@ -135,12 +140,15 @@ namespace shooter
         std::optional<clip> running;
     };
 
-    // how a CT is going (see advance_ct): where it is in its clips' cycle (from its left heel striking), which way its legs are
-    // turned (from its facing: running sideways or backwards, its legs turn to the way it is going, its upper body facing its aim)
+    // how a soldier's legs are going (see turn_legs; a CT's, also advance_ct): which way its legs are turned (from its facing:
+    // running sideways or backwards, its hips turn part of the way to the way it is going, its upper body facing its aim, and its
+    // steps the rest of the way) and, a CT, where it is in its clips' cycle (from its left heel striking)
     struct ct_gait
     {
         scalar cycle = 0.0;     // 0 .. 1
-        scalar legs = 0.0;      // radians: to its right (the way it is going, or, backwards, opposite it)
+        scalar legs = 0.0;      // radians: its hips turned to its right (towards the way it is going, or, backwards, opposite it)
+        scalar warp = 0.0;      // radians: its legs' steps turned further to its right, about its hips (the rest of the way)
+        bool backwards = false; // its clips played backwards (going more backwards than forwards)
         scalar speed = 0.0;     // m/s, over the ground
     };
 
@@ -152,6 +160,23 @@ namespace shooter
         neogfx::scene_graph::index rifle;               // (a child of the soldier's rifle)
     };
 
+    // a soldier's steps (see pose_soldier): how many it takes a second at a speed (m/s; crouched (0 .. 1), shorter steps), how
+    // long each is (as far as it goes in that time: its feet on the ground keeping pace with it), and how fast its walk cycle (two
+    // steps, 2 pi radians) turns
+    inline scalar soldier_cadence(scalar aSpeed, scalar aCrouch)
+    {
+        auto const speed = std::max(aSpeed, 1.0);
+        return speed / (std::min(0.42 + 0.19 * speed, 1.3) * (1.0 - 0.3 * std::clamp(aCrouch, 0.0, 1.0)));
+    }
+    inline scalar soldier_step_length(scalar aSpeed, scalar aCrouch)
+    {
+        return std::max(aSpeed, 0.0) / soldier_cadence(aSpeed, aCrouch);
+    }
+    inline scalar soldier_stride_rate(scalar aSpeed, scalar aCrouch)
+    {
+        return soldier_cadence(aSpeed, aCrouch) * 3.14159265358979323846 * std::clamp(aSpeed / 0.15, 0.0, 1.0);
+    }
+
     // the meshes (and their materials) of soldiers, added to a graph once
     soldier_assets add_soldier_assets(neogfx::scene_graph::scene_graph_3d& aGraph);
     // the CT model and its rifle model (glTF files), added to a graph once (out of its scene: their nodes but a template); none if
@@ -159,9 +184,12 @@ namespace shooter
     std::optional<ct_assets> add_ct_assets(neogfx::scene_graph::scene_graph_3d& aGraph, std::string const& aCharacterFile, std::string const& aRifleFile);
     // a soldier's CT: its skeleton and body (under the soldier's root) and rifle (on the soldier's rifle)
     ct_rig add_ct(neogfx::scene_graph::scene_graph_3d& aGraph, ct_assets const& aAssets, soldier_rig const& aSoldier, std::string const& aName);
-    // a CT's gait, a moment on: on its feet, its cycle turning as fast as its clips' feet keep pace with the ground at its speed
-    // (going forwards, or backwards), and its legs turning to the way it is going (aForward and aSideways: as in soldier_pose)
-    void advance_ct(ct_assets const& aAssets, ct_gait& aGait, scalar aSpeed, scalar aForward, scalar aSideways, bool aOnItsFeet, scalar aDelta);
+    // a soldier's legs (a CT's, or a cyborg's: as in ct_gait), a moment on: on its feet and moving, its hips and steps turning to
+    // the way it is going (aForward and aSideways: as in soldier_pose), and going backwards or not; else turning back to its facing
+    void turn_legs(ct_gait& aGait, scalar aSpeed, scalar aForward, scalar aSideways, bool aOnItsFeet, scalar aDelta);
+    // a CT's gait, a moment on (its legs turned first: see turn_legs): on its feet, its cycle turning as fast as its clips' feet keep
+    // pace with the ground at its speed (going forwards, or backwards)
+    void advance_ct(ct_assets const& aAssets, ct_gait& aGait, scalar aSpeed, bool aOnItsFeet, scalar aDelta);
     // pose a CT as its soldier is posed (see pose_soldier): its hips, torso, head and feet turned as the soldier's are, its legs reaching
     // for the soldier's feet and, alive, its hands for its rifle's grips (dead: for the soldier's hands); on its feet and moving, its
     // hips and legs as its clips have them (walking, running, or between the two, at aGait), and the soldier's hips (so its torso and
