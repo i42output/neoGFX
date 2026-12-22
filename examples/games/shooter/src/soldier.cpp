@@ -18,9 +18,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <shooter/soldier.hpp>
 
+#include <neogfx/support/file/gfx/gltf.hpp>
+
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <functional>
 #include <map>
 #include <numbers>
 #include <utility>
@@ -582,5 +588,893 @@ namespace shooter
         auto const angle = std::sin(fallen * std::numbers::pi / 2.0) * std::numbers::pi / 2.0;
         auto const facing = sg::scene_graph_3d::multiply(about_y(aPose.yaw), about_x(angle));
         aGraph.node(aRig.root).set_trs(sg::i_node::trs_transform{ aPose.feet + vec3{ 0.0, 0.12 * std::sin(angle), 0.0 }, facing });
+    }
+
+    namespace
+    {
+        // quaternions (x, y, z, w)
+        vec4 conjugate(vec4 const& q) { return vec4{ -q[0], -q[1], -q[2], q[3] }; }
+        vec3 rotate(vec4 const& q, vec3 const& v)
+        {
+            vec3 const u{ q[0], q[1], q[2] };
+            auto const t = cross3(u, v) * 2.0;
+            return v + t * q[3] + cross3(u, t);
+        }
+        vec4 times(vec4 const& a, vec4 const& b) { return sg::scene_graph_3d::multiply(a, b); }
+        vec4 unit_q(vec4 const& q)
+        {
+            auto const m = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
+            return m > 1e-12 ? q / m : Identity;
+        }
+        vec4 nlerp(vec4 const& a, vec4 b, scalar t)
+        {
+            if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0)
+                b = -b;
+            return unit_q(a * (1.0 - t) + b * t);
+        }
+        // the rotation of a rotation matrix (its columns)
+        vec4 from_columns(vec3 const& c0, vec3 const& c1, vec3 const& c2)
+        {
+            vec3 const columns[3] = { c0, c1, c2 };
+            auto const r = [&](int aRow, int aColumn) { return columns[aColumn][aRow]; };
+            auto const trace = r(0, 0) + r(1, 1) + r(2, 2);
+            vec4 q;
+            if (trace > 0.0)
+            {
+                auto const s = std::sqrt(trace + 1.0) * 2.0;
+                q = vec4{ (r(2, 1) - r(1, 2)) / s, (r(0, 2) - r(2, 0)) / s, (r(1, 0) - r(0, 1)) / s, 0.25 * s };
+            }
+            else if (r(0, 0) > r(1, 1) && r(0, 0) > r(2, 2))
+            {
+                auto const s = std::sqrt(1.0 + r(0, 0) - r(1, 1) - r(2, 2)) * 2.0;
+                q = vec4{ 0.25 * s, (r(0, 1) + r(1, 0)) / s, (r(0, 2) + r(2, 0)) / s, (r(2, 1) - r(1, 2)) / s };
+            }
+            else if (r(1, 1) > r(2, 2))
+            {
+                auto const s = std::sqrt(1.0 + r(1, 1) - r(0, 0) - r(2, 2)) * 2.0;
+                q = vec4{ (r(0, 1) + r(1, 0)) / s, 0.25 * s, (r(1, 2) + r(2, 1)) / s, (r(0, 2) - r(2, 0)) / s };
+            }
+            else
+            {
+                auto const s = std::sqrt(1.0 + r(2, 2) - r(0, 0) - r(1, 1)) * 2.0;
+                q = vec4{ (r(0, 2) + r(2, 0)) / s, (r(1, 2) + r(2, 1)) / s, 0.25 * s, (r(1, 0) - r(0, 1)) / s };
+            }
+            return unit_q(q);
+        }
+        // the rotation turning aAxis to aToAxis and, about it, aNormal to aToNormal (as near as they are at right angles to them)
+        vec4 align(vec3 const& aAxis, vec3 const& aNormal, vec3 const& aToAxis, vec3 const& aToNormal)
+        {
+            auto const frame = [](vec3 const& aX, vec3 const& aY)
+            {
+                auto const x = unit3(aX);
+                auto const y = unit3(aY - x * dot3(aY, x));
+                return std::array<vec3, 3>{ x, y, cross3(x, y) };
+            };
+            auto const from = frame(aAxis, aNormal);
+            auto const to = frame(aToAxis, aToNormal);
+            vec3 columns[3];
+            for (int c = 0; c < 3; ++c)
+                columns[c] = to[0] * from[0][c] + to[1] * from[1][c] + to[2] * from[2][c];
+            return from_columns(columns[0], columns[1], columns[2]);
+        }
+
+        // a soldier's joints (and, last, its rifle) where they are and how they're turned in its space, as posed
+        struct placement
+        {
+            vec3 position;
+            vec4 rotation;
+        };
+
+        std::array<placement, JointCount + 1u> placed(sg::scene_graph_3d const& aGraph, soldier_rig const& aRig)
+        {
+            std::array<placement, JointCount + 1u> result;
+            auto const place = [&](std::size_t aParent, sg::index aNode) -> placement
+            {
+                auto const& trs = aGraph.node(aNode).trs();
+                if (aParent == NoParent)
+                    return { trs.translation, trs.rotation };
+                auto const& parent = result[aParent];
+                return { parent.position + rotate(parent.rotation, trs.translation), times(parent.rotation, trs.rotation) };
+            };
+            for (std::size_t j = 0u; j < JointCount; ++j)
+                result[j] = place(Parent[j], aRig.joints[j]);
+            result[JointCount] = place(joint::Chest, aRig.rifle);
+            return result;
+        }
+
+        // where a soldier's hands hold its rifle (their wrists, in the rifle's space): right, on its pistol grip; left, under its
+        // handguard, as far forward as it reaches
+        vec3 const WristR{ 0.01, -0.10, -0.24 };
+        scalar const WristLFurthest = -0.66;
+        scalar const WristLNearest = -0.42;
+        vec3 wrist_l(scalar aZ) { return vec3{ -0.02, -0.10, aZ }; }
+
+        // a CT model's animation as a clip (see ct_assets::clip): its joints' rotations and its hips' position (each, if it has
+        // no keyframes, its bind pose's), sampled 60 times a second over its keyframes (looped: its last as its first), and its pace
+        // and its left heel's strike found from its left foot
+        std::optional<ct_assets::clip> read_clip(sg::scene_graph_3d const& aGraph, ct_assets const& aAssets, sg::index aAnimation)
+        {
+            struct track
+            {
+                std::vector<scalar> times;
+                std::vector<scalar> values;
+                std::uint32_t components = 0u;
+                sg::animation_interpolation interpolation = sg::animation_interpolation::Linear;
+            };
+            auto const& animation = aGraph.animation(aAnimation);
+            auto const& joints = aAssets.joints;
+            auto const root = aAssets.order.front();
+            auto const units = aAssets.armature.scale.x;
+            std::vector<std::optional<track>> turns(joints.size());
+            std::optional<track> hips;
+            scalar duration = 0.0;
+            for (std::uint32_t c = 0u; c < animation.channel_count(); ++c)
+            {
+                auto const& channel = animation.channel(c);
+                if (!channel.has_target_node())
+                    continue;
+                auto const joint = std::find_if(joints.begin(), joints.end(), [&](ct_assets::joint const& j) { return j.node == channel.target_node(); });
+                if (joint == joints.end())
+                    continue;
+                auto const j = static_cast<std::size_t>(std::distance(joints.begin(), joint));
+                bool const turn = channel.target_path() == sg::animation_path::Rotation;
+                if (!turn && !(channel.target_path() == sg::animation_path::Translation && j == root))
+                    continue;
+                auto const& sampler = animation.sampler(channel.sampler());
+                track t;
+                std::uint32_t timeComponents = 0u;
+                t.times = sg::read_accessor(aGraph, sampler.input(), timeComponents);
+                t.values = sg::read_accessor(aGraph, sampler.output(), t.components);
+                t.interpolation = sampler.interpolation();
+                auto const perKey = t.interpolation == sg::animation_interpolation::CubicSpline ? 3u : 1u;
+                if (t.times.empty() || timeComponents != 1u || t.components != (turn ? 4u : 3u) || t.values.size() < t.times.size() * perKey * t.components)
+                    continue;
+                duration = std::max(duration, t.times.back());
+                (turn ? turns[j] : hips) = std::move(t);
+            }
+            if (duration < 0.1 || !hips)
+                return {};
+            // (a track's value at a time: its keyframes' (a cubic spline's but its values), between them linearly)
+            auto const value = [](track const& aTrack, scalar aTime, auto aMix)
+            {
+                auto const perKey = aTrack.interpolation == sg::animation_interpolation::CubicSpline ? 3u : 1u;
+                auto const offset = perKey == 3u ? 1u : 0u;
+                auto const at = [&](std::size_t aKey)
+                {
+                    std::array<scalar, 4> v{};
+                    for (std::uint32_t i = 0u; i < aTrack.components; ++i)
+                        v[i] = aTrack.values[(aKey * perKey + offset) * aTrack.components + i];
+                    return v;
+                };
+                auto const& times = aTrack.times;
+                if (times.size() == 1u || aTime <= times.front())
+                    return at(0u);
+                if (aTime >= times.back())
+                    return at(times.size() - 1u);
+                auto const next = static_cast<std::size_t>(std::distance(times.begin(), std::upper_bound(times.begin(), times.end(), aTime)));
+                auto const key = next - 1u;
+                if (aTrack.interpolation == sg::animation_interpolation::Step)
+                    return at(key);
+                return aMix(at(key), at(next), (aTime - times[key]) / std::max(times[next] - times[key], 1e-9));
+            };
+            ct_assets::clip clip;
+            clip.duration = duration;
+            auto const frames = std::max<std::size_t>(static_cast<std::size_t>(std::lround(duration * 60.0)), 2u);
+            for (std::size_t f = 0u; f < frames; ++f)
+            {
+                auto const time = duration * static_cast<scalar>(f) / static_cast<scalar>(frames);
+                auto& rotations = clip.rotations.emplace_back();
+                for (std::size_t j = 0u; j < joints.size(); ++j)
+                {
+                    if (!turns[j])
+                    {
+                        rotations.push_back(joints[j].bind.rotation);
+                        continue;
+                    }
+                    auto const q = value(*turns[j], time, [](std::array<scalar, 4> const& a, std::array<scalar, 4> const& b, scalar t)
+                    {
+                        auto const v = nlerp(vec4{ a[0], a[1], a[2], a[3] }, vec4{ b[0], b[1], b[2], b[3] }, t);
+                        return std::array<scalar, 4>{ v[0], v[1], v[2], v[3] };
+                    });
+                    rotations.push_back(unit_q(vec4{ q[0], q[1], q[2], q[3] }));
+                }
+                auto const h = value(*hips, time, [](std::array<scalar, 4> const& a, std::array<scalar, 4> const& b, scalar t)
+                {
+                    return std::array<scalar, 4>{ mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t), 0.0 };
+                });
+                clip.hips.push_back(vec3{ h[0], h[1], h[2] } * units);
+            }
+            // its left ankle (in a soldier's space: facing -z), frame by frame: on the ground (within 3 cm of its lowest), going back
+            // as fast as the clip would go forwards; furthest forward, its heel striking
+            std::vector<std::size_t> chain;
+            for (auto j = aAssets.role[ct_assets::FootL]; j != NoParent; j = joints[j].parent)
+                chain.insert(chain.begin(), j);
+            if (chain.front() != root)
+                return {};
+            std::vector<vec3> ankle;
+            for (std::size_t f = 0u; f < frames; ++f)
+            {
+                auto position = clip.hips[f];
+                auto rotation = clip.rotations[f][root];
+                for (std::size_t c = 1u; c < chain.size(); ++c)
+                {
+                    position = position + rotate(rotation, joints[chain[c]].bind.translation * units);
+                    rotation = times(rotation, clip.rotations[f][chain[c]]);
+                }
+                ankle.push_back(rotate(aAssets.armature.rotation, position));
+            }
+            auto const lowest = std::min_element(ankle.begin(), ankle.end(), [](vec3 const& a, vec3 const& b) { return a.y < b.y; })->y;
+            auto const step = duration / static_cast<scalar>(frames);
+            scalar pace = 0.0;
+            std::size_t planted = 0u;
+            for (std::size_t f = 0u; f < frames; ++f)
+                if (ankle[f].y < lowest + 0.03)
+                {
+                    pace += (ankle[(f + 1u) % frames].z - ankle[(f + frames - 1u) % frames].z) / (2.0 * step);
+                    ++planted;
+                }
+            clip.speed = pace / static_cast<scalar>(std::max<std::size_t>(planted, 1u));
+            if (clip.speed < 0.2)
+                return {};
+            clip.plant = static_cast<scalar>(std::distance(ankle.begin(), std::min_element(ankle.begin(), ankle.end(),
+                [](vec3 const& a, vec3 const& b) { return a.z < b.z; }))) / static_cast<scalar>(frames);
+            // (and on the ground: its hips lowered as far as its ankle, at its lowest, is over the bind pose's (standing), less 2 cm
+            // (its heel and toes, rolling, go below a flat foot's))
+            auto const drop = std::max(lowest - joints[aAssets.role[ct_assets::FootL]].bindPosition.y - 0.02, 0.0);
+            auto const down = rotate(conjugate(aAssets.armature.rotation), vec3{ 0.0, drop, 0.0 });
+            for (auto& h : clip.hips)
+                h = h - down;
+            return clip;
+        }
+
+        // a clip's pose at a point in its cycle (0 .. 1, from its left heel striking)
+        void sample(ct_assets::clip const& aClip, scalar aCycle, std::vector<vec4>& aRotations, vec3& aHips)
+        {
+            auto const frames = aClip.hips.size();
+            auto const at = (aCycle + aClip.plant - std::floor(aCycle + aClip.plant)) * static_cast<scalar>(frames);
+            auto const frame = std::min(static_cast<std::size_t>(at), frames - 1u);
+            auto const next = (frame + 1u) % frames;
+            auto const t = at - static_cast<scalar>(frame);
+            aRotations.resize(aClip.rotations[frame].size());
+            for (std::size_t j = 0u; j < aRotations.size(); ++j)
+                aRotations[j] = nlerp(aClip.rotations[frame][j], aClip.rotations[next][j], t);
+            aHips = aClip.hips[frame] * (1.0 - t) + aClip.hips[next] * t;
+        }
+
+        // how much of a running clip a CT's gait is (the rest, walking): by its speed, between theirs
+        scalar running_mix(ct_assets const& aAssets, scalar aSpeed)
+        {
+            if (!aAssets.walking)
+                return 1.0;
+            if (!aAssets.running)
+                return 0.0;
+            auto const span = aAssets.running->speed - aAssets.walking->speed;
+            return span > 0.1 ? std::clamp((aSpeed - aAssets.walking->speed) / span, 0.0, 1.0) : 1.0;
+        }
+
+        // how much a CT's hips and legs are its clips' (the rest, its soldier's): on its feet, alive, standing and moving
+        scalar clip_weight(ct_assets const& aAssets, bool aAlive, soldier_pose const& aPose, ct_gait const& aGait)
+        {
+            if (!aAlive || (!aAssets.walking && !aAssets.running))
+                return 0.0;
+            auto const moving = std::clamp((aGait.speed - 0.15) / 0.6, 0.0, 1.0);
+            return moving * moving * (3.0 - 2.0 * moving) * (1.0 - std::clamp(aPose.crouch, 0.0, 1.0)) * (1.0 - std::clamp(aPose.airborne, 0.0, 1.0));
+        }
+
+        // a CT's limb (its upper and lower bones and its end) reaching for a point, its middle joint bending towards another: each
+        // bone turned to point at the next joint, bending as it does in the bind pose (its rotations, in a soldier's space)
+        void reach_limb(ct_assets const& aAssets, std::vector<vec3> const& aPosition, std::vector<std::optional<vec4>>& aReached,
+            std::size_t aUpper, std::size_t aLower, std::size_t aEnd, vec3 const& aTarget, vec3 const& aPole)
+        {
+            auto const& joints = aAssets.joints;
+            auto const units = aAssets.armature.scale.x;
+            auto const local = [&](std::size_t aJoint) { return joints[aJoint].bind.translation * units; };
+            auto const& start = aPosition[aUpper];
+            auto const upper = local(aLower).magnitude();
+            auto const lower = local(aEnd).magnitude();
+            auto const middle = two_bone(start, aTarget, upper, lower, aPole - start);
+            auto const end = middle + unit3(aTarget - middle) * lower;
+            auto bend = cross3(middle - start, end - middle);
+            if (bend.magnitude() < 1e-6)
+                bend = cross3(aTarget - start, aPole - start);
+            auto bindBend = cross3(joints[aLower].bindPosition - joints[aUpper].bindPosition, joints[aEnd].bindPosition - joints[aLower].bindPosition);
+            if (bindBend.magnitude() < 1e-9)
+                bindBend = rotate(joints[aUpper].bindRotation, vec3{ 1.0, 0.0, 0.0 });
+            aReached[aUpper] = align(local(aLower), rotate(conjugate(joints[aUpper].bindRotation), bindBend), middle - start, bend);
+            aReached[aLower] = align(local(aEnd), rotate(conjugate(joints[aLower].bindRotation), bindBend), end - middle, bend);
+        }
+    }
+
+    std::optional<ct_assets> add_ct_assets(sg::scene_graph_3d& aGraph, std::string const& aCharacterFile, std::string const& aRifleFile)
+    {
+        std::error_code ec;
+        if (!std::filesystem::exists(aCharacterFile, ec) || !std::filesystem::exists(aRifleFile, ec))
+            return {};
+        ct_assets assets;
+        try
+        {
+            // (each model under a node of its own, in no scene: a template, not drawn)
+            auto const characterTemplate = aGraph.add_node("CT model", vec3{}, Identity, One);
+            auto const firstAnimation = aGraph.animation_count();
+            aGraph.append(neogfx::file::gltf{ aCharacterFile }.model(), characterTemplate);
+            auto const lastAnimation = aGraph.animation_count();
+            auto const rifleTemplate = aGraph.add_node("CT rifle model", vec3{}, Identity, One);
+            aGraph.append(neogfx::file::gltf{ aRifleFile }.model(), rifleTemplate);
+            // (a template's nodes, and their parents)
+            std::map<sg::index, sg::index> parents;
+            std::vector<sg::index> nodes;
+            std::function<void(sg::index)> const walk = [&](sg::index aNode)
+            {
+                nodes.push_back(aNode);
+                for (auto child : aGraph.node(aNode).children())
+                {
+                    parents[child] = aNode;
+                    walk(child);
+                }
+            };
+            walk(characterTemplate);
+            // the character: its skinned mesh, its skin's joints (Mixamo's: "mixamorig:Hips" and so on) and what they hang from
+            auto const body = std::find_if(nodes.begin(), nodes.end(), [&](sg::index aNode) { return aGraph.node(aNode).has_mesh() && aGraph.node(aNode).has_skin(); });
+            if (body == nodes.end())
+                return {};
+            assets.body = aGraph.node(*body).mesh();
+            auto const& skin = aGraph.skin(aGraph.node(*body).skin());
+            if (!skin.has_inverse_bind_matrices() || skin.joints().empty())
+                return {};
+            assets.inverseBindMatrices = skin.inverse_bind_matrices();
+            std::vector<sg::index> const skinJoints{ skin.joints().begin(), skin.joints().end() };
+            auto const jointOf = [&](sg::index aNode) -> std::size_t
+            {
+                auto const existing = std::find(skinJoints.begin(), skinJoints.end(), aNode);
+                return existing == skinJoints.end() ? NoParent : static_cast<std::size_t>(std::distance(skinJoints.begin(), existing));
+            };
+            std::size_t root = NoParent;
+            for (std::size_t j = 0u; j < skinJoints.size(); ++j)
+            {
+                auto const parent = parents.contains(skinJoints[j]) ? jointOf(parents.at(skinJoints[j])) : NoParent;
+                assets.joints.push_back(ct_assets::joint{ parent, skinJoints[j], aGraph.node(skinJoints[j]).trs() });
+                if (parent == NoParent)
+                {
+                    if (root != NoParent)
+                        return {};
+                    root = j;
+                }
+            }
+            if (root == NoParent || !parents.contains(skinJoints[root]))
+                return {};
+            // (parents first)
+            std::function<void(std::size_t)> const order = [&](std::size_t aJoint)
+            {
+                assets.order.push_back(aJoint);
+                for (std::size_t j = 0u; j < assets.joints.size(); ++j)
+                    if (assets.joints[j].parent == aJoint)
+                        order(j);
+            };
+            order(root);
+            if (assets.order.size() != assets.joints.size())
+                return {};
+            // (its roles, by name)
+            char const* const RoleName[ct_assets::RoleCount] =
+            {
+                "Hips", "Spine", "Spine1", "Spine2", "Neck", "Head",
+                "LeftShoulder", "LeftArm", "LeftForeArm", "LeftHand",
+                "RightShoulder", "RightArm", "RightForeArm", "RightHand",
+                "LeftUpLeg", "LeftLeg", "LeftFoot",
+                "RightUpLeg", "RightLeg", "RightFoot"
+            };
+            for (std::size_t r = 0u; r < ct_assets::RoleCount; ++r)
+            {
+                assets.role[r] = NoParent;
+                for (std::size_t j = 0u; j < assets.joints.size(); ++j)
+                {
+                    auto const& name = aGraph.node(assets.joints[j].node).name();
+                    if (!name.has_value())
+                        continue;
+                    auto const full = name.value().to_std_string();
+                    auto const colon = full.rfind(':');
+                    if ((colon == std::string::npos ? full : full.substr(colon + 1u)) == RoleName[r])
+                        assets.role[r] = j;
+                }
+                if (assets.role[r] == NoParent)
+                    return {};
+            }
+            // the skeleton's parent (its units: e.g. centimetres scaled to metres), turned to face -z (as a soldier does), and so
+            // the joints' bind pose in a soldier's space
+            auto const& armature = aGraph.node(parents.at(skinJoints[root])).trs();
+            assets.armature = sg::i_node::trs_transform{ vec3{}, times(about_y(std::numbers::pi), armature.rotation), armature.scale };
+            auto const units = armature.scale.x;
+            for (auto j : assets.order)
+            {
+                auto& joint = assets.joints[j];
+                if (joint.parent == NoParent)
+                {
+                    joint.bindRotation = times(assets.armature.rotation, joint.bind.rotation);
+                    joint.bindPosition = rotate(assets.armature.rotation, joint.bind.translation * units);
+                }
+                else
+                {
+                    auto const& parent = assets.joints[joint.parent];
+                    joint.bindRotation = times(parent.bindRotation, joint.bind.rotation);
+                    joint.bindPosition = parent.bindPosition + rotate(parent.bindRotation, joint.bind.translation * units);
+                }
+            }
+            // its clips (by name: "Walking", "Running" and so on)
+            for (auto a = firstAnimation; a < lastAnimation; ++a)
+            {
+                auto const& name = aGraph.animation(a).name();
+                if (!name.has_value())
+                    continue;
+                auto lower = name.value().to_std_string();
+                std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+                auto& clip = lower.find("walk") != std::string::npos ? assets.walking : lower.find("run") != std::string::npos ? assets.running : assets.walking;
+                if (clip || (lower.find("walk") == std::string::npos && lower.find("run") == std::string::npos))
+                    continue;
+                clip = read_clip(aGraph, assets, a);
+            }
+
+            // the rifle: its mesh, and its vertices (as its model places them)
+            nodes.clear();
+            parents.clear();
+            walk(rifleTemplate);
+            auto const rifle = std::find_if(nodes.begin(), nodes.end(), [&](sg::index aNode) { return aGraph.node(aNode).has_mesh() && !aGraph.node(aNode).has_skin(); });
+            if (rifle == nodes.end())
+                return {};
+            assets.rifle = aGraph.node(*rifle).mesh();
+            std::vector<placement> chain;
+            for (auto node = *rifle; node != rifleTemplate; node = parents.at(node))
+                chain.push_back(placement{ aGraph.node(node).trs().translation, aGraph.node(node).trs().rotation });
+            std::vector<vec3> vertices;
+            for (std::uint32_t p = 0u; p < aGraph.mesh(assets.rifle).primitive_count(); ++p)
+            {
+                std::uint32_t components = 0u;
+                auto const positions = sg::read_accessor(aGraph, aGraph.mesh(assets.rifle).primitive(p).attributes().attribute(sg::vertex_attribute::POSITION), components);
+                for (std::size_t v = 0u; v + 2u < positions.size(); v += components)
+                {
+                    vec3 vertex{ positions[v], positions[v + 1u], positions[v + 2u] };
+                    for (auto const& link : chain)
+                        vertex = link.position + rotate(link.rotation, vertex);
+                    vertices.push_back(vertex);
+                }
+            }
+            if (vertices.empty())
+                return {};
+            // its barrel along its longer horizontal axis, y up; its muzzle the end that is the slimmer (its stock's is the deeper):
+            // scaled and turned so that its muzzle and butt are a soldier's rifle's (see soldier_assets)
+            vec3 low = vertices[0];
+            vec3 high = vertices[0];
+            for (auto const& v : vertices)
+                for (std::size_t a = 0u; a < 3u; ++a)
+                {
+                    low[a] = std::min(low[a], v[a]);
+                    high[a] = std::max(high[a], v[a]);
+                }
+            std::size_t const along = (high.x - low.x) >= (high.z - low.z) ? 0u : 2u;
+            auto const length = high[along] - low[along];
+            auto const end = [&](bool aLow)
+            {
+                // (an end's slice: its extent up and across, and its middle)
+                vec3 from{ 1e9, 1e9, 1e9 };
+                vec3 to{ -1e9, -1e9, -1e9 };
+                for (auto const& v : vertices)
+                    if (aLow ? v[along] <= low[along] + 0.03 * length : v[along] >= high[along] - 0.03 * length)
+                        for (std::size_t a = 0u; a < 3u; ++a)
+                        {
+                            from[a] = std::min(from[a], v[a]);
+                            to[a] = std::max(to[a], v[a]);
+                        }
+                return std::pair{ to.y - from.y, (from + to) / 2.0 };
+            };
+            auto const [lowDepth, lowMiddle] = end(true);
+            auto const [highDepth, highMiddle] = end(false);
+            bool const muzzleLow = lowDepth <= highDepth;
+            auto muzzle = muzzleLow ? lowMiddle : highMiddle;
+            muzzle[along] = muzzleLow ? low[along] : high[along];
+            vec3 towardsMuzzle{};
+            towardsMuzzle[along] = muzzleLow ? -1.0 : 1.0;
+            auto const scale = std::abs(soldier_assets::MuzzleZ) / length;
+            auto const turn = align(towardsMuzzle, vec3{ 0.0, 1.0, 0.0 }, vec3{ 0.0, 0.0, -1.0 }, vec3{ 0.0, 1.0, 0.0 });
+            vec3 const gameMuzzle{ 0.0, soldier_assets::MuzzleY, soldier_assets::MuzzleZ };
+            auto const translation = gameMuzzle - rotate(turn, muzzle * scale);
+            // (the transformation of the rifle's mesh: its nodes' (in its model), then this)
+            placement ofMesh{ vec3{}, Identity };
+            for (auto const& link : chain)
+                ofMesh = placement{ link.position + rotate(link.rotation, ofMesh.position), times(link.rotation, ofMesh.rotation) };
+            assets.rifleTransform = sg::i_node::trs_transform{ translation + rotate(turn, ofMesh.position * scale), times(turn, ofMesh.rotation),
+                vec3{ scale, scale, scale } };
+            scalar top = -1e9;
+            for (auto const& v : vertices)
+            {
+                assets.rifleVertices.push_back(translation + rotate(turn, v * scale));
+                top = std::max(top, assets.rifleVertices.back().y);
+            }
+            // (its sight line: just over its top (e.g. over an optic's housing))
+            assets.sightHeight = top + 0.012;
+        }
+        catch (std::exception const&)
+        {
+            return {};
+        }
+
+        // the player's sleeves and gloves (first person), holding the rifle (in its space): right, on its pistol grip; left, under
+        // its handguard
+        {
+            auto const sleeve = add_material(aGraph, color{ 0x2A, 0x30, 0x48 }, 0.85, 0.0, "CT view sleeves");
+            auto const glove = add_material(aGraph, color{ 0x1E, 0x1E, 0x20 }, 0.7, 0.0, "CT view gloves");
+            mesh_data m;
+            binding const rigid{};
+            superellipsoid(m[glove], vec3{ 0.0, -0.08, -0.31 }, vec3{ 0.036, 0.05, 0.05 }, 0.55, rigid);
+            capsule(m[glove], vec3{ 0.004, -0.095, -0.27 }, vec3{ 0.02, -0.12, -0.22 }, 0.031, 0.034, rigid);
+            capsule(m[sleeve], vec3{ 0.02, -0.12, -0.22 }, vec3{ 0.14, -0.28, 0.10 }, 0.042, 0.05, rigid);
+            superellipsoid(m[glove], vec3{ 0.0, -0.075, -0.62 }, vec3{ 0.04, 0.034, 0.055 }, 0.55, rigid);
+            capsule(m[glove], vec3{ -0.01, -0.085, -0.59 }, vec3{ -0.035, -0.11, -0.54 }, 0.031, 0.034, rigid);
+            capsule(m[sleeve], vec3{ -0.035, -0.11, -0.54 }, vec3{ -0.2, -0.27, -0.2 }, 0.042, 0.05, rigid);
+            assets.viewArms = add_mesh(aGraph, m, "CT view arms", false);
+        }
+        aGraph.touch();
+        return assets;
+    }
+
+    ct_rig add_ct(sg::scene_graph_3d& aGraph, ct_assets const& aAssets, soldier_rig const& aSoldier, std::string const& aName)
+    {
+        ct_rig rig;
+        rig.armature = aGraph.add_node(aName + " CT", aAssets.armature, aSoldier.root);
+        rig.joints.resize(aAssets.joints.size());
+        for (auto j : aAssets.order)
+        {
+            auto const& joint = aAssets.joints[j];
+            rig.joints[j] = aGraph.add_node(aName + " CT joint " + std::to_string(j), joint.bind,
+                joint.parent == NoParent ? rig.armature : rig.joints[joint.parent]);
+        }
+        rig.body = aGraph.add_node(aName + " CT body", sg::i_node::trs_transform{}, rig.armature, aAssets.body);
+        sg::skin skin;
+        skin.set_name(aName + " CT skin");
+        skin.set_inverse_bind_matrices(aAssets.inverseBindMatrices);
+        skin.set_skeleton(rig.joints[aAssets.order.front()]);
+        for (auto j : rig.joints)
+            skin.joints().push_back(j);
+        aGraph.node(rig.body).set_skin(aGraph.add(skin));
+        rig.rifle = aGraph.add_node(aName + " CT rifle", aAssets.rifleTransform, aSoldier.rifle, aAssets.rifle);
+        aGraph.touch();
+        return rig;
+    }
+
+    void advance_ct(ct_assets const& aAssets, ct_gait& aGait, scalar aSpeed, scalar aForward, scalar aSideways, bool aOnItsFeet, scalar aDelta)
+    {
+        // (its legs: turned to the way it is going, as far as 75 degrees from its facing (its waist twisting no further: going
+        // sideways, its feet slip a little); going backwards (more than a little), facing away from it, its clips played backwards)
+        scalar constexpr MaxLegTurn = std::numbers::pi * 75.0 / 180.0;
+        aGait.speed = aSpeed;
+        scalar legs = 0.0;
+        scalar direction = 1.0;
+        if (aOnItsFeet && aSpeed > 0.3)
+        {
+            auto const heading = std::atan2(aSideways, aForward);
+            if (aForward < -0.2)
+            {
+                direction = -1.0;
+                legs = heading - std::copysign(std::numbers::pi, heading);
+            }
+            else
+                legs = heading;
+            legs = std::clamp(legs, -MaxLegTurn, MaxLegTurn);
+        }
+        aGait.legs += (legs - aGait.legs) * std::min(10.0 * aDelta, 1.0);
+        if (!aOnItsFeet || (!aAssets.walking && !aAssets.running))
+            return;
+        // (its cycle: a cycle's length on the ground (the walking clip's and the running clip's, mixed by its speed) at a time)
+        auto const length = [](std::optional<ct_assets::clip> const& aClip) { return aClip ? aClip->speed * aClip->duration : 0.0; };
+        auto const run = running_mix(aAssets, aSpeed);
+        auto const cycle = length(aAssets.walking) * (1.0 - run) + length(aAssets.running) * run;
+        aGait.cycle += direction * aSpeed * aDelta / std::max(cycle, 0.1);
+        aGait.cycle -= std::floor(aGait.cycle);
+    }
+
+    void pose_ct(sg::scene_graph_3d& aGraph, ct_assets const& aAssets, ct_rig const& aRig, soldier_rig const& aSoldier, bool aAlive,
+        soldier_pose const& aPose, ct_gait const& aGait)
+    {
+        // (everything in the soldier's space, where its joints turn from its bind pose, in which they aren't turned at all)
+        auto const& p = bind_positions();
+        auto soldier = placed(aGraph, aSoldier);
+        auto const& joints = aAssets.joints;
+        auto const& role = aAssets.role;
+        auto const units = aAssets.armature.scale.x;
+        auto const root = aAssets.order.front();
+        // moving on its feet, its hips and legs (and its toes) its clips' (its legs turned to the way it is going, its waist
+        // twisting back, up its spine, to its facing), and the soldier's hips moved with its own (so its upper body, and the rifle,
+        // with them)
+        auto const clipped = clip_weight(aAssets, aAlive, aPose, aGait);
+        std::vector<bool> lower(joints.size(), false);
+        std::vector<vec4> clipRotation;
+        if (clipped > 0.0)
+        {
+            for (auto j : aAssets.order)
+                lower[j] = j == root || j == role[ct_assets::UpLegL] || j == role[ct_assets::UpLegR] || (joints[j].parent != NoParent &&
+                    joints[j].parent != root && lower[joints[j].parent]);
+            auto const run = running_mix(aAssets, aGait.speed);
+            std::vector<vec4> turns;
+            vec3 hips;
+            sample(run < 1.0 ? *aAssets.walking : *aAssets.running, aGait.cycle, turns, hips);
+            if (run > 0.0 && run < 1.0)
+            {
+                std::vector<vec4> runningTurns;
+                vec3 runningHips;
+                sample(*aAssets.running, aGait.cycle, runningTurns, runningHips);
+                for (std::size_t j = 0u; j < turns.size(); ++j)
+                    turns[j] = nlerp(turns[j], runningTurns[j], run);
+                hips = hips * (1.0 - run) + runningHips * run;
+            }
+            auto const legs = times(about_y(-aGait.legs), aAssets.armature.rotation);
+            clipRotation.resize(joints.size());
+            for (auto j : aAssets.order)
+                clipRotation[j] = times(joints[j].parent == NoParent ? legs : clipRotation[joints[j].parent], turns[j]);
+            auto const ownHips = joints[root].bindPosition + (soldier[joint::Hips].position - p[joint::Hips]);
+            auto const clipHips = rotate(legs, hips);
+            auto hipsTransform = aGraph.node(aSoldier.joints[joint::Hips]).trs();
+            hipsTransform.translation = hipsTransform.translation + (clipHips - ownHips) * clipped;
+            aGraph.node(aSoldier.joints[joint::Hips]).set_trs(hipsTransform);
+            soldier = placed(aGraph, aSoldier);
+        }
+        auto const twist = [&](scalar aShare) { return about_y(-aGait.legs * clipped * aShare); };
+        std::vector<vec4> rotation(joints.size(), Identity);
+        std::vector<vec3> position(joints.size());
+        std::vector<std::optional<vec4>> reached(joints.size());
+        auto const turned = [&](std::size_t aJoint, vec4 const& aTurn) { return times(aTurn, joints[aJoint].bindRotation); };
+        auto const local = [&](std::size_t aJoint) { return joints[aJoint].bind.translation * units; };
+        // a limb (its upper and lower bones and its end) reaching for a point, its middle joint bending towards another: each bone
+        // turned to point at the next joint, bending as it does in the bind pose
+        auto const reach = [&](std::size_t aUpper, std::size_t aLower, std::size_t aEnd, vec3 const& aTarget, vec3 const& aPole)
+        {
+            reach_limb(aAssets, position, reached, aUpper, aLower, aEnd, aTarget, aPole);
+        };
+        // its hands' targets: alive, its rifle's grips (the left as far forward as it reaches); dead, the soldier's hands
+        auto const& rifle = soldier[JointCount];
+        auto const onRifle = [&](vec3 const& aPoint) { return rifle.position + rotate(rifle.rotation, aPoint); };
+        auto const ankle = [&](std::size_t aFoot, std::size_t aSoldierFoot)
+        {
+            // (its ankle is higher than the soldier's: as far above the soldier's, in the foot's own up)
+            return soldier[aSoldierFoot].position + rotate(soldier[aSoldierFoot].rotation, vec3{ 0.0, joints[aFoot].bindPosition.y - p[aSoldierFoot].y, 0.0 });
+        };
+        for (auto j : aAssets.order)
+        {
+            auto const& joint = joints[j];
+            auto const parentRotation = joint.parent == NoParent ? aAssets.armature.rotation : rotation[joint.parent];
+            if (joint.parent == NoParent)
+                position[j] = joint.bindPosition;
+            else
+                position[j] = position[joint.parent] + rotate(rotation[joint.parent], local(j));
+            rotation[j] = times(parentRotation, joint.bind.rotation);
+            if (j == role[ct_assets::Hips])
+            {
+                position[j] = joint.bindPosition + (soldier[joint::Hips].position - p[joint::Hips]);
+                rotation[j] = turned(j, soldier[joint::Hips].rotation);
+            }
+            else if (j == role[ct_assets::Spine])
+                rotation[j] = turned(j, times(twist(0.6), soldier[joint::Spine].rotation));
+            else if (j == role[ct_assets::Spine1])
+                rotation[j] = turned(j, times(twist(0.3), nlerp(soldier[joint::Spine].rotation, soldier[joint::Chest].rotation, 0.5)));
+            else if (j == role[ct_assets::Spine2] || j == role[ct_assets::ShoulderL] || j == role[ct_assets::ShoulderR])
+                rotation[j] = turned(j, soldier[joint::Chest].rotation);
+            else if (j == role[ct_assets::Neck])
+                rotation[j] = turned(j, soldier[joint::Neck].rotation);
+            else if (j == role[ct_assets::Head])
+                rotation[j] = turned(j, soldier[joint::Head].rotation);
+            else if (j == role[ct_assets::FootL])
+                rotation[j] = turned(j, soldier[joint::FootL].rotation);
+            else if (j == role[ct_assets::FootR])
+                rotation[j] = turned(j, soldier[joint::FootR].rotation);
+            else if (j == role[ct_assets::ArmL])
+            {
+                vec3 target = soldier[joint::HandL].position;
+                if (aAlive)
+                {
+                    auto const span = local(role[ct_assets::ForeArmL]).magnitude() + local(role[ct_assets::HandL]).magnitude() - 0.005;
+                    for (scalar z = WristLFurthest; z <= WristLNearest + 1e-9; z += 0.02)
+                    {
+                        target = onRifle(wrist_l(z));
+                        if ((target - position[j]).magnitude() <= span)
+                            break;
+                    }
+                }
+                reach(j, role[ct_assets::ForeArmL], role[ct_assets::HandL], target, soldier[joint::ForearmL].position);
+            }
+            else if (j == role[ct_assets::ArmR])
+                reach(j, role[ct_assets::ForeArmR], role[ct_assets::HandR], aAlive ? onRifle(WristR) : soldier[joint::HandR].position,
+                    soldier[joint::ForearmR].position);
+            else if (j == role[ct_assets::UpLegL])
+                reach(j, role[ct_assets::LegL], role[ct_assets::FootL], ankle(role[ct_assets::FootL], joint::FootL), soldier[joint::ShinL].position);
+            else if (j == role[ct_assets::UpLegR])
+                reach(j, role[ct_assets::LegR], role[ct_assets::FootR], ankle(role[ct_assets::FootR], joint::FootR), soldier[joint::ShinR].position);
+            if (reached[j])
+                rotation[j] = *reached[j];
+            if (lower[j])
+                rotation[j] = nlerp(rotation[j], clipRotation[j], clipped);
+            // (its local transformation: its bind pose's but turned (and, its hips, moved))
+            auto transform = joint.bind;
+            transform.rotation = unit_q(times(conjugate(parentRotation), rotation[j]));
+            if (joint.parent == NoParent)
+                transform.translation = rotate(conjugate(aAssets.armature.rotation), position[j]) / units;
+            aGraph.node(aRig.joints[j]).set_trs(transform);
+        }
+    }
+
+    namespace
+    {
+        // a ragdoll's bone: its node, and in the bind pose where it starts, how it's turned, its capsule's ends, the way it points,
+        // how thick and how heavy (kg)
+        ragdoll_bone_spec bone_spec(sg::index aNode, vec3 const& aStart, vec4 const& aRotation, vec3 const& aFrom, vec3 const& aTo, vec3 const& aAim,
+            scalar aRadius, scalar aMass)
+        {
+            return ragdoll_bone_spec{ aNode, aStart, aRotation, aFrom, aTo, aAim, aRadius, aMass };
+        }
+
+        // a ragdoll's bones in a soldier's space (as it died: its root's), from the world
+        std::array<bone_pose, BoneCount> in_soldier_space(sg::i_node::trs_transform const& aOrigin, std::array<bone_pose, BoneCount> const& aBones)
+        {
+            std::array<bone_pose, BoneCount> result;
+            auto const inverse = conjugate(aOrigin.rotation);
+            for (std::size_t b = 0u; b < BoneCount; ++b)
+                result[b] = bone_pose{ rotate(inverse, aBones[b].position - aOrigin.translation), unit_q(times(inverse, aBones[b].rotation)) };
+            return result;
+        }
+    }
+
+    ragdoll_skeleton soldier_skeleton(soldier_rig const& aSoldier)
+    {
+        // (its bind pose's joints aren't turned at all; its pelvis across its hips, its torso from its spine to its neck, its head,
+        // its limbs (its forearms to just past its hands), its feet from heel to toe, on the ground)
+        auto const& p = bind_positions();
+        vec4 const none = Identity;
+        auto const node = [&](std::size_t aJoint) { return aSoldier.joints[aJoint]; };
+        ragdoll_skeleton result;
+        result.metal = true;
+        auto& b = result.bones;
+        vec3 const up{ 0.0, 1.0, 0.0 };
+        b[Pelvis] = bone_spec(node(joint::Hips), p[joint::Hips], none, p[joint::ThighL] + vec3{ 0.0, 0.02, 0.0 }, p[joint::ThighR] + vec3{ 0.0, 0.02, 0.0 },
+            p[joint::Spine] - p[joint::Hips], 0.11, 11.0);
+        b[Torso] = bone_spec(node(joint::Spine), p[joint::Spine], none, p[joint::Spine] + up * 0.08, p[joint::Neck] - up * 0.06,
+            p[joint::Neck] - p[joint::Spine], 0.15, 24.0);
+        b[Skull] = bone_spec(node(joint::Head), p[joint::Head], none, p[joint::Head] + up * 0.05, p[joint::Head] + up * 0.17, up, 0.1, 5.0);
+        for (bool left : { true, false })
+        {
+            auto const upper = left ? joint::UpperArmL : joint::UpperArmR;
+            auto const fore = left ? joint::ForearmL : joint::ForearmR;
+            auto const hand = left ? joint::HandL : joint::HandR;
+            auto const thigh = left ? joint::ThighL : joint::ThighR;
+            auto const shin = left ? joint::ShinL : joint::ShinR;
+            auto const foot = left ? joint::FootL : joint::FootR;
+            b[left ? UpperArmLeft : UpperArmRight] = bone_spec(node(upper), p[upper], none, p[upper], p[fore], p[fore] - p[upper], 0.06, 2.5);
+            b[left ? ForearmLeft : ForearmRight] = bone_spec(node(fore), p[fore], none, p[fore], p[hand] + unit3(p[hand] - p[fore]) * 0.08,
+                p[hand] - p[fore], 0.05, 2.0);
+            b[left ? ThighLeft : ThighRight] = bone_spec(node(thigh), p[thigh], none, p[thigh], p[shin], p[shin] - p[thigh], 0.075, 9.0);
+            b[left ? ShinLeft : ShinRight] = bone_spec(node(shin), p[shin], none, p[shin], p[foot] + up * 0.03, p[foot] - p[shin], 0.055, 4.5);
+            vec3 const sole{ p[foot].x, 0.045, p[foot].z };
+            b[left ? FootLeft : FootRight] = bone_spec(node(foot), p[foot], none, sole + vec3{ 0.0, 0.0, 0.06 }, sole + vec3{ 0.0, 0.0, -0.16 },
+                vec3{ 0.0, 0.0, -1.0 }, 0.045, 1.2);
+        }
+        return result;
+    }
+
+    ragdoll_skeleton ct_skeleton(ct_assets const& aAssets, ct_rig const& aRig)
+    {
+        // (its bones' nodes its joints, turned in its bind pose as its model has them; its pelvis across its hips, its torso from its
+        // spine to its neck, its head to its top, its limbs, its feet from heel to toe, on the ground)
+        auto const& joints = aAssets.joints;
+        auto const& role = aAssets.role;
+        auto const at = [&](std::size_t aRole) { return joints[role[aRole]].bindPosition; };
+        auto const turned = [&](std::size_t aRole) { return joints[role[aRole]].bindRotation; };
+        auto const node = [&](std::size_t aRole) { return aRig.joints[role[aRole]]; };
+        // (a joint's child furthest along a way, in the bind pose: the top of its head, its toes)
+        auto const furthest = [&](std::size_t aRole, vec3 const& aWay)
+        {
+            auto const j = role[aRole];
+            vec3 result = joints[j].bindPosition;
+            for (auto const& child : joints)
+                if (child.parent == j && dot3(child.bindPosition - joints[j].bindPosition, aWay) > dot3(result - joints[j].bindPosition, aWay))
+                    result = child.bindPosition;
+            return result;
+        };
+        vec3 const up{ 0.0, 1.0, 0.0 };
+        ragdoll_skeleton result;
+        result.metal = false;
+        auto& b = result.bones;
+        b[Pelvis] = bone_spec(node(ct_assets::Hips), at(ct_assets::Hips), turned(ct_assets::Hips), at(ct_assets::UpLegL) + up * 0.02, at(ct_assets::UpLegR) + up * 0.02,
+            at(ct_assets::Spine) - at(ct_assets::Hips), 0.12, 11.0);
+        b[Torso] = bone_spec(node(ct_assets::Spine), at(ct_assets::Spine), turned(ct_assets::Spine), at(ct_assets::Spine) + up * 0.08, at(ct_assets::Neck) - up * 0.05,
+            at(ct_assets::Neck) - at(ct_assets::Spine), 0.15, 24.0);
+        auto const top = furthest(ct_assets::Head, up);
+        b[Skull] = bone_spec(node(ct_assets::Head), at(ct_assets::Head), turned(ct_assets::Head), at(ct_assets::Head) + up * 0.05,
+            at(ct_assets::Head) + (top - at(ct_assets::Head)) * 0.6, top - at(ct_assets::Head), 0.1, 5.0);
+        for (bool left : { true, false })
+        {
+            auto const arm = left ? ct_assets::ArmL : ct_assets::ArmR;
+            auto const fore = left ? ct_assets::ForeArmL : ct_assets::ForeArmR;
+            auto const hand = left ? ct_assets::HandL : ct_assets::HandR;
+            auto const thigh = left ? ct_assets::UpLegL : ct_assets::UpLegR;
+            auto const shin = left ? ct_assets::LegL : ct_assets::LegR;
+            auto const foot = left ? ct_assets::FootL : ct_assets::FootR;
+            b[left ? UpperArmLeft : UpperArmRight] = bone_spec(node(arm), at(arm), turned(arm), at(arm), at(fore), at(fore) - at(arm), 0.055, 2.5);
+            b[left ? ForearmLeft : ForearmRight] = bone_spec(node(fore), at(fore), turned(fore), at(fore), at(hand) + unit3(at(hand) - at(fore)) * 0.08,
+                at(hand) - at(fore), 0.045, 2.0);
+            b[left ? ThighLeft : ThighRight] = bone_spec(node(thigh), at(thigh), turned(thigh), at(thigh), at(shin), at(shin) - at(thigh), 0.075, 9.0);
+            b[left ? ShinLeft : ShinRight] = bone_spec(node(shin), at(shin), turned(shin), at(shin), at(foot), at(foot) - at(shin), 0.055, 4.5);
+            auto const toes = furthest(foot, vec3{ 0.0, 0.0, -1.0 });
+            vec3 const heel{ at(foot).x, 0.045, at(foot).z + 0.06 };
+            vec3 const tip{ toes.x, 0.045, toes.z - 0.05 };
+            b[left ? FootLeft : FootRight] = bone_spec(node(foot), at(foot), turned(foot), heel, tip, tip - heel, 0.045, 1.2);
+        }
+        return result;
+    }
+
+    void pose_soldier_ragdoll(sg::scene_graph_3d& aGraph, soldier_rig const& aSoldier, sg::i_node::trs_transform const& aOrigin,
+        std::array<bone_pose, BoneCount> const& aBones)
+    {
+        // (its root as it died; each joint turned as its bone is (its bind pose's joints aren't turned): its chest as its torso,
+        // its neck half way to its head, its hands as their forearms)
+        auto const& p = bind_positions();
+        auto const bones = in_soldier_space(aOrigin, aBones);
+        aGraph.node(aSoldier.root).set_trs(aOrigin);
+        std::array<vec4, JointCount> rotation;
+        rotation[joint::Hips] = bones[Pelvis].rotation;
+        rotation[joint::Spine] = bones[Torso].rotation;
+        rotation[joint::Chest] = bones[Torso].rotation;
+        rotation[joint::Neck] = nlerp(bones[Torso].rotation, bones[Skull].rotation, 0.5);
+        rotation[joint::Head] = bones[Skull].rotation;
+        rotation[joint::UpperArmL] = bones[UpperArmLeft].rotation;
+        rotation[joint::ForearmL] = bones[ForearmLeft].rotation;
+        rotation[joint::HandL] = bones[ForearmLeft].rotation;
+        rotation[joint::UpperArmR] = bones[UpperArmRight].rotation;
+        rotation[joint::ForearmR] = bones[ForearmRight].rotation;
+        rotation[joint::HandR] = bones[ForearmRight].rotation;
+        rotation[joint::ThighL] = bones[ThighLeft].rotation;
+        rotation[joint::ShinL] = bones[ShinLeft].rotation;
+        rotation[joint::FootL] = bones[FootLeft].rotation;
+        rotation[joint::ThighR] = bones[ThighRight].rotation;
+        rotation[joint::ShinR] = bones[ShinRight].rotation;
+        rotation[joint::FootR] = bones[FootRight].rotation;
+        for (std::size_t j = 0u; j < JointCount; ++j)
+        {
+            auto const parent = Parent[j];
+            auto const translation = parent == NoParent ? bones[Pelvis].position : p[j] - p[parent];
+            auto const local = parent == NoParent ? rotation[j] : unit_q(times(conjugate(rotation[parent]), rotation[j]));
+            aGraph.node(aSoldier.joints[j]).set_trs(sg::i_node::trs_transform{ translation, local });
+        }
+    }
+
+    void pose_ct_ragdoll(sg::scene_graph_3d& aGraph, ct_assets const& aAssets, ct_rig const& aRig, soldier_rig const& aSoldier,
+        sg::i_node::trs_transform const& aOrigin, std::array<bone_pose, BoneCount> const& aBones)
+    {
+        // (its soldier's root as it died; each joint a bone's turned as the bone is, the rest as in the bind pose (from their parents);
+        // its hips where its pelvis is)
+        auto const bones = in_soldier_space(aOrigin, aBones);
+        aGraph.node(aSoldier.root).set_trs(aOrigin);
+        auto const& joints = aAssets.joints;
+        auto const& role = aAssets.role;
+        auto const units = aAssets.armature.scale.x;
+        std::vector<vec4> rotation(joints.size());
+        auto const driven = [&](std::size_t aJoint) -> std::optional<vec4>
+        {
+            static constexpr std::pair<std::size_t, ragdoll_bone> sDriven[] =
+            {
+                { ct_assets::Hips, Pelvis }, { ct_assets::Spine, Torso }, { ct_assets::Head, Skull },
+                { ct_assets::ArmL, UpperArmLeft }, { ct_assets::ForeArmL, ForearmLeft }, { ct_assets::ArmR, UpperArmRight }, { ct_assets::ForeArmR, ForearmRight },
+                { ct_assets::UpLegL, ThighLeft }, { ct_assets::LegL, ShinLeft }, { ct_assets::FootL, FootLeft },
+                { ct_assets::UpLegR, ThighRight }, { ct_assets::LegR, ShinRight }, { ct_assets::FootR, FootRight }
+            };
+            for (auto const& [r, bone] : sDriven)
+                if (role[r] == aJoint)
+                    return bones[bone].rotation;
+            return {};
+        };
+        for (auto j : aAssets.order)
+        {
+            auto const& joint = joints[j];
+            auto const parentRotation = joint.parent == NoParent ? aAssets.armature.rotation : rotation[joint.parent];
+            rotation[j] = driven(j).value_or(times(parentRotation, joint.bind.rotation));
+            auto transform = joint.bind;
+            transform.rotation = unit_q(times(conjugate(parentRotation), rotation[j]));
+            if (joint.parent == NoParent)
+                transform.translation = rotate(conjugate(aAssets.armature.rotation), bones[Pelvis].position) / units;
+            aGraph.node(aRig.joints[j]).set_trs(transform);
+        }
     }
 }

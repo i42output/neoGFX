@@ -50,6 +50,9 @@ namespace neogfx::game
         void set_gravity(vec3f const& aGravity) override;
         void simulate(float aTimeStep, std::vector<engine_contact>& aContacts) override;
         void get_body_state(engine_body& aBody) const override;
+        void create_joint(engine_joint const& aJoint) override;
+        void destroy_joint(entity_id aJoint) override;
+        void update_joint(engine_joint const& aJoint) override;
     public:
         struct meta
         {

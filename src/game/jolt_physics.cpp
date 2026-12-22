@@ -40,6 +40,8 @@
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Constraints/SwingTwistConstraint.h>
+#include <Jolt/Physics/Constraints/HingeConstraint.h>
 
 #include <neogfx/game/jolt_physics.hpp>
 
@@ -175,6 +177,7 @@ namespace neogfx::game
             engine_body_type type;
         };
         std::unordered_map<entity_id, body> bodies;
+        std::unordered_map<entity_id, JPH::Ref<JPH::TwoBodyConstraint>> joints;
         std::mutex contactsMutex;
         std::vector<engine_contact>* contacts = nullptr;
         std::set<std::pair<entity_id, entity_id>> touching;
@@ -198,6 +201,9 @@ namespace neogfx::game
         }
         ~engine()
         {
+            for (auto const& [entity, j] : joints)
+                system.RemoveConstraint(j.GetPtr());
+            joints.clear();
             auto& bodyInterface = system.GetBodyInterface();
             for (auto const& [entity, b] : bodies)
             {
@@ -353,5 +359,107 @@ namespace neogfx::game
         aBody.orientation = vec4f{ rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW() };
         aBody.velocity = from_jolt(bodyInterface.GetLinearVelocity(b->second.id));
         aBody.angularVelocity = from_jolt(bodyInterface.GetAngularVelocity(b->second.id));
+    }
+
+    namespace
+    {
+        // a joint's spring (a motor driving it to its target, if it has one) and friction; (Jolt's swing twist constraint's space: its
+        // x its twist axis, its y its plane axis crossed with it, its z its plane axis: a joint's z, -y and x)
+        void drive(JPH::TwoBodyConstraint& aConstraint, engine_joint const& aJoint)
+        {
+            JPH::SpringSettings const spring{ JPH::ESpringMode::FrequencyAndDamping, aJoint.hertz, aJoint.dampingRatio };
+            auto const motor = aJoint.hertz > 0.0f ? JPH::EMotorState::Position : JPH::EMotorState::Off;
+            auto const& t = aJoint.target;
+            if (aJoint.type == joint_type::Ball)
+            {
+                auto& constraint = static_cast<JPH::SwingTwistConstraint&>(aConstraint);
+                constraint.SetMaxFrictionTorque(aJoint.friction);
+                constraint.GetSwingMotorSettings().mSpringSettings = spring;
+                constraint.GetTwistMotorSettings().mSpringSettings = spring;
+                constraint.SetSwingMotorState(motor);
+                constraint.SetTwistMotorState(motor);
+                constraint.SetTargetOrientationCS(JPH::Quat{ t.z, -t.y, t.x, t.w }.Normalized());
+            }
+            else
+            {
+                auto& constraint = static_cast<JPH::HingeConstraint&>(aConstraint);
+                constraint.SetMaxFrictionTorque(aJoint.friction);
+                constraint.GetMotorSettings().mSpringSettings = spring;
+                constraint.SetMotorState(motor);
+                // (its angle about z, within a half turn either way: the quaternion's w made positive)
+                constraint.SetTargetAngle(2.0f * std::atan2(t.w < 0.0f ? -t.z : t.z, std::abs(t.w)));
+            }
+        }
+    }
+
+    void jolt_physics_3d::create_joint(engine_joint const& aJoint)
+    {
+        auto const first = iEngine->bodies.find(aJoint.first);
+        auto const second = iEngine->bodies.find(aJoint.second);
+        if (first == iEngine->bodies.end() || second == iEngine->bodies.end())
+            return;
+        auto const point = [](vec3f const& aPoint) { return JPH::RVec3{ aPoint.x, aPoint.y, aPoint.z }; };
+        auto const axis = [](vec4f const& aAxes, vec3f const& aAxis) { return to_jolt(engine_physics_detail::rotate(aAxes, aAxis)).Normalized(); };
+        vec3f const x{ 1.0f, 0.0f, 0.0f };
+        vec3f const z{ 0.0f, 0.0f, 1.0f };
+        float const lower = aJoint.twist_limited() ? std::max(aJoint.lowerTwist, -JPH::JPH_PI) : -JPH::JPH_PI;
+        float const upper = aJoint.twist_limited() ? std::min(aJoint.upperTwist, JPH::JPH_PI) : JPH::JPH_PI;
+        JPH::Ref<JPH::TwoBodyConstraintSettings> settings;
+        if (aJoint.type == joint_type::Ball)
+        {
+            auto ball = new JPH::SwingTwistConstraintSettings{};
+            ball->mSpace = JPH::EConstraintSpace::WorldSpace;
+            ball->mPosition1 = point(aJoint.firstWorldPoint);
+            ball->mTwistAxis1 = axis(aJoint.firstWorldAxes, z);
+            ball->mPlaneAxis1 = axis(aJoint.firstWorldAxes, x);
+            ball->mPosition2 = point(aJoint.secondWorldPoint);
+            ball->mTwistAxis2 = axis(aJoint.secondWorldAxes, z);
+            ball->mPlaneAxis2 = axis(aJoint.secondWorldAxes, x);
+            ball->mNormalHalfConeAngle = ball->mPlaneHalfConeAngle = aJoint.swing_limited() ? std::min(aJoint.swing, JPH::JPH_PI) : JPH::JPH_PI;
+            ball->mTwistMinAngle = lower;
+            ball->mTwistMaxAngle = upper;
+            ball->mMaxFrictionTorque = aJoint.friction;
+            settings = ball;
+        }
+        else
+        {
+            auto hinge = new JPH::HingeConstraintSettings{};
+            hinge->mSpace = JPH::EConstraintSpace::WorldSpace;
+            hinge->mPoint1 = point(aJoint.firstWorldPoint);
+            hinge->mHingeAxis1 = axis(aJoint.firstWorldAxes, z);
+            hinge->mNormalAxis1 = axis(aJoint.firstWorldAxes, x);
+            hinge->mPoint2 = point(aJoint.secondWorldPoint);
+            hinge->mHingeAxis2 = axis(aJoint.secondWorldAxes, z);
+            hinge->mNormalAxis2 = axis(aJoint.secondWorldAxes, x);
+            hinge->mLimitsMin = lower;
+            hinge->mLimitsMax = upper;
+            hinge->mMaxFrictionTorque = aJoint.friction;
+            settings = hinge;
+        }
+        auto* const constraint = iEngine->system.GetBodyInterface().CreateConstraint(settings.GetPtr(), first->second.id, second->second.id);
+        if (constraint == nullptr)
+            return;
+        drive(*constraint, aJoint);
+        iEngine->system.AddConstraint(constraint);
+        iEngine->joints[aJoint.entity] = constraint;
+        iEngine->system.GetBodyInterface().ActivateConstraint(constraint);
+    }
+
+    void jolt_physics_3d::destroy_joint(entity_id aJoint)
+    {
+        auto const j = iEngine->joints.find(aJoint);
+        if (j == iEngine->joints.end())
+            return;
+        iEngine->system.RemoveConstraint(j->second.GetPtr());
+        iEngine->joints.erase(j);
+    }
+
+    void jolt_physics_3d::update_joint(engine_joint const& aJoint)
+    {
+        auto const j = iEngine->joints.find(aJoint.entity);
+        if (j == iEngine->joints.end())
+            return;
+        drive(*j->second, aJoint);
+        iEngine->system.GetBodyInterface().ActivateConstraint(j->second.GetPtr());
     }
 }

@@ -19,10 +19,15 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #pragma once
 
 #include <array>
+#include <cstdint>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include <neogfx/core/numerical.hpp>
 #include <neogfx/gfx/scene_graph.hpp>
+
+#include <shooter/ragdoll.hpp>
 
 namespace shooter
 {
@@ -82,8 +87,95 @@ namespace shooter
         scalar fallen = 0.0;    // 0 alive .. 1 lying dead (fallen backwards)
     };
 
+    // A counter-terrorist (CT): a model made elsewhere (e.g. Meshy), a glTF skinned mesh on a Mixamo skeleton (in its own units,
+    // its feet at its origin, facing +z), holding a rifle model of its own (its barrel along x). A CT soldier is a soldier (see
+    // add_soldier) whose body and rifle are hidden: its skeleton is posed to follow the soldier's (see pose_ct), its rifle laid
+    // over the soldier's (scaled so that its butt and muzzle are the soldier's rifle's), its hands on its rifle's grips.
+    struct ct_assets
+    {
+        struct joint
+        {
+            std::size_t parent;                         // (an index into joints, or none: the skeleton's root)
+            neogfx::scene_graph::index node;            // the model's (its bind pose)
+            neogfx::scene_graph::i_node::trs_transform bind;
+            neogfx::vec4 bindRotation;                  // in a soldier's space (see soldier_rig): metres, facing -z
+            vec3 bindPosition;
+        };
+        // the joints it is posed by (Mixamo's)
+        enum role : std::size_t
+        {
+            Hips, Spine, Spine1, Spine2, Neck, Head,
+            ShoulderL, ArmL, ForeArmL, HandL,
+            ShoulderR, ArmR, ForeArmR, HandR,
+            UpLegL, LegL, FootL,
+            UpLegR, LegR, FootR,
+            RoleCount
+        };
+        neogfx::scene_graph::i_node::trs_transform armature;    // the skeleton's parent: its units, turned to face -z
+        std::vector<joint> joints;                      // (the skin's, in its order)
+        std::vector<std::size_t> order;                 // (the joints, parents first)
+        std::array<std::size_t, RoleCount> role;
+        neogfx::scene_graph::index body;                // the skinned mesh
+        neogfx::scene_graph::index inverseBindMatrices;
+        neogfx::scene_graph::index rifle;               // the rifle mesh
+        neogfx::scene_graph::i_node::trs_transform rifleTransform;  // (its space to a soldier's rifle's)
+        std::vector<vec3> rifleVertices;                // (in a soldier's rifle's space)
+        scalar sightHeight = 0.0;                       // (its sight line: just over its top, in a soldier's rifle's space)
+        neogfx::scene_graph::index viewArms;            // the player's sleeves and gloves, in a soldier's rifle's space (first person)
+        // its clips (the model's own animations, if it has them: walking and running, in place, a cycle each), sampled evenly
+        struct clip
+        {
+            scalar duration = 0.0;                      // seconds: a cycle (two steps)
+            scalar speed = 0.0;                         // m/s: how fast its feet on the ground go back (its pace)
+            scalar plant = 0.0;                         // 0 .. 1: where in its cycle its left foot is furthest forward (its heel striking)
+            std::vector<std::vector<neogfx::vec4>> rotations;   // (by frame, by joint: as its parent turns it)
+            std::vector<vec3> hips;                     // (by frame: its hips' position, in metres, in the skeleton's parent's axes)
+        };
+        std::optional<clip> walking;
+        std::optional<clip> running;
+    };
+
+    // how a CT is going (see advance_ct): where it is in its clips' cycle (from its left heel striking), which way its legs are
+    // turned (from its facing: running sideways or backwards, its legs turn to the way it is going, its upper body facing its aim)
+    struct ct_gait
+    {
+        scalar cycle = 0.0;     // 0 .. 1
+        scalar legs = 0.0;      // radians: to its right (the way it is going, or, backwards, opposite it)
+        scalar speed = 0.0;     // m/s, over the ground
+    };
+
+    struct ct_rig
+    {
+        neogfx::scene_graph::index armature;
+        std::vector<neogfx::scene_graph::index> joints;
+        neogfx::scene_graph::index body;
+        neogfx::scene_graph::index rifle;               // (a child of the soldier's rifle)
+    };
+
     // the meshes (and their materials) of soldiers, added to a graph once
     soldier_assets add_soldier_assets(neogfx::scene_graph::scene_graph_3d& aGraph);
+    // the CT model and its rifle model (glTF files), added to a graph once (out of its scene: their nodes but a template); none if
+    // a file is missing or isn't a rigged character (Mixamo's joints) and a rifle
+    std::optional<ct_assets> add_ct_assets(neogfx::scene_graph::scene_graph_3d& aGraph, std::string const& aCharacterFile, std::string const& aRifleFile);
+    // a soldier's CT: its skeleton and body (under the soldier's root) and rifle (on the soldier's rifle)
+    ct_rig add_ct(neogfx::scene_graph::scene_graph_3d& aGraph, ct_assets const& aAssets, soldier_rig const& aSoldier, std::string const& aName);
+    // a CT's gait, a moment on: on its feet, its cycle turning as fast as its clips' feet keep pace with the ground at its speed
+    // (going forwards, or backwards), and its legs turning to the way it is going (aForward and aSideways: as in soldier_pose)
+    void advance_ct(ct_assets const& aAssets, ct_gait& aGait, scalar aSpeed, scalar aForward, scalar aSideways, bool aOnItsFeet, scalar aDelta);
+    // pose a CT as its soldier is posed (see pose_soldier): its hips, torso, head and feet turned as the soldier's are, its legs reaching
+    // for the soldier's feet and, alive, its hands for its rifle's grips (dead: for the soldier's hands); on its feet and moving, its
+    // hips and legs as its clips have them (walking, running, or between the two, at aGait), and the soldier's hips (so its torso and
+    // rifle) moved with its own
+    void pose_ct(neogfx::scene_graph::scene_graph_3d& aGraph, ct_assets const& aAssets, ct_rig const& aRig, soldier_rig const& aSoldier, bool aAlive,
+        soldier_pose const& aPose, ct_gait const& aGait);
+    // the skeletons ragdolls are made for (see make_ragdoll): a soldier's (a cyborg's), and a CT's (a human's)
+    ragdoll_skeleton soldier_skeleton(soldier_rig const& aSoldier);
+    ragdoll_skeleton ct_skeleton(ct_assets const& aAssets, ct_rig const& aRig);
+    // pose a dead soldier (a cyborg) or CT as its ragdoll's bones lie (aBones), its soldier's root as it was when it died (aOrigin)
+    void pose_soldier_ragdoll(neogfx::scene_graph::scene_graph_3d& aGraph, soldier_rig const& aSoldier, neogfx::scene_graph::i_node::trs_transform const& aOrigin,
+        std::array<bone_pose, BoneCount> const& aBones);
+    void pose_ct_ragdoll(neogfx::scene_graph::scene_graph_3d& aGraph, ct_assets const& aAssets, ct_rig const& aRig, soldier_rig const& aSoldier,
+        neogfx::scene_graph::i_node::trs_transform const& aOrigin, std::array<bone_pose, BoneCount> const& aBones);
     // a soldier of the red or the blue team: its nodes (a root and, under it, its skeleton, body, rifle and flash) and its skin
     soldier_rig add_soldier(neogfx::scene_graph::scene_graph_3d& aGraph, soldier_assets const& aAssets, std::string const& aName, bool aRed);
     // pose a soldier: its root's and joints' transformations

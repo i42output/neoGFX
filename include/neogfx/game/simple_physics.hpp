@@ -31,6 +31,7 @@
 #include <neogfx/game/clock.hpp>
 #include <neogfx/game/game_world.hpp>
 
+#include <memory>
 #include <mutex>
 #include <vector>
 
@@ -71,6 +72,8 @@ namespace neogfx::game
         // (see collision_detector::Contact) are pushed apart (by their masses: an entity without a rigid body (e.g. a scene's 
         // collider) or a massless one isn't moved) and their speed into each other is stopped, aRestitution of it bounced back
         // (0: none, 1: all), and their speed along each other slowed by friction (aFriction: the Coulomb coefficient).
+        //   3D: bodies joined by joints (see joint_3d) move as rigid bodies do (about their centres of mass, with their colliders'
+        // inertia), held by their joints and, with collision response, turned by what they touch where they touch it.
         bool collision_response_enabled() const;
         void enable_collision_response(float aRestitution = 0.0f, float aFriction = 0.5f);
         void disable_collision_response();
@@ -86,6 +89,9 @@ namespace neogfx::game
             float depth;
         };
         void respond(std::vector<contact> const& aContacts);
+        void gather_jointed();
+        void write_back_jointed();
+        struct jointed;     // (3D: the bodies joints join, and the joints: see simple_physics.cpp)
     public:
         struct meta
         {
@@ -134,6 +140,7 @@ namespace neogfx::game
         std::optional<response> iResponse;
         std::mutex iContactsMutex;
         std::vector<contact> iContacts;
+        std::unique_ptr<jointed> iJointed;
         neolib::sink iSink;
     };
 

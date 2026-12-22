@@ -90,6 +90,7 @@ namespace neogfx::game
         physx::PxMaterial* material = nullptr;
         bool gpu = false;
         std::unordered_map<entity_id, std::unique_ptr<body>> bodies;
+        std::unordered_map<entity_id, physx::PxD6Joint*> joints;
         std::vector<engine_contact>* contacts = nullptr;
         std::set<std::pair<entity_id, entity_id>> touching;
 
@@ -133,6 +134,9 @@ namespace neogfx::game
         }
         ~engine()
         {
+            for (auto const& [entity, j] : joints)
+                j->release();
+            joints.clear();
             for (auto const& [entity, b] : bodies)
                 b->actor->release();
             bodies.clear();
@@ -420,5 +424,101 @@ namespace neogfx::game
             aBody.velocity = body.velocity;
             aBody.angularVelocity = body.angularVelocity;
         }
+    }
+
+    namespace
+    {
+        // (PhysX's D6 joint twists about its frames' x and swings about their y and z: a joint's frames are turned so that its z,
+        // x and y are theirs)
+        physx::PxQuat const sToPhysX = [] { auto const q = engine_physics_detail::to_quaternion(mat33f{ { 0.0f, 0.0f, 1.0f }, { 1.0f, 0.0f, 0.0f }, { 0.0f, 1.0f, 0.0f } }); return physx::PxQuat{ q.x, q.y, q.z, q.w }; }();
+
+        physx::PxTransform joint_frame(vec3f const& aPoint, vec4f const& aAxes)
+        {
+            return physx::PxTransform{ physx::PxVec3{ aPoint.x, aPoint.y, aPoint.z }, (physx::PxQuat{ aAxes.x, aAxes.y, aAxes.z, aAxes.w }.getNormalized() * sToPhysX).getNormalized() };
+        }
+
+        // a joint's spring (a slerp drive to its target, as stiff and damped as its hertz and damping ratio make it, whatever its
+        // bodies' inertia) or, without one, its friction (a drive holding it still, as strong as its friction)
+        void drive(physx::PxD6Joint& aJoint, engine_joint const& aEngineJoint)
+        {
+            auto const& t = aEngineJoint.target;
+            physx::PxReal const omega = 2.0f * physx::PxPi * aEngineJoint.hertz;
+            if (aEngineJoint.hertz > 0.0f)
+                aJoint.setDrive(physx::PxD6Drive::eSLERP, physx::PxD6JointDrive{ omega * omega, 2.0f * aEngineJoint.dampingRatio * omega, PX_MAX_F32, true });
+            else if (aEngineJoint.friction > 0.0f)
+                aJoint.setDrive(physx::PxD6Drive::eSLERP, physx::PxD6JointDrive{ 0.0f, 1.0e6f, aEngineJoint.friction, false });
+            else
+                aJoint.setDrive(physx::PxD6Drive::eSLERP, physx::PxD6JointDrive{});
+            aJoint.setDrivePosition(physx::PxTransform{ physx::PxVec3{ 0.0f, 0.0f, 0.0f }, physx::PxQuat{ t.z, t.x, t.y, t.w }.getNormalized() });
+            aJoint.setDriveVelocity(physx::PxVec3{ 0.0f, 0.0f, 0.0f }, physx::PxVec3{ 0.0f, 0.0f, 0.0f });
+        }
+    }
+
+    void physx_physics_3d::create_joint(engine_joint const& aJoint)
+    {
+        auto const first = iEngine->bodies.find(aJoint.first);
+        auto const second = iEngine->bodies.find(aJoint.second);
+        if (first == iEngine->bodies.end() || second == iEngine->bodies.end())
+            return;
+        // (PhysX's frames are in its actors' spaces, from their positions, as neoGFX's are)
+        auto* const joint = physx::PxD6JointCreate(*iEngine->physics, first->second->actor, joint_frame(aJoint.firstPoint, aJoint.firstAxes),
+            second->second->actor, joint_frame(aJoint.secondPoint, aJoint.secondAxes));
+        if (joint == nullptr)
+            return;
+        // (its bodies collide, as any do, unless their masks share a bit)
+        joint->setConstraintFlag(physx::PxConstraintFlag::eCOLLISION_ENABLED, true);
+        physx::PxReal const greatest = physx::PxPi * 0.99f;
+        if (aJoint.twist_limited())
+        {
+            joint->setMotion(physx::PxD6Axis::eTWIST, physx::PxD6Motion::eLIMITED);
+            joint->setTwistLimit(physx::PxJointAngularLimitPair{ std::max(aJoint.lowerTwist, -greatest), std::min(aJoint.upperTwist, greatest) });
+        }
+        else
+            joint->setMotion(physx::PxD6Axis::eTWIST, physx::PxD6Motion::eFREE);
+        if (aJoint.type == joint_type::Hinge)
+        {
+            joint->setMotion(physx::PxD6Axis::eSWING1, physx::PxD6Motion::eLOCKED);
+            joint->setMotion(physx::PxD6Axis::eSWING2, physx::PxD6Motion::eLOCKED);
+        }
+        else if (aJoint.swing_limited())
+        {
+            auto const swing = std::clamp(aJoint.swing, 0.001f, greatest);
+            joint->setMotion(physx::PxD6Axis::eSWING1, physx::PxD6Motion::eLIMITED);
+            joint->setMotion(physx::PxD6Axis::eSWING2, physx::PxD6Motion::eLIMITED);
+            joint->setSwingLimit(physx::PxJointLimitCone{ swing, swing });
+        }
+        else
+        {
+            joint->setMotion(physx::PxD6Axis::eSWING1, physx::PxD6Motion::eFREE);
+            joint->setMotion(physx::PxD6Axis::eSWING2, physx::PxD6Motion::eFREE);
+        }
+#if PX_PHYSICS_VERSION >= ((5 << 24) + (6 << 16))
+        joint->setAngularDriveConfig(physx::PxD6AngularDriveConfig::eSLERP);
+#endif
+        drive(*joint, aJoint);
+        iEngine->joints[aJoint.entity] = joint;
+    }
+
+    void physx_physics_3d::destroy_joint(entity_id aJoint)
+    {
+        auto const j = iEngine->joints.find(aJoint);
+        if (j == iEngine->joints.end())
+            return;
+        j->second->release();
+        iEngine->joints.erase(j);
+    }
+
+    void physx_physics_3d::update_joint(engine_joint const& aJoint)
+    {
+        auto const j = iEngine->joints.find(aJoint.entity);
+        if (j == iEngine->joints.end())
+            return;
+        drive(*j->second, aJoint);
+        physx::PxRigidActor* actors[2] = {};
+        j->second->getActors(actors[0], actors[1]);
+        for (auto* actor : actors)
+            if (actor != nullptr && actor->is<physx::PxRigidDynamic>() != nullptr && actor->getScene() != nullptr &&
+                !(actor->is<physx::PxRigidDynamic>()->getRigidBodyFlags() & physx::PxRigidBodyFlag::eKINEMATIC))
+                actor->is<physx::PxRigidDynamic>()->wakeUp();
     }
 }

@@ -91,6 +91,7 @@ namespace neogfx::game
     template <typename ColliderType>
     void engine_physics<ColliderType>::forget_bodies()
     {
+        iJoints.clear();
         iBodies.clear();
         iGravity = std::nullopt;
     }
@@ -206,7 +207,10 @@ namespace neogfx::game
             if (existing == iBodies.end() || !same_shape(existing->second.body, wanted))
             {
                 if (existing != iBodies.end())
+                {
+                    drop_joints(entity);
                     destroy_body(entity);
+                }
                 create_body(wanted);
                 iBodies[entity] = tracked{ wanted, true };
                 continue;
@@ -224,11 +228,15 @@ namespace neogfx::game
         for (auto i = iBodies.begin(); i != iBodies.end();)
             if (!i->second.present)
             {
+                drop_joints(i->first);
                 destroy_body(i->first);
                 i = iBodies.erase(i);
             }
             else
                 ++i;
+        // joints
+        if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+            synchronize_joints();
         // forces: acceleration (turned by the body's angle) and universal gravitation; rigid bodies without colliders: moved
         // here (as simple_physics moves them)
         bool const universalGravitation = universal_gravitation_enabled() && iPhysicalConstants.gravitationalConstant != 0.0f;
@@ -263,6 +271,124 @@ namespace neogfx::game
             if (p0 != rigidBody.position || a0 != rigidBody.angle)
                 set_render_cache_dirty_no_lock(this->ecs(), entity);
         }
+    }
+
+    template <typename ColliderType>
+    void engine_physics<ColliderType>::synchronize_joints()
+    {
+        using namespace engine_physics_detail;
+        auto& ecs = this->ecs();
+        if (!ecs.component_registered(joint_3d::meta::id()))
+        {
+            for (auto const& [entity, joint] : iJoints)
+                destroy_joint(entity);
+            iJoints.clear();
+            return;
+        }
+        auto& joints = ecs.template component<joint_3d>();
+        scoped_component_lock<neolib::ecs::component<joint_3d>> lock{ joints };
+        for (auto& [entity, joint] : iJoints)
+            joint.present = false;
+        // (made again if its bodies, frames, type or limits change; changed if its spring or friction do)
+        auto const same_make = [](joint_3d const& aLeft, joint_3d const& aRight)
+        {
+            return aLeft.first == aRight.first && aLeft.second == aRight.second && aLeft.type == aRight.type &&
+                aLeft.firstPoint == aRight.firstPoint && aLeft.firstAxes == aRight.firstAxes && aLeft.secondPoint == aRight.secondPoint &&
+                aLeft.secondAxes == aRight.secondAxes && aLeft.swing == aRight.swing && aLeft.lowerTwist == aRight.lowerTwist &&
+                aLeft.upperTwist == aRight.upperTwist;
+        };
+        auto const same_drive = [](joint_3d const& aLeft, joint_3d const& aRight)
+        {
+            return aLeft.target == aRight.target && aLeft.hertz == aRight.hertz && aLeft.dampingRatio == aRight.dampingRatio &&
+                aLeft.friction == aRight.friction;
+        };
+        auto const drive = [](engine_joint& aMade, joint_3d const& aJoint)
+        {
+            aMade.target = normalized_quaternion(aJoint.target);
+            aMade.hertz = std::max(aJoint.hertz, 0.0f);
+            aMade.dampingRatio = std::max(aJoint.dampingRatio, 0.0f);
+            aMade.friction = std::max(aJoint.friction, 0.0f);
+        };
+        for (auto const& joint : joints.component_data())
+        {
+            auto const entity = joints.entity(joint);
+            if (entity == null_entity || iInfos.entity_record_no_lock(entity).destroyed)
+                continue;
+            auto existing = iJoints.find(entity);
+            // (its bodies must be there (and not both fixed))
+            auto const first = iBodies.find(joint.first);
+            auto const second = iBodies.find(joint.second);
+            if (first == iBodies.end() || second == iBodies.end() || joint.first == joint.second ||
+                (first->second.body.type != engine_body_type::Dynamic && second->second.body.type != engine_body_type::Dynamic))
+            {
+                if (existing != iJoints.end())
+                {
+                    destroy_joint(entity);
+                    iJoints.erase(existing);
+                }
+                continue;
+            }
+            if (existing != iJoints.end() && !same_make(existing->second.joint, joint))
+            {
+                destroy_joint(entity);
+                iJoints.erase(existing);
+                existing = iJoints.end();
+            }
+            if (existing == iJoints.end())
+            {
+                engine_joint made;
+                made.entity = entity;
+                made.first = joint.first;
+                made.second = joint.second;
+                made.type = joint.type;
+                made.firstPoint = joint.firstPoint;
+                made.firstAxes = normalized_quaternion(joint.firstAxes);
+                made.secondPoint = joint.secondPoint;
+                made.secondAxes = normalized_quaternion(joint.secondAxes);
+                auto const& a = first->second.body;
+                auto const& b = second->second.body;
+                made.firstWorldPoint = a.position + rotate(a.orientation, made.firstPoint);
+                made.firstWorldAxes = normalized_quaternion(quaternion_multiply(a.orientation, made.firstAxes));
+                made.secondWorldPoint = b.position + rotate(b.orientation, made.secondPoint);
+                made.secondWorldAxes = normalized_quaternion(quaternion_multiply(b.orientation, made.secondAxes));
+                made.swing = joint.swing;
+                made.lowerTwist = joint.lowerTwist;
+                made.upperTwist = joint.upperTwist;
+                drive(made, joint);
+                create_joint(made);
+                iJoints[entity] = tracked_joint{ joint, made, true };
+                continue;
+            }
+            auto& known = existing->second;
+            known.present = true;
+            if (!same_drive(known.joint, joint))
+            {
+                known.joint = joint;
+                drive(known.made, joint);
+                update_joint(known.made);
+            }
+        }
+        for (auto i = iJoints.begin(); i != iJoints.end();)
+            if (!i->second.present)
+            {
+                destroy_joint(i->first);
+                i = iJoints.erase(i);
+            }
+            else
+                ++i;
+    }
+
+    template <typename ColliderType>
+    void engine_physics<ColliderType>::drop_joints(entity_id aBody)
+    {
+        for (auto i = iJoints.begin(); i != iJoints.end();)
+            if (i->second.made.first == aBody || i->second.made.second == aBody)
+            {
+                destroy_joint(i->first);
+                i = iJoints.erase(i);
+            }
+            else
+                ++i;
     }
 
     template <typename ColliderType>

@@ -69,12 +69,8 @@
         <target>Du</target>
     </text>
     <text>
-        <source>Red %1%</source>
-        <target>Rød %1%</target>
-    </text>
-    <text>
-        <source>Blue %1%</source>
-        <target>Blå %1%</target>
+        <source>Cyborg %1%</source>
+        <target>Kyborg %1%</target>
     </text>
     <text>
         <source>%1%  (friendly)</source>
@@ -85,12 +81,12 @@
         <target>HELSE %1%</target>
     </text>
     <text>
-        <source>RED TEAM</source>
-        <target>RØDT LAG</target>
+        <source>COUNTER-TERRORISTS</source>
+        <target>ANTITERRORISTER</target>
     </text>
     <text>
-        <source>BLUE TEAM</source>
-        <target>BLÅTT LAG</target>
+        <source>CYBORGS</source>
+        <target>KYBORGER</target>
     </text>
     <text>
         <source>RELOADING</source>
@@ -105,12 +101,8 @@
         <target>Gjenoppstår om %1%</target>
     </text>
     <text>
-        <source>RED %1%</source>
-        <target>RØD %1%</target>
-    </text>
-    <text>
-        <source>%1% BLUE</source>
-        <target>%1% BLÅ</target>
+        <source>%1% CYBORGS</source>
+        <target>%1% KYBORGER</target>
     </text>
     <text>
         <source>first to %1%</source>
@@ -125,12 +117,12 @@
         <target>(hodeskudd)</target>
     </text>
     <text>
-        <source>RED WINS</source>
-        <target>RØDT VINNER</target>
+        <source>COUNTER-TERRORISTS WIN</source>
+        <target>ANTITERRORISTENE VINNER</target>
     </text>
     <text>
-        <source>BLUE WINS</source>
-        <target>BLÅTT VINNER</target>
+        <source>CYBORGS WIN</source>
+        <target>KYBORGENE VINNER</target>
     </text>
     <text>
         <source>DRAW</source>
@@ -143,5 +135,17 @@
     <text>
         <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
         <target>klikk for å se med musen   Esc meny   W/A/S/D gå   Shift sprint   Ctrl/C huk   Mellomrom hopp   venstre knapp skyt   høyre knapp sikt   R lad om   F1 hjelp   F3 statistikk   (venner: vinkler; siktet rødt på en fiende)</target>
+    </text>
+    <text>
+        <source>Friendly fire: %1%</source>
+        <target>Vennlig ild: %1%</target>
+    </text>
+    <text>
+        <source>On</source>
+        <target>På</target>
+    </text>
+    <text>
+        <source>Off</source>
+        <target>Av</target>
     </text>
 </xneol>

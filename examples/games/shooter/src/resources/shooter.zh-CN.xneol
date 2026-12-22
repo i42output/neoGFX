@@ -73,12 +73,8 @@
         <target>你</target>
     </text>
     <text>
-        <source>Red %1%</source>
-        <target>红 %1%</target>
-    </text>
-    <text>
-        <source>Blue %1%</source>
-        <target>蓝 %1%</target>
+        <source>Cyborg %1%</source>
+        <target>赛博格 %1%</target>
     </text>
     <text>
         <source>%1%  (friendly)</source>
@@ -89,12 +85,12 @@
         <target>生命值 %1%</target>
     </text>
     <text>
-        <source>RED TEAM</source>
-        <target>红队</target>
+        <source>COUNTER-TERRORISTS</source>
+        <target>反恐精英</target>
     </text>
     <text>
-        <source>BLUE TEAM</source>
-        <target>蓝队</target>
+        <source>CYBORGS</source>
+        <target>赛博格</target>
     </text>
     <text>
         <source>RELOADING</source>
@@ -109,12 +105,8 @@
         <target>%1% 秒后重生</target>
     </text>
     <text>
-        <source>RED %1%</source>
-        <target>红 %1%</target>
-    </text>
-    <text>
-        <source>%1% BLUE</source>
-        <target>%1% 蓝</target>
+        <source>%1% CYBORGS</source>
+        <target>%1% 赛博格</target>
     </text>
     <text>
         <source>first to %1%</source>
@@ -133,12 +125,12 @@
         <target>（爆头）</target>
     </text>
     <text>
-        <source>RED WINS</source>
-        <target>红队获胜</target>
+        <source>COUNTER-TERRORISTS WIN</source>
+        <target>反恐精英获胜</target>
     </text>
     <text>
-        <source>BLUE WINS</source>
-        <target>蓝队获胜</target>
+        <source>CYBORGS WIN</source>
+        <target>赛博格获胜</target>
     </text>
     <text>
         <source>DRAW</source>
@@ -151,5 +143,17 @@
     <text>
         <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
         <target>单击以用鼠标环顾   Esc 菜单   W/A/S/D 移动   Shift 冲刺   Ctrl/C 蹲下   空格 跳跃   左键 射击   右键 瞄准   R 装弹   F1 帮助   F3 统计   （友军：头顶 V 形标记；准星对准敌人时变红）</target>
+    </text>
+    <text>
+        <source>Friendly fire: %1%</source>
+        <target>友军伤害：%1%</target>
+    </text>
+    <text>
+        <source>On</source>
+        <target>开</target>
+    </text>
+    <text>
+        <source>Off</source>
+        <target>关</target>
     </text>
 </xneol>

@@ -121,13 +121,14 @@ namespace shooter
             scalar ttl;
             scalar life;            // (its ttl when fired: it flies from 'from' to 'to' at TracerSpeed)
         };
-        // where a round struck: the level (leaving a hole) or a fighter
+        // where a round struck: the level (leaving a hole) or a fighter (which)
         struct impact
         {
             vec3 point;
             vec3 normal;
             bool flesh;
             scalar ttl;
+            std::optional<std::size_t> fighter;
         };
         // a kill (or a fall: no killer), as a view shows it (in its own words)
         struct kill_feed_entry
@@ -146,6 +147,9 @@ namespace shooter
         // fighter 0 the player's (its input given to step()) or another red bot (e.g. for a demo behind a menu); n.b. for a match
         // made with a player
         void set_player(bool aPlayer);
+        // friendly fire (off by default): rounds strike teammates (a team kill scores nothing), else pass by them
+        bool friendly_fire() const { return iFriendlyFire; }
+        void set_friendly_fire(bool aFriendlyFire) { iFriendlyFire = aFriendlyFire; }
         bool has_player() const { return iHasPlayer; }
         // advance by aDelta seconds; aPlayer: the player's input (if there is a player and it's alive)
         void step(scalar aDelta);
@@ -193,6 +197,7 @@ namespace shooter
         scalar iFloor;                              // (the floor's height: the lowest spawn point's)
         neogames::scene::navigation iNavigation;    // (the ways across its floor, for the bots)
         bool iHasPlayer;
+        bool iFriendlyFire = false;
         std::vector<fighter> iFighters;
         std::deque<tracer> iTracers;
         std::deque<impact> iImpacts;

@@ -73,12 +73,8 @@
         <target>あなた</target>
     </text>
     <text>
-        <source>Red %1%</source>
-        <target>赤 %1%</target>
-    </text>
-    <text>
-        <source>Blue %1%</source>
-        <target>青 %1%</target>
+        <source>Cyborg %1%</source>
+        <target>サイボーグ %1%</target>
     </text>
     <text>
         <source>%1%  (friendly)</source>
@@ -89,12 +85,12 @@
         <target>体力 %1%</target>
     </text>
     <text>
-        <source>RED TEAM</source>
-        <target>赤チーム</target>
+        <source>COUNTER-TERRORISTS</source>
+        <target>対テロ部隊</target>
     </text>
     <text>
-        <source>BLUE TEAM</source>
-        <target>青チーム</target>
+        <source>CYBORGS</source>
+        <target>サイボーグ</target>
     </text>
     <text>
         <source>RELOADING</source>
@@ -109,12 +105,8 @@
         <target>%1% 秒後に復活</target>
     </text>
     <text>
-        <source>RED %1%</source>
-        <target>赤 %1%</target>
-    </text>
-    <text>
-        <source>%1% BLUE</source>
-        <target>%1% 青</target>
+        <source>%1% CYBORGS</source>
+        <target>%1% サイボーグ</target>
     </text>
     <text>
         <source>first to %1%</source>
@@ -133,12 +125,12 @@
         <target>（ヘッドショット）</target>
     </text>
     <text>
-        <source>RED WINS</source>
-        <target>赤の勝利</target>
+        <source>COUNTER-TERRORISTS WIN</source>
+        <target>対テロ部隊の勝利</target>
     </text>
     <text>
-        <source>BLUE WINS</source>
-        <target>青の勝利</target>
+        <source>CYBORGS WIN</source>
+        <target>サイボーグの勝利</target>
     </text>
     <text>
         <source>DRAW</source>
@@ -151,5 +143,17 @@
     <text>
         <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
         <target>クリックでマウス視点   Esc メニュー   W/A/S/D 移動   Shift ダッシュ   Ctrl/C しゃがむ   Space ジャンプ   左ボタン 射撃   右ボタン エイム   R リロード   F1 ヘルプ   F3 統計   （味方：シェブロン、敵に照準を合わせると赤）</target>
+    </text>
+    <text>
+        <source>Friendly fire: %1%</source>
+        <target>フレンドリーファイア：%1%</target>
+    </text>
+    <text>
+        <source>On</source>
+        <target>オン</target>
+    </text>
+    <text>
+        <source>Off</source>
+        <target>オフ</target>
     </text>
 </xneol>

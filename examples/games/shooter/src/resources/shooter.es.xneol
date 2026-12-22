@@ -69,12 +69,8 @@
         <target>Tú</target>
     </text>
     <text>
-        <source>Red %1%</source>
-        <target>Rojo %1%</target>
-    </text>
-    <text>
-        <source>Blue %1%</source>
-        <target>Azul %1%</target>
+        <source>Cyborg %1%</source>
+        <target>Cíborg %1%</target>
     </text>
     <text>
         <source>%1%  (friendly)</source>
@@ -85,12 +81,12 @@
         <target>SALUD %1%</target>
     </text>
     <text>
-        <source>RED TEAM</source>
-        <target>EQUIPO ROJO</target>
+        <source>COUNTER-TERRORISTS</source>
+        <target>ANTITERRORISTAS</target>
     </text>
     <text>
-        <source>BLUE TEAM</source>
-        <target>EQUIPO AZUL</target>
+        <source>CYBORGS</source>
+        <target>CÍBORGS</target>
     </text>
     <text>
         <source>RELOADING</source>
@@ -105,12 +101,8 @@
         <target>Reapareces en %1%</target>
     </text>
     <text>
-        <source>RED %1%</source>
-        <target>ROJO %1%</target>
-    </text>
-    <text>
-        <source>%1% BLUE</source>
-        <target>%1% AZUL</target>
+        <source>%1% CYBORGS</source>
+        <target>%1% CÍBORGS</target>
     </text>
     <text>
         <source>first to %1%</source>
@@ -129,12 +121,12 @@
         <target>(disparo a la cabeza)</target>
     </text>
     <text>
-        <source>RED WINS</source>
-        <target>GANA EL ROJO</target>
+        <source>COUNTER-TERRORISTS WIN</source>
+        <target>GANAN LOS ANTITERRORISTAS</target>
     </text>
     <text>
-        <source>BLUE WINS</source>
-        <target>GANA EL AZUL</target>
+        <source>CYBORGS WIN</source>
+        <target>GANAN LOS CÍBORGS</target>
     </text>
     <text>
         <source>DRAW</source>
@@ -147,5 +139,17 @@
     <text>
         <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
         <target>haz clic para mirar con el ratón   Esc menú   W/A/S/D moverse   Mayús esprintar   Ctrl/C agacharse   Espacio saltar   botón izquierdo disparar   botón derecho apuntar   R recargar   F1 ayuda   F3 estadísticas   (aliados: galones; retícula roja sobre un enemigo)</target>
+    </text>
+    <text>
+        <source>Friendly fire: %1%</source>
+        <target>Fuego amigo: %1%</target>
+    </text>
+    <text>
+        <source>On</source>
+        <target>Activado</target>
+    </text>
+    <text>
+        <source>Off</source>
+        <target>Desactivado</target>
     </text>
 </xneol>

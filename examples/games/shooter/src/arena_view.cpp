@@ -69,7 +69,8 @@ namespace shooter
         // the colour a team is identified by on the HUD
         color team_color(std::string const& aTeam)
         {
-            return aTeam == "red" ? color{ 0xFF, 0x5A, 0x48 } : color{ 0x5A, 0x9C, 0xFF };
+            // (the player's team (red): CTs, in blue; the other (blue): cyborgs, in red)
+            return aTeam == "red" ? color{ 0x5A, 0x9C, 0xFF } : color{ 0xFF, 0x5A, 0x48 };
         }
 
         // the fighter (other than the player) a ray from the eye first meets, if the level doesn't stop it first, and how far
@@ -173,15 +174,26 @@ namespace shooter
             return result;
         }
 
-        // a fighter's name as shown: the match names them "You", "Red 1", "Blue 1" and so on
+        // a fighter's name as shown: the match names them "You", "Red 1", "Blue 1" and so on (red: the CTs, blue: the cyborgs)
         std::string shown_name(std::string const& aName)
         {
             if (aName == "You")
                 return tr("You");
-            for (std::string const team : { "Red", "Blue" })
-                if (aName.starts_with(team + " "))
-                    return tr(team + " %1%", { aName.substr(team.size() + 1u) });
+            if (aName.starts_with("Red "))
+                return tr("CT %1%", { aName.substr(4u) });
+            if (aName.starts_with("Blue "))
+                return tr("Cyborg %1%", { aName.substr(5u) });
             return aName;
+        }
+
+        // the match's result as shown (see match::winner)
+        std::string shown_winner(std::string const& aWinner)
+        {
+            if (aWinner == "RED WINS")
+                return tr("COUNTER-TERRORISTS WIN");
+            if (aWinner == "BLUE WINS")
+                return tr("CYBORGS WIN");
+            return tr(aWinner);
         }
 
         // the keyboard layout chosen (see the settings: AZERTY, else QWERTY), from one session to the next: a file in the app's
@@ -206,6 +218,29 @@ namespace shooter
             std::filesystem::create_directories(file.parent_path(), ec);
             std::ofstream output{ file, std::ios::out | std::ios::trunc };
             output << (aAzerty ? "AZERTY" : "QWERTY") << std::endl;
+        }
+
+        // friendly fire (see the settings: off unless chosen), from one session to the next: a file in the app's settings folder
+        std::filesystem::path friendly_fire_file()
+        {
+            auto const folder = neogfx::service<neogfx::i_app>().info().settings_folder().to_std_string();
+            return std::filesystem::path{ std::u8string{ folder.begin(), folder.end() } } / "friendly-fire";
+        }
+
+        bool saved_friendly_fire()
+        {
+            std::ifstream input{ friendly_fire_file() };
+            std::string setting;
+            return std::getline(input, setting) && setting.starts_with("On");
+        }
+
+        void save_friendly_fire(bool aFriendlyFire)
+        {
+            auto const file = friendly_fire_file();
+            std::error_code ec;
+            std::filesystem::create_directories(file.parent_path(), ec);
+            std::ofstream output{ file, std::ios::out | std::ios::trunc };
+            output << (aFriendlyFire ? "On" : "Off") << std::endl;
         }
 
         // the language as shown: its name in itself (English: the untranslated source)
@@ -338,14 +373,20 @@ namespace shooter
         iTitleFont.emplace("Audiowide", "Regular", 54.0);
         // (the menu, over a demo: the player's place taken by a bot until a game is started)
         iMatch.set_player(false);
-        build_scene();
+        build_scene(aLevel);
         // the physics world, on the canvas's ECS (its colliders, the level's, are its static bodies; see place_soldiers and
         // drop_rifle for the others), under an engine neoGFX was built with, if any (see set_physics_engine and the settings menu)
         if (!ecs().archetype_registered(body_archetype()))
             ecs().register_archetype(body_archetype());
+        if (!ecs().archetype_registered(ragdoll_body_archetype()))
+            ecs().register_archetype(ragdoll_body_archetype());
+        if (!ecs().archetype_registered(ragdoll_joint_archetype()))
+            ecs().register_archetype(ragdoll_joint_archetype());
         iSoldierBodies.assign(iMatch.fighters().size(), neogfx::game::null_entity);
         set_physics_engine(preferred_physics_engine());
         iAzerty = saved_azerty();
+        iFriendlyFire = saved_friendly_fire();
+        iMatch.set_friendly_fire(iFriendlyFire);
 
         // mouse look: while the pointer is locked to this view, the mouse's own motion turns the player
         iMouseSink += neogfx::service<neogfx::i_mouse>().moved_relative()([this](neogfx::delta const& aMotion)
@@ -417,20 +458,30 @@ namespace shooter
         }
     }
 
-    void arena_view::build_scene()
+    void arena_view::build_scene(std::string const& aLevel)
     {
-        // the level as it was made (in Design Studio), a rigged soldier for each fighter, the player's own rifle and hands (first
-        // person), and bullet holes (to be placed where rounds strike)
+        // the level as it was made (in Design Studio), a rigged soldier for each fighter (the player's team (red) CTs, if there is
+        // their model, the other team (blue) cyborgs, in red), the player's own rifle and hands (first person), and bullet holes (to
+        // be placed where rounds strike)
         iGraph = std::make_shared<sg::scene_graph_3d>(sg::scene_graph_model{ iLevel.model() });
         auto& g = *iGraph;
         if (g.active_scene() == sg::invalid_index)
             g.add_scene("arena", {});
         iSoldierAssets = add_soldier_assets(g);
+        auto const assets = std::filesystem::path{ aLevel }.parent_path();
+        iCtAssets = add_ct_assets(g, (assets / "ct.glb").string(), (assets / "rifle.glb").string());
         auto& roots = g.scene(g.active_scene()).nodes();
         for (auto const& f : iMatch.fighters())
         {
-            iRigs.push_back(add_soldier(g, iSoldierAssets, f.name, f.team == "red"));
+            iRigs.push_back(add_soldier(g, iSoldierAssets, f.name, f.team == "blue"));
             roots.push_back(iRigs.back().root);
+            iCtRigs.push_back(std::nullopt);
+            iCtGaits.emplace_back();
+            if (iCtAssets && f.team == "red")
+                iCtRigs.back() = add_ct(g, *iCtAssets, iRigs.back(), f.name);
+            // (its ragdoll's skeleton, for when it dies: a CT's (a human's), else a soldier's (a cyborg's))
+            iSkeletons.push_back(iCtRigs.back() ? ct_skeleton(*iCtAssets, *iCtRigs.back()) : soldier_skeleton(iRigs.back()));
+            iDeadBodies.push_back(std::nullopt);
             iStride.push_back(0.0);
             iAirborne.push_back(0.0);
             iSprint.push_back(0.0);
@@ -444,6 +495,12 @@ namespace shooter
         iViewRifle = g.add_node("view rifle", vec3{}, identity, one, sg::invalid_index, iSoldierAssets.rifle);
         iViewArms = g.add_node("view arms", vec3{}, identity, one, iViewRifle, iSoldierAssets.viewArms);
         iViewFlash = g.add_node("view muzzle flash", vec3{}, identity, one, iViewRifle, iSoldierAssets.flash);
+        if (iCtAssets)
+        {
+            // (the player's a CT: its rifle, and its sleeves and gloves, in place of the cyborg's)
+            iViewCtRifle = g.add_node("view CT rifle", iCtAssets->rifleTransform, iViewRifle, iCtAssets->rifle);
+            iViewCtArms = g.add_node("view CT arms", vec3{}, identity, one, iViewRifle, iCtAssets->viewArms);
+        }
         roots.push_back(iViewRifle);
         // (the rifle's vertices: a dropped one rests on its lowest)
         for (std::uint32_t p = 0u; p < g.mesh(iSoldierAssets.rifle).primitive_count(); ++p)
@@ -457,6 +514,8 @@ namespace shooter
         {
             iDroppedRifles.push_back(g.add_node(f.name + " dropped rifle", vec3{}, identity, one, sg::invalid_index, iSoldierAssets.rifle));
             roots.push_back(iDroppedRifles.back());
+            iDroppedCtRifles.push_back(iCtRigs[iDroppedCtRifles.size()] ?
+                g.add_node(f.name + " dropped CT rifle", iCtAssets->rifleTransform, iDroppedRifles.back(), iCtAssets->rifle) : sg::invalid_index);
         }
         for (std::size_t i = 0u; i < 64u; ++i)
         {
@@ -541,8 +600,18 @@ namespace shooter
         for (std::size_t i = 0u; i < fighters.size(); ++i)
         {
             auto const& f = fighters[i];
+            auto const speed = std::hypot(f.velocity.x, f.velocity.z);
             if (f.alive() && f.grounded)
-                iStride[i] += stride_rate(std::hypot(f.velocity.x, f.velocity.z)) * delta;
+                iStride[i] += stride_rate(speed) * delta;
+            if (iCtRigs[i])
+            {
+                // (a CT: its clips' cycle, and its legs turned to the way it is going (as in pose))
+                auto const forward = match::facing(f.yaw);
+                vec3 const right{ -forward.z, 0.0, forward.x };
+                auto const ahead = speed > 0.1 ? (f.velocity.x * forward.x + f.velocity.z * forward.z) / speed : 0.0;
+                auto const sideways = speed > 0.1 ? (f.velocity.x * right.x + f.velocity.z * right.z) / speed : 0.0;
+                advance_ct(*iCtAssets, iCtGaits[i], speed, ahead, sideways, f.alive() && f.grounded, delta);
+            }
             ease(iAirborne[i], f.alive() && !f.grounded, 6.0);
             ease(iSprint[i], f.alive() && f.sprinting, 5.0);
             iFlashFor[i] = std::max(iFlashFor[i] - delta, 0.0);
@@ -568,12 +637,31 @@ namespace shooter
                 if (!world)
                     world = sg::world_transformations(*iGraph, iGraph->active_scene());
                 drop_rifle(i, *world);
+                make_dead_body(i, *world);
             }
             else if (alive)
+            {
                 remove_rifle(i);
+                remove_dead_body(i);
+            }
             iWasAliveFighter[i] = alive;
         }
+        // (the dead: their muscles giving out (and their servos failing, throwing sparks))
+        std::vector<shooter::spark_burst> bursts;
+        for (std::size_t i = 0u; i < fighters.size(); ++i)
+            if (iDeadBodies[i])
+                animate_ragdoll(iPhysics->ecs(), iDeadBodies[i]->ragdoll, cyborg(i), delta, bursts);
+        for (auto const& burst : bursts)
+            throw_sparks(burst.point, vec3{ 0.0, 1.0, 0.0 }, burst.count);
         iPhysics->advance(delta);
+        // (sparks: flying, falling and dying away)
+        for (auto& s : iSparks)
+        {
+            s.velocity = s.velocity + vec3{ 0.0, -9.81, 0.0 } * delta;
+            s.position = s.position + s.velocity * delta;
+            s.ttl -= delta;
+        }
+        std::erase_if(iSparks, [](spark const& s) { return s.ttl <= 0.0; });
         if (iPhysics->engine() == neogfx::game::physics_engine::NeoGfx)
             for (auto& dropped : iDropped)
                 if (dropped)
@@ -595,6 +683,9 @@ namespace shooter
         for (auto i = impacts.size() - fresh; i < impacts.size(); ++i)
         {
             auto const& impact = impacts[i];
+            // (a cyborg hit: sparks)
+            if (impact.fighter && cyborg(*impact.fighter))
+                throw_sparks(impact.point, impact.normal, 8);
             if (impact.flesh)
                 continue;
             auto const up = std::abs(impact.normal.y) > 0.9 ? vec3{ 0.0, 0.0, 1.0 } : vec3{ 0.0, 1.0, 0.0 };
@@ -728,12 +819,32 @@ namespace shooter
             else
                 pose.fallen = std::clamp((match::RespawnDelay - f.respawnIn) / 0.6, 0.0, 1.0);
             pose_soldier(g, rig, pose);
+            auto const& ct = iCtRigs[i];
+            // (the dead: as their ragdolls lie)
+            auto const* dead = !f.alive() && iDeadBodies[i] ? &*iDeadBodies[i] : nullptr;
+            if (dead && !ct)
+                pose_soldier_ragdoll(g, rig, dead->origin, ragdoll_bones(iPhysics->ecs(), dead->ragdoll));
+            if (ct)
+            {
+                // (a CT: its model posed as the soldier is, the soldier's own body and rifle not drawn)
+                if (dead)
+                    pose_ct_ragdoll(g, *iCtAssets, *ct, rig, dead->origin, ragdoll_bones(iPhysics->ecs(), dead->ragdoll));
+                else
+                    pose_ct(g, *iCtAssets, *ct, rig, f.alive(), pose, iCtGaits[i]);
+                hide(rig.body);
+                hide(rig.rifle);
+            }
             g.node(rig.flash).set_trs(sg::i_node::trs_transform{ muzzle(), sg::scene_graph_3d::axis_angle(vec3{ 0.0, 0.0, 1.0 }, iRandomRoll + static_cast<scalar>(i)) });
             bool const own = f.alive() && !f.bot;
             if (own)
             {
                 hide(rig.body);
                 hide(rig.rifle);
+                if (ct)
+                {
+                    hide(ct->body);
+                    hide(ct->rifle);
+                }
             }
             if (iDropped[i])
             {
@@ -742,9 +853,18 @@ namespace shooter
                 auto const placement = neogfx::game::to_transformation_matrix(body).as<scalar>();
                 g.node(iDroppedRifles[i]).set_trs(sg::i_node::trs_transform{ transform_point(placement, -rifle_centre()), rotation_of(placement) });
                 hide(rig.rifle);
+                if (ct)
+                {
+                    hide(ct->rifle);
+                    hide(iDroppedRifles[i]);
+                }
             }
             else
+            {
                 hide(iDroppedRifles[i]);
+                if (iDroppedCtRifles[i] != sg::invalid_index)
+                    hide(iDroppedCtRifles[i]);
+            }
             if (own || iFlashFor[i] <= 0.0)
                 hide(rig.flash);
             else
@@ -795,10 +915,16 @@ namespace shooter
             hide(iViewFlash);
         else
             flashing.push_back(iViewFlash);
-        if (!viewRifle)
+        if (!viewRifle || iCtRigs[0])
         {
+            // (the player's a CT: its rifle and arms in place of the cyborg's)
             hide(iViewRifle);
             hide(iViewArms);
+        }
+        if (!viewRifle && iViewCtRifle != sg::invalid_index)
+        {
+            hide(iViewCtRifle);
+            hide(iViewCtArms);
         }
         set_hidden_nodes(std::move(hidden));
         // (the flashes light their surroundings while they show; n.b. a point light isn't hidden with its node)
@@ -825,7 +951,7 @@ namespace shooter
         auto const pull = wall ? std::clamp(1.2 - wall->distance, 0.0, 0.55) : 0.0;
         auto const stride = aPlayer.grounded ? std::min(std::hypot(aPlayer.velocity.x, aPlayer.velocity.z) / 4.3, 1.5) * (1.0 - 0.8 * aim) : 0.0;
         vec3 const hip{ 0.13, -0.175, 0.08 };
-        vec3 const sights{ 0.0, -soldier_assets::SightHeight, 0.07 };
+        vec3 const sights{ 0.0, -(iCtRigs[0] ? iCtAssets->sightHeight : soldier_assets::SightHeight), 0.07 };
         auto const offset = hip + (sights - hip) * aim
             + vec3{ std::sin(iBobPhase) * 0.006 * stride + iSwayYaw * 0.1 * steady,
                 std::cos(2.0 * iBobPhase) * 0.004 * stride - iSwayPitch * 0.06 * steady - 0.08 * reload,
@@ -922,10 +1048,66 @@ namespace shooter
         spinAxis = spinAxis.magnitude() > 1e-6 ? spinAxis.normalized() : vec3{ 1.0, 0.0, 0.0 };
         body.spin = (spinAxis * (4.0 + 4.0 * unit(iRandom))).as<float>();
         neogfx::game::box_collider_3d collider{ RifleMask };
-        collider.hull = rifle_hull(iRifleVertices);
+        collider.hull = rifle_hull(iCtRigs[aFighter] ? iCtAssets->rifleVertices : iRifleVertices);
         collider.shape = neogfx::game::collider_shape::Hull;
         collider.radius = 0.0015f;
         iDropped[aFighter] = dropped_rifle{ iPhysics->ecs().create_entity(body_archetype(), body, collider) };
+    }
+
+    void arena_view::make_dead_body(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld)
+    {
+        // pushed away from whoever killed it (its killer the newest in the kill feed to have killed it), harder by a headshot;
+        // a fall pushes it nowhere; its ragdoll's bodies collide with the level and the rifles, not with the living or each other
+        constexpr std::uint64_t RagdollMask = 0x1ull;
+        remove_dead_body(aFighter);
+        auto const& fighters = iMatch.fighters();
+        auto const& f = fighters[aFighter];
+        vec3 push;
+        bool headshot = false;
+        auto const& feed = iMatch.kill_feed();
+        for (auto k = feed.rbegin(); k != feed.rend(); ++k)
+            if (k->victim == f.name)
+            {
+                headshot = k->headshot;
+                for (auto const& killer : fighters)
+                    if (killer.name == k->killer)
+                    {
+                        auto const away = vec3{ f.feet.x - killer.feet.x, 0.0, f.feet.z - killer.feet.z };
+                        if (away.magnitude() > 1e-3)
+                            push = away.normalized() * (headshot ? 3.0 : 2.2);
+                    }
+                break;
+            }
+        std::uniform_int_distribution<std::uint32_t> seed;
+        iDeadBodies[aFighter] = dead_body{ make_ragdoll(iPhysics->ecs(), iSkeletons[aFighter], aWorld, vec3{ f.velocity.x, 0.0, f.velocity.z }, push, headshot,
+            RagdollMask, seed(iRandom)), iGraph->node(iRigs[aFighter].root).trs() };
+    }
+
+    void arena_view::remove_dead_body(std::size_t aFighter)
+    {
+        if (!iDeadBodies[aFighter])
+            return;
+        destroy_ragdoll(iPhysics->ecs(), iDeadBodies[aFighter]->ragdoll);
+        iDeadBodies[aFighter] = std::nullopt;
+    }
+
+    void arena_view::throw_sparks(vec3 const& aPoint, vec3 const& aNormal, int aCount)
+    {
+        // (thrown out, more or less the way the surface faces, fast; short lived)
+        std::uniform_real_distribution<scalar> unit{ 0.0, 1.0 };
+        std::normal_distribution<scalar> spread{ 0.0, 1.0 };
+        for (int i = 0; i < aCount && iSparks.size() < 400u; ++i)
+        {
+            auto way = aNormal + vec3{ spread(iRandom), spread(iRandom), spread(iRandom) } * 0.6;
+            way = way.magnitude() > 1e-6 ? way.normalized() : vec3{ 0.0, 1.0, 0.0 };
+            auto const life = 0.25 + 0.35 * unit(iRandom);
+            iSparks.push_back(spark{ aPoint, way * (2.0 + 4.0 * unit(iRandom)), life, life });
+        }
+    }
+
+    bool arena_view::cyborg(std::size_t aFighter) const
+    {
+        return aFighter < iCtRigs.size() && !iCtRigs[aFighter];
     }
 
     void arena_view::remove_rifle(std::size_t aFighter)
@@ -986,9 +1168,11 @@ namespace shooter
         iDamageFlash = 0.0;
         iHitMarker = 0.0;
         iHelpFor = 10.0;
+        iSparks.clear();
         for (std::size_t i = 0u; i < fighters.size(); ++i)
         {
             remove_rifle(i);
+            remove_dead_body(i);
             iWasAliveFighter[i] = fighters[i].alive();
             iLastAmmo[i] = fighters[i].ammo;
             iFlashFor[i] = 0.0;
@@ -1020,11 +1204,12 @@ namespace shooter
     std::vector<std::string> arena_view::menu_items() const
     {
         // (the first starts or resumes a game, the second shows the settings, the third exits; in the settings, the physics
-        // engine, the language, the keyboard's layout, then back)
+        // engine, the language, the keyboard's layout, friendly fire, then back)
         if (iSettings)
             return { tr("Physics: %1%", { physics_engine_name(iPhysics->engine()) }),
                 tr("Language: %1%", { shown_language(neogfx::service<neogfx::i_app>().language().to_std_string()) }),
-                tr("Keyboard: %1%", { iAzerty ? "AZERTY" : "QWERTY" }), tr("Back") };
+                tr("Keyboard: %1%", { iAzerty ? "AZERTY" : "QWERTY" }), tr("Friendly fire: %1%", { iFriendlyFire ? tr("On") : tr("Off") }),
+                tr("Back") };
         if (iScreen == screen::Paused)
             return { tr("Resume Game"), tr("Settings"), tr("Exit") };
         return { tr("New Game"), tr("Settings"), tr("Exit") };
@@ -1093,6 +1278,13 @@ namespace shooter
             // the keyboard's layout: QWERTY or AZERTY (the letter keys moved with); saved for next time
             iAzerty = !iAzerty;
             save_azerty(iAzerty);
+        }
+        else if (aItem == 3u)
+        {
+            // friendly fire: off or on (at once, in a game being played); saved for next time
+            iFriendlyFire = !iFriendlyFire;
+            iMatch.set_friendly_fire(iFriendlyFire);
+            save_friendly_fire(iFriendlyFire);
         }
     }
 
@@ -1362,9 +1554,22 @@ namespace shooter
                 auto const radius = pixels(spread * (1.0 - 0.2 * puff), (at - iEye).magnitude());
                 if (radius < 0.5)
                     continue;
-                auto const tint = i.flesh ? color{ 0x8A, 0x12, 0x10 } : color{ 0xB4, 0xA8, 0x94 };
-                aGc.fill_circle(to_gc(*shown), radius, tint.with_alpha(fade * (i.flesh ? 0.55 : 0.4)));
+                // (a cyborg hit: a puff of grey smoke, not blood)
+                bool const metal = i.fighter && cyborg(*i.fighter);
+                auto const tint = metal ? color{ 0x8C, 0x8C, 0x90 } : i.flesh ? color{ 0x8A, 0x12, 0x10 } : color{ 0xB4, 0xA8, 0x94 };
+                aGc.fill_circle(to_gc(*shown), radius, tint.with_alpha(fade * (metal ? 0.3 : i.flesh ? 0.55 : 0.4)));
             }
+        }
+        // sparks: hot streaks (white, cooling to orange) along the way they fly
+        for (auto const& s : iSparks)
+        {
+            auto const a = project(s.position);
+            auto const b = project(s.position - s.velocity * 0.02);
+            if (!a || !b)
+                continue;
+            auto const heat = std::clamp(s.ttl / s.life, 0.0, 1.0);
+            aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xFF, 0x9A, 0x30 }.with_alpha(0.5 * heat), 3.0 });
+            aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xFF, 0xF4, 0xC8 }.with_alpha(heat), 1.2 });
         }
         // hurt (and badly hurt): red at the edges of the view
         auto vignette = [&](color const& aColor, scalar aStrength)
@@ -1455,7 +1660,7 @@ namespace shooter
                 p.health > 35 ? color{ 0x60, 0xE0, 0x70 } : color{ 0xFF, 0x50, 0x40 });
             text(tr("HEALTH %1%", { std::to_string(std::max(p.health, 0)) }), font, color::White, margin, margin + 18.0);
             // (the player's own team)
-            text(tr(p.team == "red" ? "RED TEAM" : "BLUE TEAM"), small, team_color(p.team), margin, margin + 18.0 + lineHeight * 1.3);
+            text(tr(p.team == "red" ? "COUNTER-TERRORISTS" : "CYBORGS"), small, team_color(p.team), margin, margin + 18.0 + lineHeight * 1.3);
             // ammunition (the magazine and the rounds spare), and a reload's progress
             auto const low = p.ammo <= match::Magazine / 5;
             text(std::to_string(p.ammo) + " / " + std::to_string(p.reserve), large, low ? color{ 0xFF, 0x50, 0x40 } : color::White,
@@ -1476,9 +1681,9 @@ namespace shooter
 
         // score and time
         auto const top = h - margin - lineHeight * 1.6;
-        text(tr("RED %1%", { std::to_string(iMatch.score("red")) }), large, color{ 0xFF, 0x70, 0x60 }, centre.x - 70.0, top, align::Right);
+        text(tr("CT %1%", { std::to_string(iMatch.score("red")) }), large, color{ 0x80, 0xB8, 0xFF }, centre.x - 70.0, top, align::Right);
         text(clock_text(iMatch.time_left()), font, color::White, centre.x, top + 6.0, align::Centre);
-        text(tr("%1% BLUE", { std::to_string(iMatch.score("blue")) }), large, color{ 0x80, 0xB8, 0xFF }, centre.x + 70.0, top);
+        text(tr("%1% CYBORGS", { std::to_string(iMatch.score("blue")) }), large, color{ 0xFF, 0x70, 0x60 }, centre.x + 70.0, top);
         text(tr("first to %1%", { std::to_string(iMatch.score_limit()) }), font, color::White.with_alpha(0.7), centre.x, top - lineHeight, align::Centre);
         text(tr("K %1%  D %2%", { std::to_string(p.kills), std::to_string(p.deaths) }), font, color::White, w - margin, margin, align::Right);
 
@@ -1495,7 +1700,7 @@ namespace shooter
 
         if (iMatch.over())
         {
-            text(tr(iMatch.winner()), large, color::White, centre.x, centre.y + 20.0, align::Centre);
+            text(shown_winner(iMatch.winner()), large, color::White, centre.x, centre.y + 20.0, align::Centre);
             text(tr("Next match in %1%", { std::to_string(static_cast<int>(std::ceil(iMatch.next_match_in()))) }), font, color::White, centre.x, centre.y - 10.0, align::Centre);
         }
         if (iScreen == screen::Playing && iHelpFor > 0.0)

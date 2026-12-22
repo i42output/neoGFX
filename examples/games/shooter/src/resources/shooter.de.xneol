@@ -69,14 +69,6 @@
         <target>Du</target>
     </text>
     <text>
-        <source>Red %1%</source>
-        <target>Rot %1%</target>
-    </text>
-    <text>
-        <source>Blue %1%</source>
-        <target>Blau %1%</target>
-    </text>
-    <text>
         <source>%1%  (friendly)</source>
         <target>%1%  (verbündet)</target>
     </text>
@@ -85,12 +77,8 @@
         <target>GESUNDHEIT %1%</target>
     </text>
     <text>
-        <source>RED TEAM</source>
-        <target>TEAM ROT</target>
-    </text>
-    <text>
-        <source>BLUE TEAM</source>
-        <target>TEAM BLAU</target>
+        <source>COUNTER-TERRORISTS</source>
+        <target>COUNTER-TERRORISTEN</target>
     </text>
     <text>
         <source>RELOADING</source>
@@ -103,14 +91,6 @@
     <text>
         <source>Respawning in %1%</source>
         <target>Wiedereinstieg in %1%</target>
-    </text>
-    <text>
-        <source>RED %1%</source>
-        <target>ROT %1%</target>
-    </text>
-    <text>
-        <source>%1% BLUE</source>
-        <target>%1% BLAU</target>
     </text>
     <text>
         <source>first to %1%</source>
@@ -129,12 +109,12 @@
         <target>(Kopfschuss)</target>
     </text>
     <text>
-        <source>RED WINS</source>
-        <target>ROT GEWINNT</target>
+        <source>COUNTER-TERRORISTS WIN</source>
+        <target>COUNTER-TERRORISTEN GEWINNEN</target>
     </text>
     <text>
-        <source>BLUE WINS</source>
-        <target>BLAU GEWINNT</target>
+        <source>CYBORGS WIN</source>
+        <target>CYBORGS GEWINNEN</target>
     </text>
     <text>
         <source>DRAW</source>
@@ -147,5 +127,17 @@
     <text>
         <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
         <target>Klicken, um mit der Maus zu schauen   Esc Menü   W/A/S/D bewegen   Umschalt sprinten   Strg/C ducken   Leertaste springen   linke Taste feuern   rechte Taste zielen   R nachladen   F1 Hilfe   F3 Statistik   (Verbündete: Winkelzeichen; Fadenkreuz rot auf einem Gegner)</target>
+    </text>
+    <text>
+        <source>Friendly fire: %1%</source>
+        <target>Eigenbeschuss: %1%</target>
+    </text>
+    <text>
+        <source>On</source>
+        <target>An</target>
+    </text>
+    <text>
+        <source>Off</source>
+        <target>Aus</target>
     </text>
 </xneol>

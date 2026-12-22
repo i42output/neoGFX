@@ -70,7 +70,8 @@ namespace neogfx::game
     // rigid_body and box_collider_3d components, taken as engine_physics says (a collider without a rigid body is static; with
     // one, dynamic if its mass is positive, else kinematic; colliders whose masks share a bit don't collide). The engines resolve
     // collisions; neoGFX's own only reports them unless asked to (see enable_collision_response), and turns bodies by their
-    // spin alone: collisions don't turn them.
+    // spin alone: collisions don't turn them (but for bodies joined by joints). Joints (entities with joint_3d components: see
+    // joint.hpp) join its bodies, under every engine (e.g. a ragdoll's: limited as a body's joints are, with springs and friction).
     class physics_world_3d
     {
     public:

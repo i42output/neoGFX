@@ -91,7 +91,8 @@ namespace shooter
             Paused      // (the pause menu)
         };
     private:
-        void build_scene();
+        // (the CT team's model and its rifle (assets/ct.glb, rifle.glb, beside aLevel), if there are: else cyborgs, as the other team)
+        void build_scene(std::string const& aLevel);
         void start_game();
         void pause_game();
         void resume_game();
@@ -112,6 +113,13 @@ namespace shooter
         // a soldier's rifle falling from its hands as it dies (see dropped_rifle), and taken away as it respawns
         void drop_rifle(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld);
         void remove_rifle(std::size_t aFighter);
+        // a fighter's ragdoll, as it dies (pushed away from whoever killed it), and gone as it respawns
+        void make_dead_body(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld);
+        void remove_dead_body(std::size_t aFighter);
+        // sparks flying from a point (a cyborg's: hit, or dying)
+        void throw_sparks(vec3 const& aPoint, vec3 const& aNormal, int aCount);
+        // is a fighter a cyborg (not a CT)?
+        bool cyborg(std::size_t aFighter) const;
         // (neoGFX's own engine doesn't turn bodies as they collide: a rifle that has come down is stopped tumbling and toppled onto
         // its side)
         void settle_rifle(dropped_rifle& aRifle, scalar aDelta);
@@ -129,6 +137,12 @@ namespace shooter
         std::shared_ptr<neogfx::scene_graph::scene_graph_3d> iGraph;
         soldier_assets iSoldierAssets;
         std::vector<soldier_rig> iRigs;             // (by fighter)
+        std::optional<ct_assets> iCtAssets;         // (the CT team's model, if there is one: see add_ct_assets)
+        std::vector<std::optional<ct_rig>> iCtRigs; // (by fighter: the CT team's)
+        std::vector<ct_gait> iCtGaits;              // (by fighter: the CT team's, where they are in their clips)
+        std::vector<neogfx::scene_graph::index> iDroppedCtRifles;   // (by fighter: the CT team's dropped rifles' models)
+        neogfx::scene_graph::index iViewCtRifle = neogfx::scene_graph::invalid_index;
+        neogfx::scene_graph::index iViewCtArms = neogfx::scene_graph::invalid_index;
         std::vector<scalar> iStride;                // (by fighter: radians, where each is in its walk cycle)
         std::vector<scalar> iAirborne;              // (by fighter: 0 .. 1, eased)
         std::vector<scalar> iSprint;                // (by fighter: 0 .. 1, eased)
@@ -152,6 +166,23 @@ namespace shooter
         std::vector<neogfx::scene_graph::index> iDroppedRifles; // (by fighter: its rifle's node once it's dropped)
         std::vector<vec3> iRifleVertices;                       // (the rifle mesh's: its collider is their hull)
         std::vector<std::optional<dropped_rifle>> iDropped;     // (by fighter)
+        // the dead: their ragdolls (see make_ragdoll), and their roots as they died; and the sparks flying from cyborgs (hit, or
+        // dying)
+        struct dead_body
+        {
+            shooter::ragdoll ragdoll;
+            neogfx::scene_graph::i_node::trs_transform origin;
+        };
+        struct spark
+        {
+            vec3 position;
+            vec3 velocity;
+            scalar ttl;
+            scalar life;
+        };
+        std::vector<shooter::ragdoll_skeleton> iSkeletons;      // (by fighter: a cyborg's or a CT's)
+        std::vector<std::optional<dead_body>> iDeadBodies;      // (by fighter)
+        std::vector<spark> iSparks;
         std::optional<neogfx::game::physics_world_3d> iPhysics;
         std::vector<neogfx::game::entity_id> iSoldierBodies;    // (by fighter: its capsule, while it's alive)
         neolib::sink iPhysicsSink;
@@ -178,6 +209,7 @@ namespace shooter
         screen iScreen = screen::MainMenu;
         bool iSettings = false;                                 // (the main or pause menu's settings shown in its place)
         bool iAzerty = false;                                   // (the keyboard's layout: Z/Q/S/D to move, not W/A/S/D; see the settings)
+        bool iFriendlyFire = false;                             // (see the settings, and match::set_friendly_fire)
         std::size_t iMenuSelection = 0u;
         bool iUpKey = false;
         bool iDownKey = false;

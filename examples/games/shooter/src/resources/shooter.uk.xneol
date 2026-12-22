@@ -73,12 +73,12 @@
         <target>Ви</target>
     </text>
     <text>
-        <source>Red %1%</source>
-        <target>Червоний %1%</target>
+        <source>CT %1%</source>
+        <target>КТ %1%</target>
     </text>
     <text>
-        <source>Blue %1%</source>
-        <target>Синій %1%</target>
+        <source>Cyborg %1%</source>
+        <target>Кіборг %1%</target>
     </text>
     <text>
         <source>%1%  (friendly)</source>
@@ -89,12 +89,12 @@
         <target>ЗДОРОВʼЯ %1%</target>
     </text>
     <text>
-        <source>RED TEAM</source>
-        <target>ЧЕРВОНА КОМАНДА</target>
+        <source>COUNTER-TERRORISTS</source>
+        <target>КОНТРТЕРОРИСТИ</target>
     </text>
     <text>
-        <source>BLUE TEAM</source>
-        <target>СИНЯ КОМАНДА</target>
+        <source>CYBORGS</source>
+        <target>КІБОРГИ</target>
     </text>
     <text>
         <source>RELOADING</source>
@@ -109,12 +109,8 @@
         <target>Відродження через %1%</target>
     </text>
     <text>
-        <source>RED %1%</source>
-        <target>ЧЕРВОНІ %1%</target>
-    </text>
-    <text>
-        <source>%1% BLUE</source>
-        <target>%1% СИНІ</target>
+        <source>%1% CYBORGS</source>
+        <target>%1% КІБОРГИ</target>
     </text>
     <text>
         <source>first to %1%</source>
@@ -133,12 +129,12 @@
         <target>(у голову)</target>
     </text>
     <text>
-        <source>RED WINS</source>
-        <target>ПЕРЕМОГЛИ ЧЕРВОНІ</target>
+        <source>COUNTER-TERRORISTS WIN</source>
+        <target>ПЕРЕМОГЛИ КОНТРТЕРОРИСТИ</target>
     </text>
     <text>
-        <source>BLUE WINS</source>
-        <target>ПЕРЕМОГЛИ СИНІ</target>
+        <source>CYBORGS WIN</source>
+        <target>ПЕРЕМОГЛИ КІБОРГИ</target>
     </text>
     <text>
         <source>DRAW</source>
@@ -151,5 +147,17 @@
     <text>
         <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
         <target>клацніть, щоб оглядатися мишею   Esc меню   W/A/S/D рух   Shift біг   Ctrl/C присісти   Пробіл стрибок   ліва кнопка вогонь   права кнопка приціл   R перезарядити   F1 довідка   F3 статистика   (союзники: шеврони; приціл червоний на ворогові)</target>
+    </text>
+    <text>
+        <source>Friendly fire: %1%</source>
+        <target>Вогонь по своїх: %1%</target>
+    </text>
+    <text>
+        <source>On</source>
+        <target>Увімк.</target>
+    </text>
+    <text>
+        <source>Off</source>
+        <target>Вимк.</target>
     </text>
 </xneol>

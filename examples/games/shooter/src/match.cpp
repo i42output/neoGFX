@@ -683,7 +683,8 @@ namespace shooter
         // (where it struck: dust and a hole in the level, or a fighter)
         if (fighterHit || levelHit)
         {
-            iImpacts.push_back(impact{ origin + direction * distance, fighterHit ? -direction : levelHit->normal, fighterHit.has_value(), ImpactTime });
+            iImpacts.push_back(impact{ origin + direction * distance, fighterHit ? -direction : levelHit->normal, fighterHit.has_value(), ImpactTime,
+                fighterHit ? std::optional<std::size_t>{ fighterHit->second } : std::nullopt });
             ++iImpactCount;
             if (iImpacts.size() > 64u)
                 iImpacts.pop_front();
@@ -733,8 +734,8 @@ namespace shooter
         for (std::size_t i = 0u; i < iFighters.size(); ++i)
         {
             auto const& f = iFighters[i];
-            // (no friendly fire)
-            if (i == aExcept || !f.alive() || f.team == shooter.team)
+            // (teammates passed by, without friendly fire)
+            if (i == aExcept || !f.alive() || (!iFriendlyFire && f.team == shooter.team))
                 continue;
             vec3 const min{ f.feet.x - Radius, f.feet.y, f.feet.z - Radius };
             vec3 const max{ f.feet.x + Radius, f.feet.y + f.height(), f.feet.z + Radius };
@@ -772,9 +773,11 @@ namespace shooter
         victim.health = 0;
         victim.reloadIn = 0.0;
         ++victim.deaths;
-        // (a fall scores for no one)
+        // (a fall scores for no one; nor (friendly fire) does a team kill)
         if (aKiller == aVictim)
             iKillFeed.push_back(kill_feed_entry{ {}, victim.name, false, 6.0 });
+        else if (killer.team == victim.team)
+            iKillFeed.push_back(kill_feed_entry{ killer.name, victim.name, aHeadshot, 6.0 });
         else
         {
             ++killer.kills;

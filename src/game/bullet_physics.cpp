@@ -69,6 +69,7 @@ namespace neogfx::game
         btSequentialImpulseConstraintSolver solver;
         btDiscreteDynamicsWorld world{ &dispatcher, &broadphase, &solver, &configuration };
         std::unordered_map<entity_id, std::unique_ptr<body>> bodies;
+        std::unordered_map<entity_id, std::unique_ptr<btGeneric6DofSpring2Constraint>> joints;
 
         engine()
         {
@@ -76,6 +77,9 @@ namespace neogfx::game
         }
         ~engine()
         {
+            for (auto const& [entity, j] : joints)
+                world.removeConstraint(j.get());
+            joints.clear();
             for (auto const& [entity, b] : bodies)
                 world.removeRigidBody(b->rigidBody.get());
             bodies.clear();
@@ -305,5 +309,100 @@ namespace neogfx::game
             aBody.velocity = from_bullet(body.getLinearVelocity());
             aBody.angularVelocity = from_bullet(body.getAngularVelocity());
         }
+    }
+
+    namespace
+    {
+        // a joint's spring (on each axis it turns about: a stiffness and damping its bodies' inertia gives the spring's hertz
+        // and damping ratio, its rest at its target, as Bullet turns it: about x, then y, then z) and friction (a motor holding it
+        // still, as strong as its friction)
+        void drive(btGeneric6DofSpring2Constraint& aConstraint, engine_joint const& aJoint)
+        {
+            auto const& a = aConstraint.getRigidBodyA();
+            auto const& b = aConstraint.getRigidBodyB();
+            auto const average = [](btVector3 const& aV) { return (aV.x() + aV.y() + aV.z()) / 3.0f; };
+            auto const inverse = average(a.getInvInertiaDiagLocal()) + average(b.getInvInertiaDiagLocal());
+            btScalar const inertia = inverse > 0.0f ? 1.0f / inverse : 0.0f;
+            btVector3 target;
+            btGeneric6DofSpring2Constraint::matrixToEulerXYZ(btMatrix3x3{ to_bullet(aJoint.target) }, target);
+            btScalar const omega = 2.0f * SIMD_PI * aJoint.hertz;
+            btScalar const stiffness = inertia * omega * omega;
+            btScalar const damping = 2.0f * aJoint.dampingRatio * std::sqrt(stiffness * inertia);
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                int const index = 3 + axis;
+                bool const turns = aJoint.type == joint_type::Ball || axis == 2;
+                bool const spring = turns && aJoint.hertz > 0.0f && inertia > 0.0f;
+                aConstraint.enableSpring(index, spring);
+                if (spring)
+                {
+                    aConstraint.setStiffness(index, stiffness);
+                    aConstraint.setDamping(index, damping);
+                    aConstraint.setEquilibriumPoint(index, target[axis]);
+                }
+                bool const friction = turns && aJoint.friction > 0.0f;
+                aConstraint.enableMotor(index, friction);
+                if (friction)
+                {
+                    aConstraint.setTargetVelocity(index, 0.0f);
+                    aConstraint.setMaxMotorForce(index, aJoint.friction);
+                }
+            }
+        }
+    }
+
+    void bullet_physics_3d::create_joint(engine_joint const& aJoint)
+    {
+        auto const first = iEngine->bodies.find(aJoint.first);
+        auto const second = iEngine->bodies.find(aJoint.second);
+        if (first == iEngine->bodies.end() || second == iEngine->bodies.end())
+            return;
+        // (Bullet's frames are in its bodies' spaces, from their positions, as neoGFX's are; turning about x, then y (no further
+        // than a right angle), then z: a ball's swing about x and y (a cone's square), its twist about z; a hinge's about z)
+        btTransform const frameA{ to_bullet(aJoint.firstAxes), to_bullet(aJoint.firstPoint) };
+        btTransform const frameB{ to_bullet(aJoint.secondAxes), to_bullet(aJoint.secondPoint) };
+        auto constraint = std::make_unique<btGeneric6DofSpring2Constraint>(*first->second->rigidBody, *second->second->rigidBody, frameA, frameB, RO_XYZ);
+        constraint->setLinearLowerLimit(btVector3{ 0.0f, 0.0f, 0.0f });
+        constraint->setLinearUpperLimit(btVector3{ 0.0f, 0.0f, 0.0f });
+        btScalar const greatestSwing = SIMD_HALF_PI * 0.98f;
+        // (an axis with its lower limit above its upper turns freely; Bullet's angles (its decomposition of the second frame's
+        // rotation from the first) turn the other way about each axis: a twist's limits mirrored)
+        btScalar const twistLower = aJoint.twist_limited() ? -aJoint.upperTwist : 1.0f;
+        btScalar const twistUpper = aJoint.twist_limited() ? -aJoint.lowerTwist : -1.0f;
+        if (aJoint.type == joint_type::Ball)
+        {
+            btScalar const swing = aJoint.swing_limited() ? std::min<btScalar>(aJoint.swing, greatestSwing) : greatestSwing;
+            constraint->setAngularLowerLimit(btVector3{ aJoint.swing_limited() ? -swing : 1.0f, -swing, twistLower });
+            constraint->setAngularUpperLimit(btVector3{ aJoint.swing_limited() ? swing : -1.0f, swing, twistUpper });
+        }
+        else
+        {
+            constraint->setAngularLowerLimit(btVector3{ 0.0f, 0.0f, twistLower });
+            constraint->setAngularUpperLimit(btVector3{ 0.0f, 0.0f, twistUpper });
+        }
+        drive(*constraint, aJoint);
+        iEngine->world.addConstraint(constraint.get(), false);
+        first->second->rigidBody->activate(true);
+        second->second->rigidBody->activate(true);
+        iEngine->joints[aJoint.entity] = std::move(constraint);
+    }
+
+    void bullet_physics_3d::destroy_joint(entity_id aJoint)
+    {
+        auto const j = iEngine->joints.find(aJoint);
+        if (j == iEngine->joints.end())
+            return;
+        iEngine->world.removeConstraint(j->second.get());
+        iEngine->joints.erase(j);
+    }
+
+    void bullet_physics_3d::update_joint(engine_joint const& aJoint)
+    {
+        auto const j = iEngine->joints.find(aJoint.entity);
+        if (j == iEngine->joints.end())
+            return;
+        drive(*j->second, aJoint);
+        j->second->getRigidBodyA().activate(true);
+        j->second->getRigidBodyB().activate(true);
     }
 }

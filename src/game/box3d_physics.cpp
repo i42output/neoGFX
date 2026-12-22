@@ -64,6 +64,7 @@ namespace neogfx::game
         };
         b3WorldId world;
         std::unordered_map<entity_id, std::unique_ptr<body>> bodies;
+        std::unordered_map<entity_id, b3JointId> joints;    ///< (Box3D's world destroys them, with it)
         std::vector<b3ContactData> contactData;
 
         engine()
@@ -327,5 +328,102 @@ namespace neogfx::game
         aBody.orientation = vec4f{ rotation.v.x, rotation.v.y, rotation.v.z, rotation.s };
         aBody.velocity = from_box3d(b3Body_GetLinearVelocity(id));
         aBody.angularVelocity = from_box3d(b3Body_GetAngularVelocity(id));
+    }
+
+    namespace
+    {
+        // a joint's spring (to its target) and friction (a motor holding it still, as strong as its friction)
+        void drive(b3JointId aJoint, engine_joint const& aEngineJoint)
+        {
+            auto const& t = aEngineJoint.target;
+            bool const spring = aEngineJoint.hertz > 0.0f;
+            bool const friction = aEngineJoint.friction > 0.0f;
+            if (aEngineJoint.type == joint_type::Ball)
+            {
+                b3SphericalJoint_EnableSpring(aJoint, spring);
+                b3SphericalJoint_SetSpringHertz(aJoint, aEngineJoint.hertz);
+                b3SphericalJoint_SetSpringDampingRatio(aJoint, aEngineJoint.dampingRatio);
+                b3SphericalJoint_SetTargetRotation(aJoint, to_box3d(t));
+                b3SphericalJoint_EnableMotor(aJoint, friction);
+                b3SphericalJoint_SetMotorVelocity(aJoint, b3Vec3{ 0.0f, 0.0f, 0.0f });
+                b3SphericalJoint_SetMaxMotorTorque(aJoint, aEngineJoint.friction);
+            }
+            else
+            {
+                b3RevoluteJoint_EnableSpring(aJoint, spring);
+                b3RevoluteJoint_SetSpringHertz(aJoint, aEngineJoint.hertz);
+                b3RevoluteJoint_SetSpringDampingRatio(aJoint, aEngineJoint.dampingRatio);
+                // (its angle about z, within a half turn either way: the quaternion's w made positive)
+                b3RevoluteJoint_SetTargetAngle(aJoint, 2.0f * std::atan2(t.w < 0.0f ? -t.z : t.z, std::abs(t.w)));
+                b3RevoluteJoint_EnableMotor(aJoint, friction);
+                b3RevoluteJoint_SetMotorSpeed(aJoint, 0.0f);
+                b3RevoluteJoint_SetMaxMotorTorque(aJoint, aEngineJoint.friction);
+            }
+        }
+    }
+
+    void box3d_physics_3d::create_joint(engine_joint const& aJoint)
+    {
+        auto const first = iEngine->bodies.find(aJoint.first);
+        auto const second = iEngine->bodies.find(aJoint.second);
+        if (first == iEngine->bodies.end() || second == iEngine->bodies.end())
+            return;
+        // (Box3D's frames are in its bodies' spaces, from their positions, as neoGFX's are; its cone is about the first frame's z,
+        // its twist about the second's, a hinge about their z: as neoGFX's; its bodies collide, as any do, unless their masks
+        // share a bit)
+        float const greatest = 0.99f * B3_PI;
+        b3JointId id;
+        if (aJoint.type == joint_type::Ball)
+        {
+            auto def = b3DefaultSphericalJointDef();
+            def.base.bodyIdA = first->second->id;
+            def.base.bodyIdB = second->second->id;
+            def.base.localFrameA = to_box3d_transform(aJoint.firstPoint, aJoint.firstAxes);
+            def.base.localFrameB = to_box3d_transform(aJoint.secondPoint, aJoint.secondAxes);
+            def.base.collideConnected = true;
+            def.enableConeLimit = aJoint.swing_limited();
+            def.coneAngle = std::clamp(aJoint.swing, 0.0f, B3_PI);
+            def.enableTwistLimit = aJoint.twist_limited();
+            def.lowerTwistAngle = aJoint.twist_limited() ? std::max(aJoint.lowerTwist, -greatest) : -greatest;
+            def.upperTwistAngle = aJoint.twist_limited() ? std::min(aJoint.upperTwist, greatest) : greatest;
+            id = b3CreateSphericalJoint(iEngine->world, &def);
+        }
+        else
+        {
+            auto def = b3DefaultRevoluteJointDef();
+            def.base.bodyIdA = first->second->id;
+            def.base.bodyIdB = second->second->id;
+            def.base.localFrameA = to_box3d_transform(aJoint.firstPoint, aJoint.firstAxes);
+            def.base.localFrameB = to_box3d_transform(aJoint.secondPoint, aJoint.secondAxes);
+            def.base.collideConnected = true;
+            def.enableLimit = aJoint.twist_limited();
+            def.lowerAngle = aJoint.twist_limited() ? std::max(aJoint.lowerTwist, -greatest) : -greatest;
+            def.upperAngle = aJoint.twist_limited() ? std::min(aJoint.upperTwist, greatest) : greatest;
+            id = b3CreateRevoluteJoint(iEngine->world, &def);
+        }
+        if (!b3Joint_IsValid(id))
+            return;
+        drive(id, aJoint);
+        b3Joint_WakeBodies(id);
+        iEngine->joints[aJoint.entity] = id;
+    }
+
+    void box3d_physics_3d::destroy_joint(entity_id aJoint)
+    {
+        auto const j = iEngine->joints.find(aJoint);
+        if (j == iEngine->joints.end())
+            return;
+        if (b3Joint_IsValid(j->second))
+            b3DestroyJoint(j->second, true);
+        iEngine->joints.erase(j);
+    }
+
+    void box3d_physics_3d::update_joint(engine_joint const& aJoint)
+    {
+        auto const j = iEngine->joints.find(aJoint.entity);
+        if (j == iEngine->joints.end() || !b3Joint_IsValid(j->second))
+            return;
+        drive(j->second, aJoint);
+        b3Joint_WakeBodies(j->second);
     }
 }

@@ -32,6 +32,7 @@
 #include <neogfx/game/entity_info.hpp>
 #include <neogfx/game/box_collider.hpp>
 #include <neogfx/game/rigid_body.hpp>
+#include <neogfx/game/joint.hpp>
 #include <neogfx/game/physics.hpp>
 #include <neogfx/game/time.hpp>
 #include <neogfx/game/clock.hpp>
@@ -49,6 +50,8 @@
 // body.) A rigid body without a collider moves as simple_physics moves it. Colliders whose masks share a bit don't collide.
 // Rigid bodies' angles are Euler angles (see rotation_matrix); their spin, the engines' angular velocity; their acceleration
 // (turned by their angle) is applied as a force; universal gravitation (game_world) is applied as forces too.
+//   3D: joints (entities with joint_3d components) join bodies, made in the engine once both their bodies are, and remade (or
+// gone) with them.
 
 namespace neogfx::game
 {
@@ -91,6 +94,33 @@ namespace neogfx::game
         vec4f orientation = vec4f{ 0.0f, 0.0f, 0.0f, 1.0f };   ///< (a quaternion (x, y, z, w))
         vec3f velocity;
         vec3f angularVelocity;
+    };
+
+    // a joint as an engine sees it (see joint_3d): its frames in its bodies' spaces (from their positions) and in the world (as they
+    // were when it was made)
+    struct engine_joint
+    {
+        entity_id entity = null_entity;
+        entity_id first = null_entity;
+        entity_id second = null_entity;
+        joint_type type = joint_type::Ball;
+        vec3f firstPoint;                           ///< (in the first body's space)
+        vec4f firstAxes = vec4f{ 0.0f, 0.0f, 0.0f, 1.0f };
+        vec3f secondPoint;                          ///< (in the second body's space)
+        vec4f secondAxes = vec4f{ 0.0f, 0.0f, 0.0f, 1.0f };
+        vec3f firstWorldPoint;                      ///< (in the world)
+        vec4f firstWorldAxes = vec4f{ 0.0f, 0.0f, 0.0f, 1.0f };
+        vec3f secondWorldPoint;
+        vec4f secondWorldAxes = vec4f{ 0.0f, 0.0f, 0.0f, 1.0f };
+        float swing = -1.0f;                        ///< (a negative swing, or a lower twist above the upper: no limit)
+        float lowerTwist = 1.0f;
+        float upperTwist = -1.0f;
+        vec4f target = vec4f{ 0.0f, 0.0f, 0.0f, 1.0f };
+        float hertz = 0.0f;                         ///< (no spring at 0)
+        float dampingRatio = 1.0f;
+        float friction = 0.0f;
+        bool swing_limited() const { return swing >= 0.0f; }
+        bool twist_limited() const { return lowerTwist <= upperTwist; }
     };
 
     // two bodies touching: moving the first along normal by depth separates them
@@ -364,13 +394,19 @@ namespace neogfx::game
         virtual void set_body_state(engine_body const& aBody) = 0;
         virtual void add_force(entity_id aEntity, vec3f const& aForce) = 0;
         virtual void set_gravity(vec3f const& aGravity) = 0;
+        // joints (3D), made after their bodies are and gone before them; their springs and friction changed (update_joint)
+        virtual void create_joint(engine_joint const& aJoint) { (void)aJoint; }
+        virtual void destroy_joint(entity_id aJoint) { (void)aJoint; }
+        virtual void update_joint(engine_joint const& aJoint) { (void)aJoint; }
         // one step: the pairs touching after it in aContacts
         virtual void simulate(float aTimeStep, std::vector<engine_contact>& aContacts) = 0;
         // position, orientation, velocity and angular velocity
         virtual void get_body_state(engine_body& aBody) const = 0;
-        // (the derived engine destroying its world: the bodies it had are forgotten)
+        // (the derived engine destroying its world: the bodies (and joints) it had are forgotten)
         void forget_bodies();
     private:
+        void synchronize_joints();
+        void drop_joints(entity_id aBody);
         bool step_until(step_time aTime);
         void synchronize(float aTimeStep);
         void read_back();
@@ -389,6 +425,13 @@ namespace neogfx::game
             bool present;
         };
         std::unordered_map<entity_id, tracked> iBodies;
+        struct tracked_joint
+        {
+            joint_3d joint;     ///< (as it was made, or last changed)
+            engine_joint made;
+            bool present;
+        };
+        std::unordered_map<entity_id, tracked_joint> iJoints;
         std::optional<vec3f> iGravity;
         std::vector<engine_contact> iContacts;
     };

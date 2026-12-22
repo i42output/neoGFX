@@ -69,14 +69,6 @@
         <target>Vous</target>
     </text>
     <text>
-        <source>Red %1%</source>
-        <target>Rouge %1%</target>
-    </text>
-    <text>
-        <source>Blue %1%</source>
-        <target>Bleu %1%</target>
-    </text>
-    <text>
         <source>%1%  (friendly)</source>
         <target>%1%  (allié)</target>
     </text>
@@ -85,12 +77,8 @@
         <target>SANTÉ %1%</target>
     </text>
     <text>
-        <source>RED TEAM</source>
-        <target>ÉQUIPE ROUGE</target>
-    </text>
-    <text>
-        <source>BLUE TEAM</source>
-        <target>ÉQUIPE BLEUE</target>
+        <source>COUNTER-TERRORISTS</source>
+        <target>ANTITERRORISTES</target>
     </text>
     <text>
         <source>RELOADING</source>
@@ -103,14 +91,6 @@
     <text>
         <source>Respawning in %1%</source>
         <target>Réapparition dans %1%</target>
-    </text>
-    <text>
-        <source>RED %1%</source>
-        <target>ROUGE %1%</target>
-    </text>
-    <text>
-        <source>%1% BLUE</source>
-        <target>%1% BLEU</target>
     </text>
     <text>
         <source>first to %1%</source>
@@ -129,12 +109,12 @@
         <target>(tir à la tête)</target>
     </text>
     <text>
-        <source>RED WINS</source>
-        <target>LES ROUGES GAGNENT</target>
+        <source>COUNTER-TERRORISTS WIN</source>
+        <target>LES ANTITERRORISTES GAGNENT</target>
     </text>
     <text>
-        <source>BLUE WINS</source>
-        <target>LES BLEUS GAGNENT</target>
+        <source>CYBORGS WIN</source>
+        <target>LES CYBORGS GAGNENT</target>
     </text>
     <text>
         <source>DRAW</source>
@@ -147,5 +127,17 @@
     <text>
         <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
         <target>cliquez pour regarder avec la souris   Échap menu   W/A/S/D se déplacer   Maj sprinter   Ctrl/C s'accroupir   Espace sauter   bouton gauche tirer   bouton droit viser   R recharger   F1 aide   F3 statistiques   (alliés : chevrons ; réticule rouge sur un ennemi)</target>
+    </text>
+    <text>
+        <source>Friendly fire: %1%</source>
+        <target>Tir allié : %1%</target>
+    </text>
+    <text>
+        <source>On</source>
+        <target>Activé</target>
+    </text>
+    <text>
+        <source>Off</source>
+        <target>Désactivé</target>
     </text>
 </xneol>

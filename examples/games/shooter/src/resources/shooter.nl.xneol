@@ -69,14 +69,6 @@
         <target>Jij</target>
     </text>
     <text>
-        <source>Red %1%</source>
-        <target>Rood %1%</target>
-    </text>
-    <text>
-        <source>Blue %1%</source>
-        <target>Blauw %1%</target>
-    </text>
-    <text>
         <source>%1%  (friendly)</source>
         <target>%1%  (bondgenoot)</target>
     </text>
@@ -85,12 +77,8 @@
         <target>GEZONDHEID %1%</target>
     </text>
     <text>
-        <source>RED TEAM</source>
-        <target>TEAM ROOD</target>
-    </text>
-    <text>
-        <source>BLUE TEAM</source>
-        <target>TEAM BLAUW</target>
+        <source>COUNTER-TERRORISTS</source>
+        <target>ANTITERREUREENHEID</target>
     </text>
     <text>
         <source>RELOADING</source>
@@ -105,14 +93,6 @@
         <target>Terug in het spel over %1%</target>
     </text>
     <text>
-        <source>RED %1%</source>
-        <target>ROOD %1%</target>
-    </text>
-    <text>
-        <source>%1% BLUE</source>
-        <target>%1% BLAUW</target>
-    </text>
-    <text>
         <source>first to %1%</source>
         <target>eerste tot %1%</target>
     </text>
@@ -125,12 +105,12 @@
         <target>(hoofdschot)</target>
     </text>
     <text>
-        <source>RED WINS</source>
-        <target>ROOD WINT</target>
+        <source>COUNTER-TERRORISTS WIN</source>
+        <target>ANTITERREUREENHEID WINT</target>
     </text>
     <text>
-        <source>BLUE WINS</source>
-        <target>BLAUW WINT</target>
+        <source>CYBORGS WIN</source>
+        <target>CYBORGS WINNEN</target>
     </text>
     <text>
         <source>DRAW</source>
@@ -143,5 +123,17 @@
     <text>
         <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
         <target>klik om met de muis rond te kijken   Esc menu   W/A/S/D lopen   Shift sprinten   Ctrl/C bukken   Spatie springen   linkerknop vuren   rechterknop richten   R herladen   F1 help   F3 statistieken   (bondgenoten: chevrons; vizier rood op een vijand)</target>
+    </text>
+    <text>
+        <source>Friendly fire: %1%</source>
+        <target>Eigen vuur: %1%</target>
+    </text>
+    <text>
+        <source>On</source>
+        <target>Aan</target>
+    </text>
+    <text>
+        <source>Off</source>
+        <target>Uit</target>
     </text>
 </xneol>

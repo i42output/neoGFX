@@ -69,12 +69,8 @@
         <target>Sinä</target>
     </text>
     <text>
-        <source>Red %1%</source>
-        <target>Punainen %1%</target>
-    </text>
-    <text>
-        <source>Blue %1%</source>
-        <target>Sininen %1%</target>
+        <source>Cyborg %1%</source>
+        <target>Kyborgi %1%</target>
     </text>
     <text>
         <source>%1%  (friendly)</source>
@@ -85,12 +81,12 @@
         <target>TERVEYS %1%</target>
     </text>
     <text>
-        <source>RED TEAM</source>
-        <target>PUNAINEN JOUKKUE</target>
+        <source>COUNTER-TERRORISTS</source>
+        <target>TERRORISMINTORJUNTA</target>
     </text>
     <text>
-        <source>BLUE TEAM</source>
-        <target>SININEN JOUKKUE</target>
+        <source>CYBORGS</source>
+        <target>KYBORGIT</target>
     </text>
     <text>
         <source>RELOADING</source>
@@ -105,12 +101,8 @@
         <target>Palaat peliin: %1%</target>
     </text>
     <text>
-        <source>RED %1%</source>
-        <target>PUNAINEN %1%</target>
-    </text>
-    <text>
-        <source>%1% BLUE</source>
-        <target>%1% SININEN</target>
+        <source>%1% CYBORGS</source>
+        <target>%1% KYBORGIT</target>
     </text>
     <text>
         <source>first to %1%</source>
@@ -129,12 +121,12 @@
         <target>(pääosuma)</target>
     </text>
     <text>
-        <source>RED WINS</source>
-        <target>PUNAINEN VOITTAA</target>
+        <source>COUNTER-TERRORISTS WIN</source>
+        <target>TERRORISMINTORJUNTA VOITTAA</target>
     </text>
     <text>
-        <source>BLUE WINS</source>
-        <target>SININEN VOITTAA</target>
+        <source>CYBORGS WIN</source>
+        <target>KYBORGIT VOITTAVAT</target>
     </text>
     <text>
         <source>DRAW</source>
@@ -147,5 +139,17 @@
     <text>
         <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
         <target>napsauta katsoaksesi hiirellä   Esc valikko   W/A/S/D liiku   Vaihto juokse   Ctrl/C kyykisty   Väli hyppää   vasen painike ammu   oikea painike tähtää   R lataa   F1 ohje   F3 tilastot   (omat: kulmamerkit; tähtäin punainen vihollisen kohdalla)</target>
+    </text>
+    <text>
+        <source>Friendly fire: %1%</source>
+        <target>Omien tuli: %1%</target>
+    </text>
+    <text>
+        <source>On</source>
+        <target>Päällä</target>
+    </text>
+    <text>
+        <source>Off</source>
+        <target>Pois</target>
     </text>
 </xneol>
