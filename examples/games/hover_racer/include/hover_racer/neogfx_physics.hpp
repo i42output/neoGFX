@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/game/ecs.hpp>
 #include <neogfx/game/entity_archetype.hpp>
 #include <neogfx/game/game_world.hpp>
+#include <neogfx/game/physics_world.hpp>
 
 #include <hover_racer/race.hpp>
 
@@ -35,22 +36,16 @@ namespace hover_racer
 {
     // The crafts' motion integrated by neoGFX's physics: each craft is an entity with a rigid_body (moved by
     // simple_physics_3d) and a box_collider_3d (collision_detector_3d's broadphase finds which crafts may be
-    // touching); or by one of the physics engines neoGFX was built with (see neogfx/game/engine_physics.hpp), which moves 
+    // touching); or by one of the physics engines neoGFX was built with (see neogfx/game/engine_physics.hpp and physics_world_3d), which moves 
     // the bodies (each craft a capsule, turned to its heading) and resolves their collisions, reporting the crafts touching. Each physics step (game_world::ApplyingPhysics) the race's controls give each body its acceleration; after
     // it (game_world::PhysicsApplied) the bodies are put back on the circuit (the hover constraint and the walls)
     // and crafts the detector reported are resolved. The ECS isn't threaded and the physics is pumped by
-    // advance() (physics_pump::Step): simple_physics_3d::step() for the fixed steps each frame is owed.
+    // advance() (physics_pump::Step): physics_world_3d::step() for the fixed steps each frame is owed.
     class neogfx_physics : public race::i_integrator
     {
     public:
-        enum class engine
-        {
-            NeoGfx,     // simple_physics_3d and collision_detector_3d
-            Jolt,       // jolt_physics_3d
-            Bullet,     // bullet_physics_3d
-            PhysX,      // physx_physics_3d
-            Box3D       // box3d_physics_3d
-        };
+        // NeoGfx (simple_physics_3d and collision_detector_3d), Jolt, Bullet, PhysX or Box3D
+        using engine = ng::game::physics_engine;
         // the engines neoGFX was built with (NeoGfx first)
         static std::vector<engine> const& available();
     public:
@@ -70,12 +65,9 @@ namespace hover_racer
         std::optional<std::size_t> craft_of(ng::game::entity_id aEntity) const;
         // (an engine's crafts turned to their headings)
         void set_headings();
-        template <typename Physics, typename Detector>
-        void use();
     private:
-        engine const iEngine;
         std::shared_ptr<ng::game::ecs> iEcs;
-        std::function<void(std::uint32_t)> iStep;
+        ng::game::physics_world_3d iWorld;
         ng::game::entity_archetype const iArchetype;
         std::vector<ng::game::entity_id> iEntities;
         race* iRace = nullptr;

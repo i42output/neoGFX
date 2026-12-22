@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xneol xmlns="https://neogfx.org/xneol" version="1.0" srcLang="en-GB" trgLang="uk">
+    <text>
+        <source>New Game</source>
+        <target>Нова гра</target>
+    </text>
+    <text>
+        <source>Resume Game</source>
+        <target>Продовжити гру</target>
+    </text>
+    <text>
+        <source>Settings</source>
+        <target>Налаштування</target>
+    </text>
+    <text>
+        <source>Exit</source>
+        <target>Вийти</target>
+    </text>
+    <text>
+        <source>Back</source>
+        <target>Назад</target>
+    </text>
+    <text>
+        <source>Physics: %1%</source>
+        <target>Фізика: %1%</target>
+    </text>
+    <text>
+        <source>Language: %1%</source>
+        <target>Мова: %1%</target>
+    </text>
+    <text>
+        <source>Keyboard: %1%</source>
+        <target>Клавіатура: %1%</target>
+    </text>
+    <text>
+        <source>SETTINGS</source>
+        <target>НАЛАШТУВАННЯ</target>
+    </text>
+    <text>
+        <source>PAUSED</source>
+        <target>ПАУЗА</target>
+    </text>
+    <text>
+        <source>SHOOTER</source>
+        <target>ШУТЕР</target>
+    </text>
+    <text>
+        <source>a neoGFX example</source>
+        <target>приклад neoGFX</target>
+    </text>
+    <text>
+        <source>physics: which engine moves the dropped rifles</source>
+        <target>фізика: який рушій рухає впущені гвинтівки</target>
+    </text>
+    <text>
+        <source>physics: neoGFX was built with no other engines (see NEOGFX_PHYSICS_JOLT etc.)</source>
+        <target>фізика: neoGFX зібрано без інших рушіїв (див. NEOGFX_PHYSICS_JOLT тощо)</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Left/Right, Enter or click to change   Esc to go back</source>
+        <target>Вгору/Вниз або миша — вибір   Вліво/Вправо, Enter або клацання — змінити   Esc — назад</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Enter or click to select</source>
+        <target>Вгору/Вниз або миша — вибір   Enter або клацання — підтвердити</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Enter or click to select   Esc to resume</source>
+        <target>Вгору/Вниз або миша — вибір   Enter або клацання — підтвердити   Esc — продовжити</target>
+    </text>
+    <text>
+        <source>You</source>
+        <target>Ви</target>
+    </text>
+    <text>
+        <source>Red %1%</source>
+        <target>Червоний %1%</target>
+    </text>
+    <text>
+        <source>Blue %1%</source>
+        <target>Синій %1%</target>
+    </text>
+    <text>
+        <source>%1%  (friendly)</source>
+        <target>%1%  (союзник)</target>
+    </text>
+    <text>
+        <source>HEALTH %1%</source>
+        <target>ЗДОРОВʼЯ %1%</target>
+    </text>
+    <text>
+        <source>RED TEAM</source>
+        <target>ЧЕРВОНА КОМАНДА</target>
+    </text>
+    <text>
+        <source>BLUE TEAM</source>
+        <target>СИНЯ КОМАНДА</target>
+    </text>
+    <text>
+        <source>RELOADING</source>
+        <target>ПЕРЕЗАРЯДЖАННЯ</target>
+    </text>
+    <text>
+        <source>OUT OF AMMO - back to base for more</source>
+        <target>НЕМАЄ НАБОЇВ — поверніться на базу по ще</target>
+    </text>
+    <text>
+        <source>Respawning in %1%</source>
+        <target>Відродження через %1%</target>
+    </text>
+    <text>
+        <source>RED %1%</source>
+        <target>ЧЕРВОНІ %1%</target>
+    </text>
+    <text>
+        <source>%1% BLUE</source>
+        <target>%1% СИНІ</target>
+    </text>
+    <text>
+        <source>first to %1%</source>
+        <target>до %1% очок</target>
+    </text>
+    <text>
+        <source>K %1%  D %2%</source>
+        <target>В %1%  С %2%</target>
+    </text>
+    <text>
+        <source>%1% fell</source>
+        <target>%1% — падіння</target>
+    </text>
+    <text>
+        <source>(headshot)</source>
+        <target>(у голову)</target>
+    </text>
+    <text>
+        <source>RED WINS</source>
+        <target>ПЕРЕМОГЛИ ЧЕРВОНІ</target>
+    </text>
+    <text>
+        <source>BLUE WINS</source>
+        <target>ПЕРЕМОГЛИ СИНІ</target>
+    </text>
+    <text>
+        <source>DRAW</source>
+        <target>НІЧИЯ</target>
+    </text>
+    <text>
+        <source>Next match in %1%</source>
+        <target>Наступний матч через %1%</target>
+    </text>
+    <text>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>клацніть, щоб оглядатися мишею   Esc меню   W/A/S/D рух   Shift біг   Ctrl/C присісти   Пробіл стрибок   ліва кнопка вогонь   права кнопка приціл   R перезарядити   F1 довідка   F3 статистика   (союзники: шеврони; приціл червоний на ворогові)</target>
+    </text>
+</xneol>

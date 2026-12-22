@@ -4,6 +4,17 @@
     resource: {
         files: [
             resources/Audiowide-Regular.ttf
+            resources/shooter.da.xneol
+            resources/shooter.de.xneol
+            resources/shooter.es.xneol
+            resources/shooter.fi.xneol
+            resources/shooter.fr.xneol
+            resources/shooter.ja.xneol
+            resources/shooter.nb.xneol
+            resources/shooter.nl.xneol
+            resources/shooter.sv.xneol
+            resources/shooter.uk.xneol
+            resources/shooter.zh-CN.xneol
         ]
     }
 
@@ -18,7 +29,7 @@
             window: {
                 id: mainWindow
                 title: "neoGFX Shooter"
-                default_size: [ 1280dip 720dip ]
+                default_size: [ 1440dip 810dip ]
             }
         }
     }

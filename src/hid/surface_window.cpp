@@ -48,9 +48,9 @@ namespace neogfx
         set_alive();
     }
 
-    surface_window::~surface_window()
-    {
-        close();
+    surface_window::~surface_window()
+    {
+        close();
         // (destroyed while closing (its window destroyed by a handler of the window's closed event, e.g. released by its owner, which 
         // close() is in the middle of): it has closed, so those tracking it (e.g. a native window's entered window) are told)
         if (!iClosed)
@@ -430,6 +430,11 @@ namespace neogfx
             throw widget_not_capturing();
         native_window().release_capture();
         iCapturingWidget = nullptr;
+        // (no more while its window or its native window is being destroyed (e.g. the native window released by the window's
+        // destructor, which takes the capture from it): the widget and the window may be gone, in part, and the mouse enters
+        // nothing)
+        if (!as_window().is_alive() || !native_window().is_alive())
+            return;
         aWidget.capture_released();
         as_widget().mouse_entered(as_window().mouse_position());
     }

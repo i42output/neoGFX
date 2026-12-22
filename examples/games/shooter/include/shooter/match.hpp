@@ -129,6 +129,14 @@ namespace shooter
             bool flesh;
             scalar ttl;
         };
+        // a kill (or a fall: no killer), as a view shows it (in its own words)
+        struct kill_feed_entry
+        {
+            std::string killer;
+            std::string victim;
+            bool headshot;
+            scalar ttl;
+        };
         static constexpr scalar TracerSpeed = 850.0;    // m/s
         static constexpr scalar ImpactTime = 0.6;       // seconds an impact's dust (or blood) lingers
     public:
@@ -148,7 +156,7 @@ namespace shooter
         // the impacts still lingering (oldest first) and how many there have ever been (so a view can tell which are new)
         std::deque<impact> const& impacts() const { return iImpacts; }
         std::uint64_t impact_count() const { return iImpactCount; }
-        std::deque<std::pair<std::string, scalar>> const& kill_feed() const { return iKillFeed; }
+        std::deque<kill_feed_entry> const& kill_feed() const { return iKillFeed; }
         int score(std::string const& aTeam) const { return aTeam == "red" ? iRedScore : iBlueScore; }
         int score_limit() const { return iScoreLimit; }
         scalar time_left() const { return iTimeLimit - iMatchTime; }
@@ -189,7 +197,7 @@ namespace shooter
         std::deque<tracer> iTracers;
         std::deque<impact> iImpacts;
         std::uint64_t iImpactCount = 0u;
-        std::deque<std::pair<std::string, scalar>> iKillFeed;
+        std::deque<kill_feed_entry> iKillFeed;
         int iRedScore = 0;
         int iBlueScore = 0;
         int iScoreLimit = 50;

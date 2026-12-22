@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xneol xmlns="https://neogfx.org/xneol" version="1.0" srcLang="en-GB" trgLang="zh-CN">
+    <text>
+        <source>New Game</source>
+        <target>新游戏</target>
+    </text>
+    <text>
+        <source>Resume Game</source>
+        <target>继续游戏</target>
+    </text>
+    <text>
+        <source>Settings</source>
+        <target>设置</target>
+    </text>
+    <text>
+        <source>Exit</source>
+        <target>退出</target>
+    </text>
+    <text>
+        <source>Back</source>
+        <target>返回</target>
+    </text>
+    <text>
+        <source>Physics: %1%</source>
+        <target>物理引擎：%1%</target>
+    </text>
+    <text>
+        <source>Language: %1%</source>
+        <target>语言：%1%</target>
+    </text>
+    <text>
+        <source>Keyboard: %1%</source>
+        <target>键盘：%1%</target>
+    </text>
+    <text>
+        <source>SETTINGS</source>
+        <target>设置</target>
+    </text>
+    <text>
+        <source>PAUSED</source>
+        <target>已暂停</target>
+    </text>
+    <text>
+        <source>SHOOTER</source>
+        <target>射击</target>
+    </text>
+    <text>
+        <source>a neoGFX example</source>
+        <target>一个 neoGFX 示例</target>
+    </text>
+    <text>
+        <source>physics: which engine moves the dropped rifles</source>
+        <target>物理引擎：用哪个引擎驱动掉落的步枪</target>
+    </text>
+    <text>
+        <source>physics: neoGFX was built with no other engines (see NEOGFX_PHYSICS_JOLT etc.)</source>
+        <target>物理引擎：neoGFX 构建时未包含其他引擎（参见 NEOGFX_PHYSICS_JOLT 等）</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Left/Right, Enter or click to change   Esc to go back</source>
+        <target>上/下键或鼠标选择   左/右键、回车或单击更改   Esc 返回</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Enter or click to select</source>
+        <target>上/下键或鼠标选择   回车或单击确定</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Enter or click to select   Esc to resume</source>
+        <target>上/下键或鼠标选择   回车或单击确定   Esc 继续</target>
+    </text>
+    <text>
+        <source>You</source>
+        <target>你</target>
+    </text>
+    <text>
+        <source>Red %1%</source>
+        <target>红 %1%</target>
+    </text>
+    <text>
+        <source>Blue %1%</source>
+        <target>蓝 %1%</target>
+    </text>
+    <text>
+        <source>%1%  (friendly)</source>
+        <target>%1%（友军）</target>
+    </text>
+    <text>
+        <source>HEALTH %1%</source>
+        <target>生命值 %1%</target>
+    </text>
+    <text>
+        <source>RED TEAM</source>
+        <target>红队</target>
+    </text>
+    <text>
+        <source>BLUE TEAM</source>
+        <target>蓝队</target>
+    </text>
+    <text>
+        <source>RELOADING</source>
+        <target>正在装弹</target>
+    </text>
+    <text>
+        <source>OUT OF AMMO - back to base for more</source>
+        <target>弹药耗尽——回基地补给</target>
+    </text>
+    <text>
+        <source>Respawning in %1%</source>
+        <target>%1% 秒后重生</target>
+    </text>
+    <text>
+        <source>RED %1%</source>
+        <target>红 %1%</target>
+    </text>
+    <text>
+        <source>%1% BLUE</source>
+        <target>%1% 蓝</target>
+    </text>
+    <text>
+        <source>first to %1%</source>
+        <target>先得 %1% 分者胜</target>
+    </text>
+    <text>
+        <source>K %1%  D %2%</source>
+        <target>击杀 %1%  死亡 %2%</target>
+    </text>
+    <text>
+        <source>%1% fell</source>
+        <target>%1% 坠落</target>
+    </text>
+    <text>
+        <source>(headshot)</source>
+        <target>（爆头）</target>
+    </text>
+    <text>
+        <source>RED WINS</source>
+        <target>红队获胜</target>
+    </text>
+    <text>
+        <source>BLUE WINS</source>
+        <target>蓝队获胜</target>
+    </text>
+    <text>
+        <source>DRAW</source>
+        <target>平局</target>
+    </text>
+    <text>
+        <source>Next match in %1%</source>
+        <target>%1% 秒后开始下一场</target>
+    </text>
+    <text>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>单击以用鼠标环顾   Esc 菜单   W/A/S/D 移动   Shift 冲刺   Ctrl/C 蹲下   空格 跳跃   左键 射击   右键 瞄准   R 装弹   F1 帮助   F3 统计   （友军：头顶 V 形标记；准星对准敌人时变红）</target>
+    </text>
+</xneol>

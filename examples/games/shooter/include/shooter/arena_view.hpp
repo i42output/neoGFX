@@ -23,12 +23,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
 #include <neogfx/gfx/scene_graph.hpp>
 #include <neogfx/gfx/text/font.hpp>
 #include <neogfx/game/scene_graph_canvas.hpp>
+#include <neogfx/game/physics_world.hpp>
 #include <neogfx/gui/widget/timer.hpp>
 
 #include <game_scene/level.hpp>
@@ -45,7 +47,8 @@ namespace shooter
     // The fighters are rigged soldiers (see soldier.hpp), animated from the match each frame (walking, kneeling, aiming, sprinting,
     // jumping, falling dead) and flashing at the muzzle as they fire; the player sees its own rifle and gloved hands (iron sights
     // when aiming), swaying, kicking as it fires and pulled back against walls. Rounds fly as tracers, and kick up dust and leave
-    // holes where they strike.
+    // holes where they strike. The dead drop their rifles, which fall, tumble and come to rest under physics (whichever engine
+    // neoGFX was built with: see neogfx::game::physics_world_3d), against the level and the soldiers.
     //
     // It opens on a menu (New Game, Exit) over a demo: the match played by bots alone (the player's place too), followed by a chase
     // camera from soldier to soldier. In a game:
@@ -72,6 +75,15 @@ namespace shooter
         void mouse_moved(const neogfx::point& aPosition, neogfx::key_modifier aKeyModifier) override;
         bool mouse_wheel_scrolled(neogfx::mouse_wheel aWheel, const neogfx::point& aPosition, neogfx::delta aDelta, neogfx::key_modifier aKeyModifier) override;
     private:
+        // a rifle dropped by a soldier as it died: a body in the physics world (see iPhysics), falling, tumbling and coming to rest,
+        // until the soldier respawns
+        struct dropped_rifle
+        {
+            neogfx::game::entity_id body;
+            bool touching = false;      // (since last settled: see settle_rifle)
+            bool landed = false;        // (it has come down on something)
+        };
+    private:
         enum class screen
         {
             MainMenu,   // over the demo
@@ -87,10 +99,22 @@ namespace shooter
         neogfx::rect menu_item_rect(std::size_t aItem) const;                  // (client coordinates)
         std::optional<std::size_t> menu_item_at(neogfx::point const& aPosition) const;
         void select_menu_item(std::size_t aItem);
+        // a setting changed: to the next (or previous) physics engine, language, or keyboard layout (see the settings menu)
+        void change_setting(std::size_t aItem, int aDirection);
         void paint_menu(neogfx::i_graphics_context& aGc) const;
         // F3: the frame rate and times (as Hover Racer's)
         void paint_statistics(neogfx::i_graphics_context& aGc) const;
         void chase(scalar aDelta);
+        // the physics world (on the canvas's ECS): the level's colliders (the canvas's: static), the soldiers (kinematic capsules,
+        // moved by the match) and the dropped rifles (dynamic), under whichever engine is chosen (see the settings menu)
+        void set_physics_engine(neogfx::game::physics_engine aEngine);
+        void place_soldiers();
+        // a soldier's rifle falling from its hands as it dies (see dropped_rifle), and taken away as it respawns
+        void drop_rifle(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld);
+        void remove_rifle(std::size_t aFighter);
+        // (neoGFX's own engine doesn't turn bodies as they collide: a rifle that has come down is stopped tumbling and toppled onto
+        // its side)
+        void settle_rifle(dropped_rifle& aRifle, scalar aDelta);
         void tick();
         match::input read_input(scalar aDelta);
         void pose();
@@ -125,6 +149,14 @@ namespace shooter
         scalar iLastYaw = 0.0;
         scalar iLastPitch = 0.0;
         scalar iRandomRoll = 0.0;                   // (the flashes', varied each frame)
+        std::vector<neogfx::scene_graph::index> iDroppedRifles; // (by fighter: its rifle's node once it's dropped)
+        std::vector<vec3> iRifleVertices;                       // (the rifle mesh's: its collider is their hull)
+        std::vector<std::optional<dropped_rifle>> iDropped;     // (by fighter)
+        std::optional<neogfx::game::physics_world_3d> iPhysics;
+        std::vector<neogfx::game::entity_id> iSoldierBodies;    // (by fighter: its capsule, while it's alive)
+        neolib::sink iPhysicsSink;
+        std::vector<bool> iWasAliveFighter;                     // (by fighter: to see that it died)
+        std::mt19937 iRandom{ 2026u };
         scalar iYaw = 0.0;                          // where the player aims
         scalar iPitch = 0.0;
         scalar iRecoilYaw = 0.0;                    // and how far recoil (and flinching) has thrown it, settling back
@@ -144,9 +176,13 @@ namespace shooter
         bool iHelpKey = false;
         bool iEscapeKey = false;
         screen iScreen = screen::MainMenu;
+        bool iSettings = false;                                 // (the main or pause menu's settings shown in its place)
+        bool iAzerty = false;                                   // (the keyboard's layout: Z/Q/S/D to move, not W/A/S/D; see the settings)
         std::size_t iMenuSelection = 0u;
         bool iUpKey = false;
         bool iDownKey = false;
+        bool iLeftKey = false;
+        bool iRightKey = false;
         bool iSelectKey = false;
         bool iQuitRequested = false;
         bool iStatistics = false;

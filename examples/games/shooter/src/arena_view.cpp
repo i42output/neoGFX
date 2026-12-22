@@ -20,15 +20,25 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <algorithm>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <system_error>
 #include <iomanip>
+#include <limits>
+#include <utility>
 #include <numbers>
 #include <sstream>
 
 #include <neogfx/app/i_app.hpp>
+#include <neogfx/app/i18n.hpp>
 #include <neogfx/hid/i_keyboard.hpp>
 #include <neogfx/hid/i_mouse.hpp>
 #include <neogfx/gfx/i_graphics_context.hpp>
+#include <neogfx/gfx/graphics_context.hpp>
 #include <neogfx/gfx/text/font.hpp>
+#include <neogfx/game/rigid_body.hpp>
+#include <neogfx/game/box_collider.hpp>
+#include <neogfx/game/entity_archetype.hpp>
 
 namespace shooter
 {
@@ -108,6 +118,194 @@ namespace shooter
             return aSpeed * 2.0 * std::numbers::pi / (1.5 + 0.35 * aSpeed);
         }
 
+        // a rifle's middle (in its space: its butt at the origin, its muzzle along -z), about which a dropped one tumbles
+        vec3 rifle_centre()
+        {
+            return vec3{ 0.0, 0.0, -0.53 };
+        }
+
+        // the physics world's time step, and its masks (colliders whose masks share a bit don't collide): the soldiers' share one
+        // with each other and with the level (the match keeps them apart and out of it); the rifles' none
+        constexpr scalar PhysicsTimeStep = 1.0 / 120.0;
+        constexpr std::uint64_t SoldierMask = neogfx::game::scene_graph_canvas::SceneColliderMask | 0x1ull;
+        constexpr std::uint64_t RifleMask = 0x0ull;
+        constexpr float RifleMass = 3.5f;       // kg
+        constexpr float SoldierRadius = 0.28f;  // (a capsule round the soldier's body: inside the match's box)
+        constexpr float SoldierShins = 0.45f;   // (and above its shins: it steps over rifles lying on the ground, rather than pushing
+                                                // them along in front of it)
+
+        // the physics engine: one that neoGFX was built with, if any, else its own
+        neogfx::game::physics_engine preferred_physics_engine()
+        {
+            auto const& available = neogfx::game::available_physics_engines();
+            return available.size() > 1u ? available[1] : neogfx::game::physics_engine::NeoGfx;
+        }
+
+        std::string physics_engine_name(neogfx::game::physics_engine aEngine)
+        {
+            switch (aEngine)
+            {
+            case neogfx::game::physics_engine::Jolt:
+                return "Jolt";
+            case neogfx::game::physics_engine::Bullet:
+                return "Bullet";
+            case neogfx::game::physics_engine::PhysX:
+                return "PhysX";
+            case neogfx::game::physics_engine::Box3D:
+                return "Box3D";
+            default:
+                return "neoGFX";
+            }
+        }
+
+        // a string as shown: in the app's language (see the translations in resources: shooter.<language>.xneol), with %1%, %2% etc.
+        // in it replaced by aArguments (so that each language can put them where its words need them)
+        std::string tr(std::string const& aSource, std::vector<std::string> const& aArguments = {})
+        {
+            neogfx::string const source{ aSource };
+            std::string result = neogfx::service<neogfx::i_app>().translate(source).to_std_string();
+            for (std::size_t i = 0u; i < aArguments.size(); ++i)
+            {
+                auto const placeholder = "%" + std::to_string(i + 1u) + "%";
+                for (auto at = result.find(placeholder); at != std::string::npos; at = result.find(placeholder, at + aArguments[i].size()))
+                    result.replace(at, placeholder.size(), aArguments[i]);
+            }
+            return result;
+        }
+
+        // a fighter's name as shown: the match names them "You", "Red 1", "Blue 1" and so on
+        std::string shown_name(std::string const& aName)
+        {
+            if (aName == "You")
+                return tr("You");
+            for (std::string const team : { "Red", "Blue" })
+                if (aName.starts_with(team + " "))
+                    return tr(team + " %1%", { aName.substr(team.size() + 1u) });
+            return aName;
+        }
+
+        // the keyboard layout chosen (see the settings: AZERTY, else QWERTY), from one session to the next: a file in the app's
+        // settings folder (as the app's language is: see neogfx::app::language_file)
+        std::filesystem::path keyboard_layout_file()
+        {
+            auto const folder = neogfx::service<neogfx::i_app>().info().settings_folder().to_std_string();
+            return std::filesystem::path{ std::u8string{ folder.begin(), folder.end() } } / "keyboard";
+        }
+
+        bool saved_azerty()
+        {
+            std::ifstream input{ keyboard_layout_file() };
+            std::string layout;
+            return std::getline(input, layout) && layout.starts_with("AZERTY");
+        }
+
+        void save_azerty(bool aAzerty)
+        {
+            auto const file = keyboard_layout_file();
+            std::error_code ec;
+            std::filesystem::create_directories(file.parent_path(), ec);
+            std::ofstream output{ file, std::ios::out | std::ios::trunc };
+            output << (aAzerty ? "AZERTY" : "QWERTY") << std::endl;
+        }
+
+        // the language as shown: its name in itself (English: the untranslated source)
+        std::string shown_language(std::string const& aLanguage)
+        {
+            return aLanguage.empty() ? "English" : neogfx::native_language_name(neogfx::string{ aLanguage }).to_std_string();
+        }
+
+        // the physics world's bodies (the soldiers, kinematic; the rifles, dynamic)
+        neogfx::game::entity_archetype const& body_archetype()
+        {
+            static neogfx::game::entity_archetype const sArchetype{ "Shooter Body", { neogfx::game::rigid_body::meta::id(), neogfx::game::box_collider_3d::meta::id() } };
+            return sArchetype;
+        }
+
+        // a rifle's collider's points (about its middle: see rifle_centre): its mesh's farthest each way (26 ways), whose hull
+        // is the collider
+        neogfx::game::vertices rifle_hull(std::vector<vec3> const& aVertices)
+        {
+            neogfx::game::vertices hull;
+            auto const centre = rifle_centre();
+            for (int x = -1; x <= 1; ++x)
+                for (int y = -1; y <= 1; ++y)
+                    for (int z = -1; z <= 1; ++z)
+                    {
+                        if (x == 0 && y == 0 && z == 0)
+                            continue;
+                        vec3 const direction{ static_cast<scalar>(x), static_cast<scalar>(y), static_cast<scalar>(z) };
+                        std::optional<vec3> farthest;
+                        for (auto const& v : aVertices)
+                            if (!farthest || v.dot(direction) > farthest->dot(direction))
+                                farthest = v;
+                        if (!farthest)
+                            continue;
+                        auto const point = (*farthest - centre).as<float>();
+                        if (std::find(hull.begin(), hull.end(), point) == hull.end())
+                            hull.push_back(point);
+                    }
+            return hull;
+        }
+
+        // a rotation's (a column major, unscaled transformation's) Euler angles, as rigid bodies have them (see rotation_matrix: 
+        // about z, then y, then x)
+        neogfx::vec3f euler_angles(neogfx::mat44 const& aMatrix)
+        {
+            // (r(row, column) = aMatrix[column][row])
+            auto const r = [&](int aRow, int aColumn) { return aMatrix[aColumn][aRow]; };
+            auto const sy = std::clamp(-r(2, 0), -1.0, 1.0);
+            auto const ay = std::asin(sy);
+            // (n.b. right up to gimbal lock: its terms all scaled by cos y, which atan2 doesn't mind)
+            if (std::abs(sy) < 1.0 - 1e-12)
+                return vec3{ std::atan2(r(2, 1), r(2, 2)), ay, std::atan2(r(1, 0), r(0, 0)) }.as<float>();
+            // (gimbal lock: x taken as 0)
+            return vec3{ 0.0, ay, std::atan2(-r(0, 1), r(1, 1)) }.as<float>();
+        }
+
+        // a quaternion made unit length again (as rotations are composed, rounding errors build up)
+        neogfx::vec4 unit_rotation(neogfx::vec4 const& aRotation)
+        {
+            return aRotation / std::sqrt(aRotation[0] * aRotation[0] + aRotation[1] * aRotation[1] + aRotation[2] * aRotation[2] + aRotation[3] * aRotation[3]);
+        }
+
+        // the rotation (a unit quaternion: x, y, z, w) of a (column major, unscaled) transformation
+        neogfx::vec4 rotation_of(neogfx::mat44 const& aMatrix)
+        {
+            // (r(row, column) = aMatrix[column][row])
+            auto const r = [&](int aRow, int aColumn) { return aMatrix[aColumn][aRow]; };
+            auto const trace = r(0, 0) + r(1, 1) + r(2, 2);
+            neogfx::vec4 q;
+            if (trace > 0.0)
+            {
+                auto const s = std::sqrt(trace + 1.0) * 2.0;
+                q = neogfx::vec4{ (r(2, 1) - r(1, 2)) / s, (r(0, 2) - r(2, 0)) / s, (r(1, 0) - r(0, 1)) / s, 0.25 * s };
+            }
+            else if (r(0, 0) > r(1, 1) && r(0, 0) > r(2, 2))
+            {
+                auto const s = std::sqrt(1.0 + r(0, 0) - r(1, 1) - r(2, 2)) * 2.0;
+                q = neogfx::vec4{ 0.25 * s, (r(0, 1) + r(1, 0)) / s, (r(0, 2) + r(2, 0)) / s, (r(2, 1) - r(1, 2)) / s };
+            }
+            else if (r(1, 1) > r(2, 2))
+            {
+                auto const s = std::sqrt(1.0 + r(1, 1) - r(0, 0) - r(2, 2)) * 2.0;
+                q = neogfx::vec4{ (r(0, 1) + r(1, 0)) / s, 0.25 * s, (r(1, 2) + r(2, 1)) / s, (r(0, 2) - r(2, 0)) / s };
+            }
+            else
+            {
+                auto const s = std::sqrt(1.0 + r(2, 2) - r(0, 0) - r(1, 1)) * 2.0;
+                q = neogfx::vec4{ (r(0, 2) + r(2, 0)) / s, (r(1, 2) + r(2, 1)) / s, 0.25 * s, (r(1, 0) - r(0, 1)) / s };
+            }
+            return unit_rotation(q);
+        }
+
+        // a rotation part way to another (normalized linear interpolation: the short way)
+        neogfx::vec4 towards(neogfx::vec4 const& aFrom, neogfx::vec4 aTo, scalar aT)
+        {
+            if (aFrom[0] * aTo[0] + aFrom[1] * aTo[1] + aFrom[2] * aTo[2] + aFrom[3] * aTo[3] < 0.0)
+                aTo = -aTo;
+            return unit_rotation(aFrom + (aTo - aFrom) * aT);
+        }
+
         // a muzzle flash's place: at its rifle's muzzle
         vec3 muzzle()
         {
@@ -141,6 +339,13 @@ namespace shooter
         // (the menu, over a demo: the player's place taken by a bot until a game is started)
         iMatch.set_player(false);
         build_scene();
+        // the physics world, on the canvas's ECS (its colliders, the level's, are its static bodies; see place_soldiers and
+        // drop_rifle for the others), under an engine neoGFX was built with, if any (see set_physics_engine and the settings menu)
+        if (!ecs().archetype_registered(body_archetype()))
+            ecs().register_archetype(body_archetype());
+        iSoldierBodies.assign(iMatch.fighters().size(), neogfx::game::null_entity);
+        set_physics_engine(preferred_physics_engine());
+        iAzerty = saved_azerty();
 
         // mouse look: while the pointer is locked to this view, the mouse's own motion turns the player
         iMouseSink += neogfx::service<neogfx::i_mouse>().moved_relative()([this](neogfx::delta const& aMotion)
@@ -231,6 +436,8 @@ namespace shooter
             iSprint.push_back(0.0);
             iFlashFor.push_back(0.0);
             iLastAmmo.push_back(f.ammo);
+            iDropped.push_back(std::nullopt);
+            iWasAliveFighter.push_back(f.alive());
         }
         vec4 const identity{ 0.0, 0.0, 0.0, 1.0 };
         vec3 const one{ 1.0, 1.0, 1.0 };
@@ -238,6 +445,19 @@ namespace shooter
         iViewArms = g.add_node("view arms", vec3{}, identity, one, iViewRifle, iSoldierAssets.viewArms);
         iViewFlash = g.add_node("view muzzle flash", vec3{}, identity, one, iViewRifle, iSoldierAssets.flash);
         roots.push_back(iViewRifle);
+        // (the rifle's vertices: a dropped one rests on its lowest)
+        for (std::uint32_t p = 0u; p < g.mesh(iSoldierAssets.rifle).primitive_count(); ++p)
+        {
+            std::uint32_t components = 0u;
+            auto const positions = sg::read_accessor(g, g.mesh(iSoldierAssets.rifle).primitive(p).attributes().attribute(sg::vertex_attribute::POSITION), components);
+            for (std::size_t v = 0u; v + 2u < positions.size(); v += components)
+                iRifleVertices.push_back(vec3{ positions[v], positions[v + 1u], positions[v + 2u] });
+        }
+        for (auto const& f : iMatch.fighters())
+        {
+            iDroppedRifles.push_back(g.add_node(f.name + " dropped rifle", vec3{}, identity, one, sg::invalid_index, iSoldierAssets.rifle));
+            roots.push_back(iDroppedRifles.back());
+        }
         for (std::size_t i = 0u; i < 64u; ++i)
         {
             iBulletHoles.push_back(g.add_node("bullet hole " + std::to_string(i + 1u), vec3{}, identity, one,
@@ -335,6 +555,29 @@ namespace shooter
             iLastAmmo[i] = f.ammo;
         }
         iRandomRoll = std::fmod(iRandomRoll + 2.39996, 2.0 * std::numbers::pi);
+        // the physics world: the soldiers where the match has them, and the rifles dropped by those who died (from where their hands
+        // held them; the graph's world transformations worked out only when someone did), back in their hands when they respawn;
+        // then stepped
+        place_soldiers();
+        std::optional<std::vector<std::optional<neogfx::mat44>>> world;
+        for (std::size_t i = 0u; i < fighters.size(); ++i)
+        {
+            bool const alive = fighters[i].alive();
+            if (iWasAliveFighter[i] && !alive)
+            {
+                if (!world)
+                    world = sg::world_transformations(*iGraph, iGraph->active_scene());
+                drop_rifle(i, *world);
+            }
+            else if (alive)
+                remove_rifle(i);
+            iWasAliveFighter[i] = alive;
+        }
+        iPhysics->advance(delta);
+        if (iPhysics->engine() == neogfx::game::physics_engine::NeoGfx)
+            for (auto& dropped : iDropped)
+                if (dropped)
+                    settle_rifle(*dropped, delta);
         // the view rifle: recoil settling, and lagging the turn
         iViewKick *= std::exp(-14.0 * delta);
         auto const lag = std::min(10.0 * delta, 1.0);
@@ -386,21 +629,30 @@ namespace shooter
         bool const escape = pressed(iEscapeKey, key(neogfx::ScanCode_ESCAPE));
         if (pressed(iStatisticsKey, key(neogfx::ScanCode_F3)))
             iStatistics = !iStatistics;
-        bool const up = pressed(iUpKey, key(neogfx::ScanCode_UP) || key(neogfx::ScanCode_W));
+        // (the letter keys as the keyboard's layout has them: forward and left are W and A (QWERTY), else Z and Q (AZERTY))
+        auto const forwardKey = iAzerty ? neogfx::ScanCode_Z : neogfx::ScanCode_W;
+        auto const leftKey = iAzerty ? neogfx::ScanCode_Q : neogfx::ScanCode_A;
+        bool const up = pressed(iUpKey, key(neogfx::ScanCode_UP) || key(forwardKey));
         bool const down = pressed(iDownKey, key(neogfx::ScanCode_DOWN) || key(neogfx::ScanCode_S));
+        bool const menuLeft = pressed(iLeftKey, key(neogfx::ScanCode_LEFT) || key(leftKey));
+        bool const menuRight = pressed(iRightKey, key(neogfx::ScanCode_RIGHT) || key(neogfx::ScanCode_D));
         bool const select = pressed(iSelectKey, key(neogfx::ScanCode_RETURN) || key(neogfx::ScanCode_KEYPAD_ENTER) || key(neogfx::ScanCode_SPACE));
         if (iScreen != screen::Playing)
         {
-            // the menus: Esc resumes a paused game
+            // the menus: Esc resumes a paused game, or leaves the settings; in the settings, Left/Right change one
             auto const items = menu_items().size();
             if (up)
                 iMenuSelection = (iMenuSelection + items - 1u) % items;
             if (down)
                 iMenuSelection = (iMenuSelection + 1u) % items;
-            if (escape && iScreen == screen::Paused)
+            if (escape && iSettings)
+                select_menu_item(items - 1u);
+            else if (escape && iScreen == screen::Paused)
                 resume_game();
             else if (select)
                 select_menu_item(iMenuSelection);
+            else if (iSettings && (menuLeft || menuRight))
+                change_setting(iMenuSelection, menuLeft ? -1 : 1);
             return match::input{};
         }
         if (escape)
@@ -419,10 +671,10 @@ namespace shooter
         match::input input;
         auto const forward = match::facing(iYaw);
         vec3 const right{ -forward.z, 0.0, forward.x };
-        if (key(neogfx::ScanCode_W)) input.wish += forward;
+        if (key(forwardKey)) input.wish += forward;
         if (key(neogfx::ScanCode_S)) input.wish -= forward;
         if (key(neogfx::ScanCode_D)) input.wish += right;
-        if (key(neogfx::ScanCode_A)) input.wish -= right;
+        if (key(leftKey)) input.wish -= right;
         if (input.wish.magnitude() > 0.0)
             input.wish = input.wish.normalized();
         input.run = key(neogfx::ScanCode_LSHIFT) || key(neogfx::ScanCode_RSHIFT);
@@ -483,6 +735,16 @@ namespace shooter
                 hide(rig.body);
                 hide(rig.rifle);
             }
+            if (iDropped[i])
+            {
+                // (its body is about its middle: see rifle_centre)
+                auto const& body = iPhysics->ecs().component<neogfx::game::rigid_body>().entity_record_no_lock(iDropped[i]->body);
+                auto const placement = neogfx::game::to_transformation_matrix(body).as<scalar>();
+                g.node(iDroppedRifles[i]).set_trs(sg::i_node::trs_transform{ transform_point(placement, -rifle_centre()), rotation_of(placement) });
+                hide(rig.rifle);
+            }
+            else
+                hide(iDroppedRifles[i]);
             if (own || iFlashFor[i] <= 0.0)
                 hide(rig.flash);
             else
@@ -579,6 +841,132 @@ namespace shooter
         g.node(iViewFlash).set_trs(sg::i_node::trs_transform{ muzzle(), sg::scene_graph_3d::axis_angle(vec3{ 0.0, 0.0, 1.0 }, iRandomRoll) });
     }
 
+    void arena_view::set_physics_engine(neogfx::game::physics_engine aEngine)
+    {
+        // (the old engine taken off the canvas's ECS as the new one goes on: the bodies stay, as they are, for the new one; under
+        // gravity; the rifles noting that they touch something (see settle_rifle))
+        if (iPhysics && iPhysics->engine() == aEngine)
+            return;
+        iPhysicsSink.clear();
+        iPhysics.reset();
+        iPhysics.emplace(ecs(), aEngine, PhysicsTimeStep);
+        iPhysics->set_gravity(neogfx::vec3f{ 0.0f, -9.81f, 0.0f });
+        iPhysics->enable_collision_response();
+        iPhysicsSink += iPhysics->contact()([this](neogfx::game::entity_id aFirst, neogfx::game::entity_id aSecond, vec3 const&, scalar)
+        {
+            for (auto& dropped : iDropped)
+                if (dropped && (dropped->body == aFirst || dropped->body == aSecond))
+                    dropped->touching = true;
+        });
+    }
+
+    void arena_view::place_soldiers()
+    {
+        // the living: capsules from their knees to the tops of their heads (standing or kneeling), moved by the match (kinematic: they
+        // push rifles, rifles don't push them); the dead: none (their rifles fall from where they were)
+        auto& physics = iPhysics->ecs();
+        auto const& fighters = iMatch.fighters();
+        for (std::size_t i = 0u; i < fighters.size(); ++i)
+        {
+            auto const& f = fighters[i];
+            auto& entity = iSoldierBodies[i];
+            if (!f.alive())
+            {
+                if (entity != neogfx::game::null_entity)
+                {
+                    physics.destroy_entity(entity);
+                    entity = neogfx::game::null_entity;
+                }
+                continue;
+            }
+            // (kneeling or not: the capsule changed only as it kneels or stands, not as it eases down or up)
+            auto const top = static_cast<float>(f.crouch < 0.5 ? match::Height : match::CrouchHeight) - SoldierRadius;
+            if (entity == neogfx::game::null_entity)
+            {
+                neogfx::game::box_collider_3d collider{ SoldierMask };
+                collider.hull.push_back(neogfx::vec3f{ 0.0f, SoldierShins + SoldierRadius, 0.0f });
+                collider.hull.push_back(neogfx::vec3f{ 0.0f, top, 0.0f });
+                collider.shape = neogfx::game::collider_shape::Hull;
+                collider.radius = SoldierRadius;
+                // (no mass: kinematic)
+                entity = physics.create_entity(body_archetype(), neogfx::game::rigid_body{ f.feet.as<float>(), 0.0f }, collider);
+            }
+            auto& collider = physics.component<neogfx::game::box_collider_3d>().entity_record_no_lock(entity);
+            if (collider.hull[1].y != top)
+                collider.hull[1].y = top;
+            auto& body = physics.component<neogfx::game::rigid_body>().entity_record_no_lock(entity);
+            body.position = f.feet.as<float>();
+            body.velocity = f.velocity.as<float>();
+        }
+    }
+
+    void arena_view::drop_rifle(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld)
+    {
+        // a body about its middle (see rifle_centre), from where its hands held it, with some of its momentum, tossed a little to
+        // one side and up, tumbling
+        remove_rifle(aFighter);
+        auto const node = iRigs[aFighter].rifle;
+        if (node >= aWorld.size() || !aWorld[node])
+            return;
+        auto const& held = *aWorld[node];
+        auto const& f = iMatch.fighters()[aFighter];
+        neogfx::game::rigid_body body{ transform_point(held, rifle_centre()).as<float>(), RifleMass };
+        body.angle = euler_angles(held);
+        std::uniform_real_distribution<scalar> unit{ 0.0, 1.0 };
+        auto const forward = match::facing(f.yaw);
+        vec3 const right{ -forward.z, 0.0, forward.x };
+        auto const toss = (unit(iRandom) < 0.5 ? -1.0 : 1.0) * (0.6 + 0.6 * unit(iRandom));
+        body.velocity = (vec3{ f.velocity.x * 0.4, 0.0, f.velocity.z * 0.4 } + right * toss + vec3{ 0.0, 0.8 + 0.6 * unit(iRandom), 0.0 }).as<float>();
+        std::normal_distribution<scalar> axis{ 0.0, 1.0 };
+        vec3 spinAxis{ axis(iRandom), axis(iRandom), axis(iRandom) };
+        spinAxis = spinAxis.magnitude() > 1e-6 ? spinAxis.normalized() : vec3{ 1.0, 0.0, 0.0 };
+        body.spin = (spinAxis * (4.0 + 4.0 * unit(iRandom))).as<float>();
+        neogfx::game::box_collider_3d collider{ RifleMask };
+        collider.hull = rifle_hull(iRifleVertices);
+        collider.shape = neogfx::game::collider_shape::Hull;
+        collider.radius = 0.0015f;
+        iDropped[aFighter] = dropped_rifle{ iPhysics->ecs().create_entity(body_archetype(), body, collider) };
+    }
+
+    void arena_view::remove_rifle(std::size_t aFighter)
+    {
+        if (!iDropped[aFighter])
+            return;
+        iPhysics->ecs().destroy_entity(iDropped[aFighter]->body);
+        iDropped[aFighter] = std::nullopt;
+    }
+
+    void arena_view::settle_rifle(dropped_rifle& aRifle, scalar aDelta)
+    {
+        // once it has come down on something, its tumbling dies away and it topples onto its side, pointing the way it lies, on
+        // whichever side was up, as what it lies on would turn it: about its lowest point, which stays where it is while it touches
+        // something (turned about its middle, it would be lifted off what it lies on and left to fall back, again and again)
+        bool const touching = std::exchange(aRifle.touching, false);
+        aRifle.landed = aRifle.landed || touching;
+        if (!aRifle.landed)
+            return;
+        auto& physics = iPhysics->ecs();
+        auto& body = physics.component<neogfx::game::rigid_body>().entity_record_no_lock(aRifle.body);
+        auto const& hull = physics.component<neogfx::game::box_collider_3d>().entity_record_no_lock(aRifle.body).hull;
+        auto const lowest = [&](neogfx::mat44 const& aOrientation)
+        {
+            auto result = std::numeric_limits<scalar>::max();
+            for (auto const& point : hull)
+                result = std::min(result, transform_point(aOrientation, point.as<scalar>()).y);
+            return result;
+        };
+        body.spin = body.spin * static_cast<float>(std::exp(-10.0 * aDelta));
+        auto const orientation = neogfx::game::to_transformation_matrix(body, false).as<scalar>();
+        auto const along = transform_point(orientation, vec3{ 0.0, 0.0, -1.0 });
+        auto const side = transform_point(orientation, vec3{ 1.0, 0.0, 0.0 });
+        auto const flat = sg::scene_graph_3d::multiply(sg::scene_graph_3d::axis_angle(vec3{ 0.0, 1.0, 0.0 }, std::atan2(-along.x, -along.z)),
+            sg::scene_graph_3d::axis_angle(vec3{ 0.0, 0.0, 1.0 }, side.y >= 0.0 ? std::numbers::pi / 2.0 : -std::numbers::pi / 2.0));
+        auto const toppled = sg::i_node::to_matrix(sg::i_node::trs_transform{ vec3{}, towards(rotation_of(orientation), flat, std::min(12.0 * aDelta, 1.0)) });
+        body.angle = euler_angles(toppled);
+        if (touching)
+            body.position.y += static_cast<float>(lowest(orientation) - lowest(toppled));
+    }
+
     void arena_view::start_game()
     {
         // the player takes its place (from the bot in it) in a new match
@@ -600,16 +988,20 @@ namespace shooter
         iHelpFor = 10.0;
         for (std::size_t i = 0u; i < fighters.size(); ++i)
         {
+            remove_rifle(i);
+            iWasAliveFighter[i] = fighters[i].alive();
             iLastAmmo[i] = fighters[i].ammo;
             iFlashFor[i] = 0.0;
         }
         iScreen = screen::Playing;
+        iSettings = false;
         iTakeMouse = true;
     }
 
     void arena_view::pause_game()
     {
         iScreen = screen::Paused;
+        iSettings = false;
         iMenuSelection = 0u;
         set_mouse_look(false);
         iFiring = false;
@@ -620,22 +1012,33 @@ namespace shooter
     void arena_view::resume_game()
     {
         iScreen = screen::Playing;
+        iSettings = false;
         iLastTick = std::chrono::steady_clock::now();
         iTakeMouse = true;
     }
 
     std::vector<std::string> arena_view::menu_items() const
     {
-        // (the first starts or resumes a game; the second exits)
+        // (the first starts or resumes a game, the second shows the settings, the third exits; in the settings, the physics
+        // engine, the language, the keyboard's layout, then back)
+        if (iSettings)
+            return { tr("Physics: %1%", { physics_engine_name(iPhysics->engine()) }),
+                tr("Language: %1%", { shown_language(neogfx::service<neogfx::i_app>().language().to_std_string()) }),
+                tr("Keyboard: %1%", { iAzerty ? "AZERTY" : "QWERTY" }), tr("Back") };
         if (iScreen == screen::Paused)
-            return { "Resume Game", "Exit" };
-        return { "New Game", "Exit" };
+            return { tr("Resume Game"), tr("Settings"), tr("Exit") };
+        return { tr("New Game"), tr("Settings"), tr("Exit") };
     }
 
     neogfx::rect arena_view::menu_item_rect(std::size_t aItem) const
     {
+        // (wide enough for the widest of the menu's items, e.g. a physics engine's name, with room either side)
         auto const area = client_rect();
-        scalar const width = 320.0;
+        neogfx::graphics_context gc{ *this, neogfx::graphics_context::type::Unattached };
+        scalar widest = 0.0;
+        for (auto const& item : menu_items())
+            widest = std::max(widest, gc.text_extent(neogfx::string{ item }, *iRowFont).cx);
+        scalar const width = std::max(320.0, widest + 80.0);
         scalar const height = 46.0;
         scalar const spacing = 58.0;
         return neogfx::rect{ point{ (area.width() - width) / 2.0, area.height() * 0.48 + spacing * static_cast<scalar>(aItem) }, neogfx::size{ width, height } };
@@ -653,8 +1056,60 @@ namespace shooter
         return std::nullopt;
     }
 
+    void arena_view::change_setting(std::size_t aItem, int aDirection)
+    {
+        auto const step = [aDirection](std::size_t aCurrent, std::size_t aCount)
+        {
+            return (aCurrent + (aDirection < 0 ? aCount - 1u : 1u)) % aCount;
+        };
+        if (aItem == 0u)
+        {
+            // the physics engine: those neoGFX was built with
+            auto const& engines = neogfx::game::available_physics_engines();
+            auto const current = static_cast<std::size_t>(std::distance(engines.begin(), std::find(engines.begin(), engines.end(), iPhysics->engine())));
+            set_physics_engine(engines[step(current, engines.size())]);
+        }
+        else if (aItem == 1u)
+        {
+            // the language: English (the untranslated source), then those translations have been loaded for, by tag (the one now
+            // in use found by its tag, or its language's: e.g. "de-DE" from the system's locale for "de"); saved for next time
+            auto& app = neogfx::service<neogfx::i_app>();
+            std::vector<std::string> languages;
+            for (auto const& language : app.languages())
+                languages.push_back(language.to_std_string());
+            std::sort(languages.begin(), languages.end());
+            languages.insert(languages.begin(), std::string{});
+            auto const now = app.language().to_std_string();
+            auto current = static_cast<std::size_t>(std::distance(languages.begin(), std::find(languages.begin(), languages.end(), now)));
+            if (current == languages.size())
+                current = static_cast<std::size_t>(std::distance(languages.begin(), std::find(languages.begin(), languages.end(), now.substr(0u, now.find('-')))));
+            if (current == languages.size())
+                current = 0u;
+            app.set_language(neogfx::string{ languages[step(current, languages.size())] });
+            app.save_language();
+        }
+        else if (aItem == 2u)
+        {
+            // the keyboard's layout: QWERTY or AZERTY (the letter keys moved with); saved for next time
+            iAzerty = !iAzerty;
+            save_azerty(iAzerty);
+        }
+    }
+
     void arena_view::select_menu_item(std::size_t aItem)
     {
+        if (iSettings)
+        {
+            // (a setting: the next; back: to the menu, on Settings)
+            if (aItem + 1u < menu_items().size())
+                change_setting(aItem, 1);
+            else
+            {
+                iSettings = false;
+                iMenuSelection = 1u;
+            }
+            return;
+        }
         if (aItem == 0u)
         {
             if (iScreen == screen::Paused)
@@ -663,6 +1118,11 @@ namespace shooter
                 start_game();
         }
         else if (aItem == 1u)
+        {
+            iSettings = true;
+            iMenuSelection = 0u;
+        }
+        else if (aItem == 2u)
             iQuitRequested = true;
     }
 
@@ -742,9 +1202,12 @@ namespace shooter
         // (the scene dimmed behind it: a little over the demo, more over a paused game)
         aGc.fill_rect(area, color::Black.with_alpha(iScreen == screen::Paused ? 0.45 : 0.2));
         auto const titleY = h * 0.68;
-        centred(iScreen == screen::Paused ? "PAUSED" : "SHOOTER", title, accent, titleY);
-        if (iScreen != screen::Paused)
-            centred("a neoGFX example", small, color::White.with_alpha(0.85), titleY - 20.0);
+        centred(tr(iSettings ? "SETTINGS" : iScreen == screen::Paused ? "PAUSED" : "SHOOTER"), title, accent, titleY);
+        if (iSettings)
+            centred(tr(neogfx::game::available_physics_engines().size() > 1u ? "physics: which engine moves the dropped rifles" :
+                "physics: neoGFX was built with no other engines (see NEOGFX_PHYSICS_JOLT etc.)"), small, color::White.with_alpha(0.85), titleY - 20.0);
+        else if (iScreen != screen::Paused)
+            centred(tr("a neoGFX example"), small, color::White.with_alpha(0.85), titleY - 20.0);
         auto const items = menu_items();
         for (std::size_t i = 0u; i < items.size(); ++i)
         {
@@ -757,8 +1220,11 @@ namespace shooter
             auto const extents = aGc.text_extent(neogfx::string{ items[i] }, row);
             centred(items[i], row, selected ? accent : color::White, shown.y + (shown.cy - extents.cy) / 2.0);
         }
-        centred(std::string{ "Up/Down or the mouse to choose   Enter or click to select" } + (iScreen == screen::Paused ? "   Esc to resume" : ""),
-            small, color::White.with_alpha(0.75), 24.0);
+        if (iSettings)
+            centred(tr("Up/Down or the mouse to choose   Left/Right, Enter or click to change   Esc to go back"), small, color::White.with_alpha(0.75), 24.0);
+        else
+            centred(tr(iScreen == screen::Paused ? "Up/Down or the mouse to choose   Enter or click to select   Esc to resume" :
+                "Up/Down or the mouse to choose   Enter or click to select"), small, color::White.with_alpha(0.75), 24.0);
     }
 
     void arena_view::mouse_button_clicked(neogfx::mouse_button aButton, const point& aPosition, neogfx::key_modifier aKeyModifier)
@@ -913,10 +1379,17 @@ namespace shooter
                 aGc.fill_rect(neogfx::rect{ point{ w - depth, depth }, neogfx::size{ depth, h - 2.0 * depth } }, tint);
             }
         };
+        // the demo: no HUD, only the menu over it (and the statistics, if asked for)
+        if (iScreen == screen::MainMenu)
+        {
+            paint_menu(aGc);
+            if (iStatistics)
+                paint_statistics(aGc);
+            return;
+        }
         if (iDamageFlash > 0.0)
             vignette(color{ 0xC0, 0x10, 0x10 }, iDamageFlash * 4.0);
-        bool const inGame = iScreen != screen::MainMenu;
-        if (auto const& player = iMatch.fighters()[0]; inGame && player.alive() && player.health < 35)
+        if (auto const& player = iMatch.fighters()[0]; player.alive() && player.health < 35)
             vignette(color{ 0x80, 0x00, 0x00 }, (1.0 - player.health / 35.0) * 0.8);
 
         auto const& p = iMatch.fighters()[0];
@@ -930,7 +1403,7 @@ namespace shooter
         for (std::size_t i = 1u; i < iMatch.fighters().size(); ++i)
         {
             auto const& f = iMatch.fighters()[i];
-            if (!inGame || !f.alive() || f.team != p.team)
+            if (!f.alive() || f.team != p.team)
                 continue;
             auto const over = f.feet + vec3{ 0.0, f.height() + 0.35, 0.0 };
             auto const shown = project(over);
@@ -948,10 +1421,10 @@ namespace shooter
             aGc.draw_line(left, at, neogfx::pen{ team_color(f.team).with_alpha(alpha), 2.5 });
             aGc.draw_line(at, right, neogfx::pen{ team_color(f.team).with_alpha(alpha), 2.5 });
             if (inSight && distance < 30.0)
-                text(f.name, small, team_color(f.team).with_alpha(alpha), at.x, at.y + size + 4.0, align::Centre);
+                text(shown_name(f.name), small, team_color(f.team).with_alpha(alpha), at.x, at.y + size + 4.0, align::Centre);
         }
 
-        if (inGame && p.alive())
+        if (p.alive())
         {
             // who the aim is on (if anyone, in sight): the crosshair turns green on a friend, red on an enemy, and names them
             auto const target = aimed_at(iMatch, iLevel, iEye, match::facing(iYaw + iRecoilYaw, iPitch + iRecoilPitch));
@@ -961,7 +1434,7 @@ namespace shooter
                 auto const& f = iMatch.fighters()[target->first];
                 bool const isFriend = f.team == p.team;
                 identified = isFriend ? friendly : hostile;
-                text(isFriend ? f.name + "  (friendly)" : f.name, small, *identified, centre.x, centre.y - 34.0, align::Centre);
+                text(isFriend ? tr("%1%  (friendly)", { shown_name(f.name) }) : shown_name(f.name), small, *identified, centre.x, centre.y - 34.0, align::Centre);
             }
             // crosshair, its gap the weapon's spread (fading out down the sights, where the iron sights are used, but for a dot when
             // someone is identified; none while sprinting), and a hit marker
@@ -980,9 +1453,9 @@ namespace shooter
             aGc.fill_rect(neogfx::rect{ point{ margin, margin }, neogfx::size{ barWidth, 14.0 } }, color{ 0x00, 0x00, 0x00, 0x90 });
             aGc.fill_rect(neogfx::rect{ point{ margin + 2.0, margin + 2.0 }, neogfx::size{ (barWidth - 4.0) * std::clamp(p.health / 100.0, 0.0, 1.0), 10.0 } },
                 p.health > 35 ? color{ 0x60, 0xE0, 0x70 } : color{ 0xFF, 0x50, 0x40 });
-            text("HEALTH " + std::to_string(std::max(p.health, 0)), font, color::White, margin, margin + 18.0);
+            text(tr("HEALTH %1%", { std::to_string(std::max(p.health, 0)) }), font, color::White, margin, margin + 18.0);
             // (the player's own team)
-            text(p.team == "red" ? "RED TEAM" : "BLUE TEAM", small, team_color(p.team), margin, margin + 18.0 + lineHeight * 1.3);
+            text(tr(p.team == "red" ? "RED TEAM" : "BLUE TEAM"), small, team_color(p.team), margin, margin + 18.0 + lineHeight * 1.3);
             // ammunition (the magazine and the rounds spare), and a reload's progress
             auto const low = p.ammo <= match::Magazine / 5;
             text(std::to_string(p.ammo) + " / " + std::to_string(p.reserve), large, low ? color{ 0xFF, 0x50, 0x40 } : color::White,
@@ -993,46 +1466,47 @@ namespace shooter
                 point const at{ centre.x - reloadWidth / 2.0, centre.y - 48.0 };
                 aGc.fill_rect(neogfx::rect{ at, neogfx::size{ reloadWidth, 6.0 } }, color{ 0x00, 0x00, 0x00, 0x90 });
                 aGc.fill_rect(neogfx::rect{ at + point{ 1.0, 1.0 }, neogfx::size{ (reloadWidth - 2.0) * (1.0 - p.reloadIn / match::ReloadTime), 4.0 } }, color::White);
-                text("RELOADING", font, color::White, centre.x, centre.y - 40.0, align::Centre);
+                text(tr("RELOADING"), font, color::White, centre.x, centre.y - 40.0, align::Centre);
             }
             else if (p.ammo == 0 && p.reserve == 0)
-                text("OUT OF AMMO - back to base for more", font, color{ 0xFF, 0x50, 0x40 }, centre.x, centre.y - 40.0, align::Centre);
+                text(tr("OUT OF AMMO - back to base for more"), font, color{ 0xFF, 0x50, 0x40 }, centre.x, centre.y - 40.0, align::Centre);
         }
-        else if (inGame && !iMatch.over())
-            text("Respawning in " + std::to_string(static_cast<int>(std::ceil(p.respawnIn))), large, color::White, centre.x, centre.y, align::Centre);
+        else if (!iMatch.over())
+            text(tr("Respawning in %1%", { std::to_string(static_cast<int>(std::ceil(p.respawnIn))) }), large, color::White, centre.x, centre.y, align::Centre);
 
         // score and time
         auto const top = h - margin - lineHeight * 1.6;
-        text("RED " + std::to_string(iMatch.score("red")), large, color{ 0xFF, 0x70, 0x60 }, centre.x - 70.0, top, align::Right);
+        text(tr("RED %1%", { std::to_string(iMatch.score("red")) }), large, color{ 0xFF, 0x70, 0x60 }, centre.x - 70.0, top, align::Right);
         text(clock_text(iMatch.time_left()), font, color::White, centre.x, top + 6.0, align::Centre);
-        text(std::to_string(iMatch.score("blue")) + " BLUE", large, color{ 0x80, 0xB8, 0xFF }, centre.x + 70.0, top);
-        text("first to " + std::to_string(iMatch.score_limit()), font, color::White.with_alpha(0.7), centre.x, top - lineHeight, align::Centre);
-        if (inGame)
-            text("K " + std::to_string(p.kills) + "  D " + std::to_string(p.deaths), font, color::White, w - margin, margin, align::Right);
-        else
-        {
-            // (who the demo's camera is following)
-            auto const& watched = iMatch.fighters()[iChaseTarget];
-            text("watching " + watched.name, small, team_color(watched.team), w - margin, margin, align::Right);
-        }
+        text(tr("%1% BLUE", { std::to_string(iMatch.score("blue")) }), large, color{ 0x80, 0xB8, 0xFF }, centre.x + 70.0, top);
+        text(tr("first to %1%", { std::to_string(iMatch.score_limit()) }), font, color::White.with_alpha(0.7), centre.x, top - lineHeight, align::Centre);
+        text(tr("K %1%  D %2%", { std::to_string(p.kills), std::to_string(p.deaths) }), font, color::White, w - margin, margin, align::Right);
 
         // kill feed
         auto y = h - margin - lineHeight;
         auto const& feed = iMatch.kill_feed();
         for (auto it = feed.rbegin(); it != feed.rend(); ++it)
         {
-            text(it->first, font, color::White.with_alpha(std::clamp(it->second, 0.0, 1.0)), w - margin, y, align::Right);
+            auto const line = it->killer.empty() ? tr("%1% fell", { shown_name(it->victim) }) :
+                shown_name(it->killer) + "  >  " + shown_name(it->victim) + (it->headshot ? "  " + tr("(headshot)") : std::string{});
+            text(line, font, color::White.with_alpha(std::clamp(it->ttl, 0.0, 1.0)), w - margin, y, align::Right);
             y -= lineHeight * 1.2;
         }
 
         if (iMatch.over())
         {
-            text(iMatch.winner(), large, color::White, centre.x, centre.y + 20.0, align::Centre);
-            text("Next match in " + std::to_string(static_cast<int>(std::ceil(iMatch.next_match_in()))), font, color::White, centre.x, centre.y - 10.0, align::Centre);
+            text(tr(iMatch.winner()), large, color::White, centre.x, centre.y + 20.0, align::Centre);
+            text(tr("Next match in %1%", { std::to_string(static_cast<int>(std::ceil(iMatch.next_match_in()))) }), font, color::White, centre.x, centre.y - 10.0, align::Centre);
         }
         if (iScreen == screen::Playing && iHelpFor > 0.0)
-            text("click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)",
+        {
+            // (the movement keys as the keyboard's layout has them)
+            auto help = tr("click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)");
+            if (auto const keys = help.find("W/A/S/D"); iAzerty && keys != std::string::npos)
+                help.replace(keys, 7u, "Z/Q/S/D");
+            text(help,
                 font, color::White.with_alpha(std::clamp(iHelpFor / 2.0, 0.0, 1.0)), centre.x, margin + 40.0, align::Centre);
+        }
         if (iScreen != screen::Playing)
             paint_menu(aGc);
         if (iStatistics)
@@ -1056,7 +1530,8 @@ namespace shooter
             "frame " + number(iFrameMs, 2) + " ms   view " +
                 std::to_string(static_cast<int>(window.device_metrics().horizontal_dpi() / 96.0 * area.width())) + " x " +
                 std::to_string(static_cast<int>(window.device_metrics().vertical_dpi() / 96.0 * area.height())) + " px",
-            "shadows cascaded   lighting PBR   soldiers " + std::to_string(iMatch.fighters().size()) };
+            "shadows cascaded   lighting PBR   soldiers " + std::to_string(iMatch.fighters().size()),
+            "physics " + physics_engine_name(iPhysics->engine()) };
         scalar width = 0.0;
         for (auto const& line : lines)
             width = std::max(width, aGc.text_extent(neogfx::string{ line }, font).cx);

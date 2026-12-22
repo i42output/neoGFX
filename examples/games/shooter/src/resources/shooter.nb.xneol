@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xneol xmlns="https://neogfx.org/xneol" version="1.0" srcLang="en-GB" trgLang="nb">
+    <text>
+        <source>New Game</source>
+        <target>Nytt spill</target>
+    </text>
+    <text>
+        <source>Resume Game</source>
+        <target>Fortsett spillet</target>
+    </text>
+    <text>
+        <source>Settings</source>
+        <target>Innstillinger</target>
+    </text>
+    <text>
+        <source>Exit</source>
+        <target>Avslutt</target>
+    </text>
+    <text>
+        <source>Back</source>
+        <target>Tilbake</target>
+    </text>
+    <text>
+        <source>Physics: %1%</source>
+        <target>Fysikk: %1%</target>
+    </text>
+    <text>
+        <source>Language: %1%</source>
+        <target>Språk: %1%</target>
+    </text>
+    <text>
+        <source>Keyboard: %1%</source>
+        <target>Tastatur: %1%</target>
+    </text>
+    <text>
+        <source>SETTINGS</source>
+        <target>INNSTILLINGER</target>
+    </text>
+    <text>
+        <source>PAUSED</source>
+        <target>PAUSE</target>
+    </text>
+    <text>
+        <source>a neoGFX example</source>
+        <target>et neoGFX-eksempel</target>
+    </text>
+    <text>
+        <source>physics: which engine moves the dropped rifles</source>
+        <target>fysikk: hvilken motor som flytter mistede geværer</target>
+    </text>
+    <text>
+        <source>physics: neoGFX was built with no other engines (see NEOGFX_PHYSICS_JOLT etc.)</source>
+        <target>fysikk: neoGFX ble bygd uten andre motorer (se NEOGFX_PHYSICS_JOLT osv.)</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Left/Right, Enter or click to change   Esc to go back</source>
+        <target>Opp/Ned eller musen for å velge   Venstre/Høyre, Enter eller klikk for å endre   Esc for å gå tilbake</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Enter or click to select</source>
+        <target>Opp/Ned eller musen for å velge   Enter eller klikk for å bekrefte</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Enter or click to select   Esc to resume</source>
+        <target>Opp/Ned eller musen for å velge   Enter eller klikk for å bekrefte   Esc for å fortsette</target>
+    </text>
+    <text>
+        <source>You</source>
+        <target>Du</target>
+    </text>
+    <text>
+        <source>Red %1%</source>
+        <target>Rød %1%</target>
+    </text>
+    <text>
+        <source>Blue %1%</source>
+        <target>Blå %1%</target>
+    </text>
+    <text>
+        <source>%1%  (friendly)</source>
+        <target>%1%  (venn)</target>
+    </text>
+    <text>
+        <source>HEALTH %1%</source>
+        <target>HELSE %1%</target>
+    </text>
+    <text>
+        <source>RED TEAM</source>
+        <target>RØDT LAG</target>
+    </text>
+    <text>
+        <source>BLUE TEAM</source>
+        <target>BLÅTT LAG</target>
+    </text>
+    <text>
+        <source>RELOADING</source>
+        <target>LADER OM</target>
+    </text>
+    <text>
+        <source>OUT OF AMMO - back to base for more</source>
+        <target>TOM FOR AMMUNISJON – tilbake til basen for mer</target>
+    </text>
+    <text>
+        <source>Respawning in %1%</source>
+        <target>Gjenoppstår om %1%</target>
+    </text>
+    <text>
+        <source>RED %1%</source>
+        <target>RØD %1%</target>
+    </text>
+    <text>
+        <source>%1% BLUE</source>
+        <target>%1% BLÅ</target>
+    </text>
+    <text>
+        <source>first to %1%</source>
+        <target>først til %1%</target>
+    </text>
+    <text>
+        <source>%1% fell</source>
+        <target>%1% – fall</target>
+    </text>
+    <text>
+        <source>(headshot)</source>
+        <target>(hodeskudd)</target>
+    </text>
+    <text>
+        <source>RED WINS</source>
+        <target>RØDT VINNER</target>
+    </text>
+    <text>
+        <source>BLUE WINS</source>
+        <target>BLÅTT VINNER</target>
+    </text>
+    <text>
+        <source>DRAW</source>
+        <target>UAVGJORT</target>
+    </text>
+    <text>
+        <source>Next match in %1%</source>
+        <target>Neste kamp om %1%</target>
+    </text>
+    <text>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>klikk for å se med musen   Esc meny   W/A/S/D gå   Shift sprint   Ctrl/C huk   Mellomrom hopp   venstre knapp skyt   høyre knapp sikt   R lad om   F1 hjelp   F3 statistikk   (venner: vinkler; siktet rødt på en fiende)</target>
+    </text>
+</xneol>

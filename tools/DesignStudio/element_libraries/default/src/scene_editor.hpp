@@ -83,21 +83,7 @@
 #include <neogfx/game/entity_info.hpp>
 #include <neogfx/game/entity_archetype.hpp>
 #include <neogfx/game/rigid_body.hpp>
-#include <neogfx/game/physics.hpp>
-#include <neogfx/game/clock.hpp>
-#include <neogfx/game/game_world.hpp>
-#ifdef NEOGFX_PHYSICS_JOLT
-#include <neogfx/game/jolt_physics.hpp>
-#endif
-#ifdef NEOGFX_PHYSICS_BULLET
-#include <neogfx/game/bullet_physics.hpp>
-#endif
-#ifdef NEOGFX_PHYSICS_PHYSX
-#include <neogfx/game/physx_physics.hpp>
-#endif
-#ifdef NEOGFX_PHYSICS_BOX3D
-#include <neogfx/game/box3d_physics.hpp>
-#endif
+#include <neogfx/game/physics_world.hpp>
 #include <neogfx/game/ecs.hpp>
 #include <neogfx/game/ecs_helpers.hpp>
 #include <neogfx/game/renderable_entity_archetype.hpp>
@@ -599,7 +585,7 @@ namespace neogfx::DesignStudio
         struct engine_world
         {
             std::shared_ptr<game::ecs> ecs;
-            std::function<void(std::uint32_t)> step;
+            std::optional<game::physics_world_3d> physics; // (the engine, on ecs)
             entity_id player = {};
             std::map<entity_id, entity_id> colliders; // (the canvas's colliders: their copies)
             scalar owed = 0.0; // (time not yet stepped)

@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xneol xmlns="https://neogfx.org/xneol" version="1.0" srcLang="en-GB" trgLang="ja">
+    <text>
+        <source>New Game</source>
+        <target>新しいゲーム</target>
+    </text>
+    <text>
+        <source>Resume Game</source>
+        <target>ゲームを再開</target>
+    </text>
+    <text>
+        <source>Settings</source>
+        <target>設定</target>
+    </text>
+    <text>
+        <source>Exit</source>
+        <target>終了</target>
+    </text>
+    <text>
+        <source>Back</source>
+        <target>戻る</target>
+    </text>
+    <text>
+        <source>Physics: %1%</source>
+        <target>物理エンジン：%1%</target>
+    </text>
+    <text>
+        <source>Language: %1%</source>
+        <target>言語：%1%</target>
+    </text>
+    <text>
+        <source>Keyboard: %1%</source>
+        <target>キーボード：%1%</target>
+    </text>
+    <text>
+        <source>SETTINGS</source>
+        <target>設定</target>
+    </text>
+    <text>
+        <source>PAUSED</source>
+        <target>一時停止</target>
+    </text>
+    <text>
+        <source>SHOOTER</source>
+        <target>シューター</target>
+    </text>
+    <text>
+        <source>a neoGFX example</source>
+        <target>neoGFX のサンプル</target>
+    </text>
+    <text>
+        <source>physics: which engine moves the dropped rifles</source>
+        <target>物理エンジン：落とした銃を動かすエンジン</target>
+    </text>
+    <text>
+        <source>physics: neoGFX was built with no other engines (see NEOGFX_PHYSICS_JOLT etc.)</source>
+        <target>物理エンジン：neoGFX は他のエンジンなしでビルドされています（NEOGFX_PHYSICS_JOLT などを参照）</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Left/Right, Enter or click to change   Esc to go back</source>
+        <target>上/下キーかマウスで選択   左/右キー、Enter かクリックで変更   Esc で戻る</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Enter or click to select</source>
+        <target>上/下キーかマウスで選択   Enter かクリックで決定</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Enter or click to select   Esc to resume</source>
+        <target>上/下キーかマウスで選択   Enter かクリックで決定   Esc で再開</target>
+    </text>
+    <text>
+        <source>You</source>
+        <target>あなた</target>
+    </text>
+    <text>
+        <source>Red %1%</source>
+        <target>赤 %1%</target>
+    </text>
+    <text>
+        <source>Blue %1%</source>
+        <target>青 %1%</target>
+    </text>
+    <text>
+        <source>%1%  (friendly)</source>
+        <target>%1%（味方）</target>
+    </text>
+    <text>
+        <source>HEALTH %1%</source>
+        <target>体力 %1%</target>
+    </text>
+    <text>
+        <source>RED TEAM</source>
+        <target>赤チーム</target>
+    </text>
+    <text>
+        <source>BLUE TEAM</source>
+        <target>青チーム</target>
+    </text>
+    <text>
+        <source>RELOADING</source>
+        <target>リロード中</target>
+    </text>
+    <text>
+        <source>OUT OF AMMO - back to base for more</source>
+        <target>弾切れ — 基地に戻って補給</target>
+    </text>
+    <text>
+        <source>Respawning in %1%</source>
+        <target>%1% 秒後に復活</target>
+    </text>
+    <text>
+        <source>RED %1%</source>
+        <target>赤 %1%</target>
+    </text>
+    <text>
+        <source>%1% BLUE</source>
+        <target>%1% 青</target>
+    </text>
+    <text>
+        <source>first to %1%</source>
+        <target>%1% 点先取</target>
+    </text>
+    <text>
+        <source>K %1%  D %2%</source>
+        <target>キル %1%  デス %2%</target>
+    </text>
+    <text>
+        <source>%1% fell</source>
+        <target>%1% が転落</target>
+    </text>
+    <text>
+        <source>(headshot)</source>
+        <target>（ヘッドショット）</target>
+    </text>
+    <text>
+        <source>RED WINS</source>
+        <target>赤の勝利</target>
+    </text>
+    <text>
+        <source>BLUE WINS</source>
+        <target>青の勝利</target>
+    </text>
+    <text>
+        <source>DRAW</source>
+        <target>引き分け</target>
+    </text>
+    <text>
+        <source>Next match in %1%</source>
+        <target>次の試合まで %1% 秒</target>
+    </text>
+    <text>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>クリックでマウス視点   Esc メニュー   W/A/S/D 移動   Shift ダッシュ   Ctrl/C しゃがむ   Space ジャンプ   左ボタン 射撃   右ボタン エイム   R リロード   F1 ヘルプ   F3 統計   （味方：シェブロン、敵に照準を合わせると赤）</target>
+    </text>
+</xneol>

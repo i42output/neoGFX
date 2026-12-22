@@ -199,8 +199,8 @@ namespace shooter
         while (!iImpacts.empty() && iImpacts.front().ttl <= 0.0)
             iImpacts.pop_front();
         for (auto& k : iKillFeed)
-            k.second -= aDelta;
-        while (!iKillFeed.empty() && iKillFeed.front().second <= 0.0)
+            k.ttl -= aDelta;
+        while (!iKillFeed.empty() && iKillFeed.front().ttl <= 0.0)
             iKillFeed.pop_front();
         if (iMatchOverFor > 0.0)
         {
@@ -774,12 +774,12 @@ namespace shooter
         ++victim.deaths;
         // (a fall scores for no one)
         if (aKiller == aVictim)
-            iKillFeed.emplace_back(victim.name + " fell", 6.0);
+            iKillFeed.push_back(kill_feed_entry{ {}, victim.name, false, 6.0 });
         else
         {
             ++killer.kills;
             (killer.team == "red" ? iRedScore : iBlueScore) += 1;
-            iKillFeed.emplace_back(killer.name + "  >  " + victim.name + (aHeadshot ? "  (headshot)" : ""), 6.0);
+            iKillFeed.push_back(kill_feed_entry{ killer.name, victim.name, aHeadshot, 6.0 });
         }
         if (iKillFeed.size() > 5u)
             iKillFeed.pop_front();

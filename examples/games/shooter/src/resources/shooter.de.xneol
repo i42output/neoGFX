@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="utf-8"?>
+<xneol xmlns="https://neogfx.org/xneol" version="1.0" srcLang="en-GB" trgLang="de">
+    <text>
+        <source>New Game</source>
+        <target>Neues Spiel</target>
+    </text>
+    <text>
+        <source>Resume Game</source>
+        <target>Spiel fortsetzen</target>
+    </text>
+    <text>
+        <source>Settings</source>
+        <target>Einstellungen</target>
+    </text>
+    <text>
+        <source>Exit</source>
+        <target>Beenden</target>
+    </text>
+    <text>
+        <source>Back</source>
+        <target>Zurück</target>
+    </text>
+    <text>
+        <source>Physics: %1%</source>
+        <target>Physik: %1%</target>
+    </text>
+    <text>
+        <source>Language: %1%</source>
+        <target>Sprache: %1%</target>
+    </text>
+    <text>
+        <source>Keyboard: %1%</source>
+        <target>Tastatur: %1%</target>
+    </text>
+    <text>
+        <source>SETTINGS</source>
+        <target>EINSTELLUNGEN</target>
+    </text>
+    <text>
+        <source>PAUSED</source>
+        <target>PAUSIERT</target>
+    </text>
+    <text>
+        <source>a neoGFX example</source>
+        <target>ein neoGFX-Beispiel</target>
+    </text>
+    <text>
+        <source>physics: which engine moves the dropped rifles</source>
+        <target>Physik: welche Engine die fallengelassenen Gewehre bewegt</target>
+    </text>
+    <text>
+        <source>physics: neoGFX was built with no other engines (see NEOGFX_PHYSICS_JOLT etc.)</source>
+        <target>Physik: neoGFX wurde ohne weitere Engines gebaut (siehe NEOGFX_PHYSICS_JOLT usw.)</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Left/Right, Enter or click to change   Esc to go back</source>
+        <target>Auf/Ab oder Maus zum Auswählen   Links/Rechts, Eingabe oder Klick zum Ändern   Esc für zurück</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Enter or click to select</source>
+        <target>Auf/Ab oder Maus zum Auswählen   Eingabe oder Klick zum Bestätigen</target>
+    </text>
+    <text>
+        <source>Up/Down or the mouse to choose   Enter or click to select   Esc to resume</source>
+        <target>Auf/Ab oder Maus zum Auswählen   Eingabe oder Klick zum Bestätigen   Esc zum Fortsetzen</target>
+    </text>
+    <text>
+        <source>You</source>
+        <target>Du</target>
+    </text>
+    <text>
+        <source>Red %1%</source>
+        <target>Rot %1%</target>
+    </text>
+    <text>
+        <source>Blue %1%</source>
+        <target>Blau %1%</target>
+    </text>
+    <text>
+        <source>%1%  (friendly)</source>
+        <target>%1%  (verbündet)</target>
+    </text>
+    <text>
+        <source>HEALTH %1%</source>
+        <target>GESUNDHEIT %1%</target>
+    </text>
+    <text>
+        <source>RED TEAM</source>
+        <target>TEAM ROT</target>
+    </text>
+    <text>
+        <source>BLUE TEAM</source>
+        <target>TEAM BLAU</target>
+    </text>
+    <text>
+        <source>RELOADING</source>
+        <target>NACHLADEN</target>
+    </text>
+    <text>
+        <source>OUT OF AMMO - back to base for more</source>
+        <target>KEINE MUNITION – zurück zur Basis für Nachschub</target>
+    </text>
+    <text>
+        <source>Respawning in %1%</source>
+        <target>Wiedereinstieg in %1%</target>
+    </text>
+    <text>
+        <source>RED %1%</source>
+        <target>ROT %1%</target>
+    </text>
+    <text>
+        <source>%1% BLUE</source>
+        <target>%1% BLAU</target>
+    </text>
+    <text>
+        <source>first to %1%</source>
+        <target>Ziel: %1%</target>
+    </text>
+    <text>
+        <source>K %1%  D %2%</source>
+        <target>A %1%  T %2%</target>
+    </text>
+    <text>
+        <source>%1% fell</source>
+        <target>%1% – Absturz</target>
+    </text>
+    <text>
+        <source>(headshot)</source>
+        <target>(Kopfschuss)</target>
+    </text>
+    <text>
+        <source>RED WINS</source>
+        <target>ROT GEWINNT</target>
+    </text>
+    <text>
+        <source>BLUE WINS</source>
+        <target>BLAU GEWINNT</target>
+    </text>
+    <text>
+        <source>DRAW</source>
+        <target>UNENTSCHIEDEN</target>
+    </text>
+    <text>
+        <source>Next match in %1%</source>
+        <target>Nächste Runde in %1%</target>
+    </text>
+    <text>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>Klicken, um mit der Maus zu schauen   Esc Menü   W/A/S/D bewegen   Umschalt sprinten   Strg/C ducken   Leertaste springen   linke Taste feuern   rechte Taste zielen   R nachladen   F1 Hilfe   F3 Statistik   (Verbündete: Winkelzeichen; Fadenkreuz rot auf einem Gegner)</target>
+    </text>
+</xneol>

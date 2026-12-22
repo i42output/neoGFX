@@ -697,59 +697,36 @@ namespace neogfx::DesignStudio
     {
         if (iEngineWorld)
             return *iEngineWorld;
-        auto constexpr flags = game::ecs_flags::Default | game::ecs_flags::NoThreads;
-        engine_world world;
-        switch (iPhysicsEngine)
-        {
-#ifdef NEOGFX_PHYSICS_JOLT
-        case physics_engine::Jolt:
-            world.ecs = game::make_ecs<game::jolt_physics_3d>(flags);
-            world.step = [ecs = world.ecs.get()](std::uint32_t aSteps) { ecs->system<game::jolt_physics_3d>().step(aSteps); };
-            break;
-#endif
-#ifdef NEOGFX_PHYSICS_BULLET
-        case physics_engine::Bullet:
-            world.ecs = game::make_ecs<game::bullet_physics_3d>(flags);
-            world.step = [ecs = world.ecs.get()](std::uint32_t aSteps) { ecs->system<game::bullet_physics_3d>().step(aSteps); };
-            break;
-#endif
-#ifdef NEOGFX_PHYSICS_PHYSX
-        case physics_engine::PhysX:
-            world.ecs = game::make_ecs<game::physx_physics_3d>(flags);
-            world.step = [ecs = world.ecs.get()](std::uint32_t aSteps) { ecs->system<game::physx_physics_3d>().step(aSteps); };
-            break;
-#endif
-#ifdef NEOGFX_PHYSICS_BOX3D
-        case physics_engine::Box3D:
-            world.ecs = game::make_ecs<game::box3d_physics_3d>(flags);
-            world.step = [ecs = world.ecs.get()](std::uint32_t aSteps) { ecs->system<game::box3d_physics_3d>().step(aSteps); };
-            break;
-#endif
-        default:
+        // (neoGFX's own isn't an engine world: see move_player)
+        if (iPhysicsEngine == physics_engine::NeoGfx)
             throw std::logic_error("neogfx::DesignStudio::scene_viewport: no such physics engine");
+        // (made in place: a physics world is neither copied nor moved)
+        auto& world = iEngineWorld.emplace();
+        try
+        {
+            world.ecs = std::make_shared<game::ecs>(game::ecs_flags::Default | game::ecs_flags::NoThreads);
+            // (stepped by the editor, in fixed steps, under gravity)
+            world.physics.emplace(*world.ecs, iPhysicsEngine, EngineTimeStep);
+            world.physics->set_gravity(vec3f{ 0.0f, static_cast<float>(-Gravity), 0.0f });
+            for (auto const* archetype : { &engine_collider_archetype(), &engine_player_archetype() })
+                if (!world.ecs->archetype_registered(*archetype))
+                    world.ecs->register_archetype(*archetype);
+            // the ground (as far as neoGFX's own colliders' octree reaches: see scene_graph_canvas)
+            game::box_collider_3d ground{ SceneColliderMask };
+            ground.hull.push_back(vec3f{ -4096.0f, -1.0f, -4096.0f });
+            ground.hull.push_back(vec3f{ 4096.0f, 0.0f, 4096.0f });
+            world.ecs->create_entity(engine_collider_archetype(), ground);
+            // the player (its rigid body at its feet)
+            auto capsule = player_collider(vec3{});
+            auto const feet = player_eye() - vec3{ 0.0, EyeHeight, 0.0 };
+            world.player = world.ecs->create_entity(engine_player_archetype(), game::rigid_body{ feet.as<float>(), PlayerMass }, capsule);
         }
-        for (auto const* archetype : { &engine_collider_archetype(), &engine_player_archetype() })
-            if (!world.ecs->archetype_registered(*archetype))
-                world.ecs->register_archetype(*archetype);
-        // (stepped by the editor, in fixed steps, under gravity)
-        auto& gameWorld = world.ecs->system<game::game_world>();
-        gameWorld.set_physics_pump(game::physics_pump::Step);
-        gameWorld.set_time_step(EngineTimeStep);
-        auto& worldClock = world.ecs->shared_component<game::clock>()[0];
-        worldClock.timestepGrowth = 1.0;
-        worldClock.maximumTimestep = worldClock.timestep;
-        world.ecs->shared_component<game::physics>()[0].uniformGravity = vec3f{ 0.0f, static_cast<float>(-Gravity), 0.0f };
-        // the ground (as far as neoGFX's own colliders' octree reaches: see scene_graph_canvas)
-        game::box_collider_3d ground{ SceneColliderMask };
-        ground.hull.push_back(vec3f{ -4096.0f, -1.0f, -4096.0f });
-        ground.hull.push_back(vec3f{ 4096.0f, 0.0f, 4096.0f });
-        world.ecs->create_entity(engine_collider_archetype(), ground);
-        // the player (its rigid body at its feet)
-        auto capsule = player_collider(vec3{});
-        auto const feet = player_eye() - vec3{ 0.0, EyeHeight, 0.0 };
-        world.player = world.ecs->create_entity(engine_player_archetype(), game::rigid_body{ feet.as<float>(), PlayerMass }, capsule);
-        iEngineWorld.emplace(std::move(world));
-        return *iEngineWorld;
+        catch (...)
+        {
+            iEngineWorld.reset();
+            throw;
+        }
+        return world;
     }
 
     // the engine's copies of the canvas's colliders: new ones made, those moved moved, those gone gone
@@ -825,7 +802,7 @@ namespace neogfx::DesignStudio
                 body.position = (body.position.as<scalar>() + aMove).as<float>();
         }
         if (steps > 0u)
-            world.step(steps);
+            world.physics->step(steps);
         auto& body = engine_player(world);
         // (still falling: see move_tick)
         iFall = std::abs(body.velocity.y) > 0.05f ? std::abs(body.velocity.y) : 0.0;
@@ -846,7 +823,7 @@ namespace neogfx::DesignStudio
         for (int i = 0; i < static_cast<int>(5.0 / EngineTimeStep); ++i)
         {
             auto const before = engine_player(world).position;
-            world.step(1u);
+            world.physics->step(1u);
             auto const& body = engine_player(world);
             if (i > 1 && std::abs(body.velocity.y) < 0.05f && (body.position - before).magnitude() < 1e-4f)
                 break;

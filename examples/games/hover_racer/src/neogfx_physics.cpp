@@ -21,128 +21,28 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <algorithm>
 #include <cmath>
 
-#include <neogfx/game/clock.hpp>
-#include <neogfx/game/time.hpp>
 #include <neogfx/game/game_world.hpp>
 #include <neogfx/game/rigid_body.hpp>
 #include <neogfx/game/box_collider.hpp>
-#include <neogfx/game/collision_detector.hpp>
-#include <neogfx/game/simple_physics.hpp>
-#ifdef NEOGFX_PHYSICS_JOLT
-#include <neogfx/game/jolt_physics.hpp>
-#endif
-#ifdef NEOGFX_PHYSICS_BULLET
-#include <neogfx/game/bullet_physics.hpp>
-#endif
-#ifdef NEOGFX_PHYSICS_PHYSX
-#include <neogfx/game/physx_physics.hpp>
-#endif
-#ifdef NEOGFX_PHYSICS_BOX3D
-#include <neogfx/game/box3d_physics.hpp>
-#endif
 
 namespace hover_racer
 {
-    namespace
-    {
-        std::shared_ptr<ng::game::ecs> make_physics_ecs(neogfx_physics::engine aEngine)
-        {
-            auto constexpr flags = ng::game::ecs_flags::Default | ng::game::ecs_flags::NoThreads;
-            switch (aEngine)
-            {
-#ifdef NEOGFX_PHYSICS_JOLT
-            case neogfx_physics::engine::Jolt:
-                return ng::game::make_ecs<ng::game::jolt_physics_3d>(flags);
-#endif
-#ifdef NEOGFX_PHYSICS_BULLET
-            case neogfx_physics::engine::Bullet:
-                return ng::game::make_ecs<ng::game::bullet_physics_3d>(flags);
-#endif
-#ifdef NEOGFX_PHYSICS_PHYSX
-            case neogfx_physics::engine::PhysX:
-                return ng::game::make_ecs<ng::game::physx_physics_3d>(flags);
-#endif
-#ifdef NEOGFX_PHYSICS_BOX3D
-            case neogfx_physics::engine::Box3D:
-                return ng::game::make_ecs<ng::game::box3d_physics_3d>(flags);
-#endif
-            default:
-                return ng::game::make_ecs<ng::game::simple_physics_3d>(flags);
-            }
-        }
-    }
-
     std::vector<neogfx_physics::engine> const& neogfx_physics::available()
     {
-        static std::vector<engine> const sAvailable
-        {
-            engine::NeoGfx,
-#ifdef NEOGFX_PHYSICS_JOLT
-            engine::Jolt,
-#endif
-#ifdef NEOGFX_PHYSICS_BULLET
-            engine::Bullet,
-#endif
-#ifdef NEOGFX_PHYSICS_PHYSX
-            engine::PhysX,
-#endif
-#ifdef NEOGFX_PHYSICS_BOX3D
-            engine::Box3D,
-#endif
-        };
-        return sAvailable;
+        return ng::game::available_physics_engines();
     }
 
     neogfx_physics::neogfx_physics(engine aEngine) :
-        iEngine{ std::find(available().begin(), available().end(), aEngine) != available().end() ? aEngine : engine::NeoGfx },
-        iEcs{ make_physics_ecs(iEngine) },
+        iEcs{ std::make_shared<ng::game::ecs>(ng::game::ecs_flags::Default | ng::game::ecs_flags::NoThreads) },
+        iWorld{ *iEcs, aEngine, race::TimeStep },
         iArchetype{ "Hover Craft", { ng::game::rigid_body::meta::id(), ng::game::box_collider_3d::meta::id() } }
     {
-        // stepped by advance() each frame, not by the ECS's timer (whose steps can arrive in bursts, as and when the
-        // event loop services it)
-        iEcs->system<ng::game::game_world>().set_physics_pump(ng::game::physics_pump::Step);
-        // fixed steps of the race's time step (the world clock's step doesn't grow when catching up)
-        iEcs->system<ng::game::game_world>().set_time_step(race::TimeStep);
-        auto& worldClock = iEcs->shared_component<ng::game::clock>()[0];
-        worldClock.timestepGrowth = 1.0;
-        worldClock.maximumTimestep = worldClock.timestep;
-
+        // stepped by advance() each frame (see physics_world_3d: fixed steps of the race's time step), not by the ECS's timer
+        // (whose steps can arrive in bursts, as and when the event loop services it)
         iSink += ~~~~iEcs->system<ng::game::game_world>().ApplyingPhysics([this](ng::game::step_time) { applying_physics(); });
         iSink += ~~~~iEcs->system<ng::game::game_world>().PhysicsApplied([this](ng::game::step_time) { physics_applied(); });
-        switch (iEngine)
-        {
-#ifdef NEOGFX_PHYSICS_JOLT
-        case engine::Jolt:
-            use<ng::game::jolt_physics_3d, ng::game::jolt_physics_3d>();
-            break;
-#endif
-#ifdef NEOGFX_PHYSICS_BULLET
-        case engine::Bullet:
-            use<ng::game::bullet_physics_3d, ng::game::bullet_physics_3d>();
-            break;
-#endif
-#ifdef NEOGFX_PHYSICS_PHYSX
-        case engine::PhysX:
-            use<ng::game::physx_physics_3d, ng::game::physx_physics_3d>();
-            break;
-#endif
-#ifdef NEOGFX_PHYSICS_BOX3D
-        case engine::Box3D:
-            use<ng::game::box3d_physics_3d, ng::game::box3d_physics_3d>();
-            break;
-#endif
-        default:
-            use<ng::game::simple_physics_3d, ng::game::collision_detector_3d>();
-            break;
-        }
-    }
-
-    // stepped by Physics; the crafts touching reported by Detector's Collision
-    template <typename Physics, typename Detector>
-    void neogfx_physics::use()
-    {
-        iStep = [this](std::uint32_t aSteps) { iEcs->system<Physics>().step(aSteps); };
-        iSink += ~~~~iEcs->system<Detector>().Collision([this](ng::game::entity_id aFirst, ng::game::entity_id aSecond)
+        // the crafts touching (neoGFX's own engine: candidates, resolved by the race; the engines resolve them themselves)
+        iSink += ~~~~iWorld.collision()([this](ng::game::entity_id aFirst, ng::game::entity_id aSecond)
         {
             collision(aFirst, aSecond);
         });
@@ -150,7 +50,7 @@ namespace hover_racer
 
     neogfx_physics::engine neogfx_physics::which() const
     {
-        return iEngine;
+        return iWorld.engine();
     }
 
     neogfx_physics::~neogfx_physics()
@@ -187,7 +87,7 @@ namespace hover_racer
         // the fixed steps owed to this frame, as the race's own integration takes them
         iAccumulator += std::clamp(aDelta_s, 0.0, 0.25);
         auto const owed = static_cast<std::uint32_t>(iAccumulator / race::TimeStep);
-        iStep(owed);
+        iWorld.step(owed);
         iAccumulator -= static_cast<scalar>(owed) * race::TimeStep;
         aRace.set_interpolation(iAccumulator / race::TimeStep);
     }
@@ -212,7 +112,7 @@ namespace hover_racer
         ng::game::box_collider_3d collider{ 0x0ull, hull };
         // an engine resolves the crafts' collisions itself: each craft is a capsule along its heading (see set_headings), 5.2m 
         // long and 2.8m across (as the race's contact test)
-        if (iEngine != engine::NeoGfx)
+        if (iWorld.engine() != engine::NeoGfx)
         {
             collider.hull = { ng::vec3f{ 0.0f, 0.0f, -1.2f }, ng::vec3f{ 0.0f, 0.0f, 1.2f } };
             collider.shape = ng::game::collider_shape::Hull;
@@ -228,7 +128,7 @@ namespace hover_racer
 
     void neogfx_physics::set_headings()
     {
-        if (iEngine == engine::NeoGfx || iRace == nullptr)
+        if (iWorld.engine() == engine::NeoGfx || iRace == nullptr)
             return;
         auto& bodies = iEcs->component<ng::game::rigid_body>();
         for (std::size_t i = 0; i < iEntities.size(); ++i)
