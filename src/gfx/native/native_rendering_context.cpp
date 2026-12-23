@@ -3978,6 +3978,8 @@ namespace neogfx
             }
             vertexShader.set_scene_light_buffer(lights.range().first, static_cast<std::uint32_t>(pointLights.size()));
             pbrShader.set_pbr_light_buffer(lights.range().first, static_cast<std::uint32_t>(pointLights.size()));
+            // (given back now, as the model matrices are (see draw_entities): reused only once the GPU is done with them)
+            aProgram.scene_lights().free(lights.range());
         }
         else
         {
@@ -4079,6 +4081,10 @@ namespace neogfx
             matrices.data()[view] = (depthBias * bias * tViews[view]).as<float>();
         }
         pbrShader.set_pbr_shadow_buffer(matrices.range().first, directionalViews, directionalTexels);
+        // (given back now, as the model matrices are (see draw_entities): reused only once the GPU is done with them; never given
+        // back, the buffer grew every frame until it was more than the GPU could address, and the shadows were then looked up with
+        // the wrong matrices)
+        aProgram.shadow_matrices().free(matrices.range());
     }
 
     void native_rendering_context::draw_scene_background(i_standard_shader_program& aProgram, optional_mat44 const& aTransformation)
