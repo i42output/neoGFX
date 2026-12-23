@@ -1319,7 +1319,16 @@ namespace shooter
         // (how many pixels a length is, at a distance)
         auto const pixels = [&](scalar aLength, scalar aDistance) { return aLength / std::max(aDistance, 0.05) / std::tan(fieldOfView / 2.0) * (h / 2.0); };
 
-        // tracers: glowing streaks flying from the muzzle to where they strike
+        // (the effects are painted over the scene, so what's behind a solid is left out: seen from the eye, not behind one (a
+        // point on a surface, as an impact's, is a little short of it))
+        auto const visible = [&](vec3 const& aPoint)
+        {
+            auto const toPoint = aPoint - iEye;
+            auto const distance = toPoint.magnitude();
+            return distance < 0.05 || !iLevel.raycast(iEye, toPoint, distance - 0.05).has_value();
+        };
+
+        // tracers: glowing streaks flying from the muzzle to where they strike (in pieces: only those in sight drawn)
         for (auto const& t : iMatch.tracers())
         {
             auto const path = t.to - t.from;
@@ -1329,12 +1338,35 @@ namespace shooter
             auto const flown = std::clamp(1.0 - t.ttl / t.life, 0.0, 1.0);
             auto const head = t.from + path * flown;
             auto const tail = head - path * (std::min(4.0, length * flown) / length);
-            auto const a = project(tail);
-            auto const b = project(head);
-            if (!a || !b)
-                continue;
-            aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xFF, 0x8C, 0x40 }.with_alpha(0.35), 4.0 });
-            aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xFF, 0xE0, 0xA8 }.with_alpha(0.9), 1.5 });
+            auto const streak = [&](vec3 const& aFrom, vec3 const& aTo)
+            {
+                auto const a = project(aFrom);
+                auto const b = project(aTo);
+                if (!a || !b)
+                    return;
+                aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xFF, 0x8C, 0x40 }.with_alpha(0.35), 4.0 });
+                aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xFF, 0xE0, 0xA8 }.with_alpha(0.9), 1.5 });
+            };
+            // (each run of pieces in sight drawn as one streak)
+            int constexpr Pieces = 8;
+            std::optional<vec3> run;
+            for (int piece = 0; piece < Pieces; ++piece)
+            {
+                auto const from = tail + (head - tail) * (static_cast<scalar>(piece) / Pieces);
+                auto const to = tail + (head - tail) * (static_cast<scalar>(piece + 1) / Pieces);
+                if (visible((from + to) / 2.0))
+                {
+                    if (!run)
+                        run = from;
+                    if (piece == Pieces - 1)
+                        streak(*run, to);
+                }
+                else if (run)
+                {
+                    streak(*run, from);
+                    run = std::nullopt;
+                }
+            }
         }
         // impacts: dust thrown up from the surface (or a red mist from a fighter), spreading and fading
         for (auto const& i : iMatch.impacts())
@@ -1347,7 +1379,7 @@ namespace shooter
             {
                 auto const at = i.point + i.normal * (spread * (0.4 + 0.3 * puff)) + drift * (0.5 + 0.5 * puff);
                 auto const shown = project(at);
-                if (!shown)
+                if (!shown || !visible(at))
                     continue;
                 auto const radius = pixels(spread * (1.0 - 0.2 * puff), (at - iEye).magnitude());
                 if (radius < 0.5)
@@ -1363,7 +1395,7 @@ namespace shooter
         {
             auto const a = project(s.position);
             auto const b = project(s.position - s.velocity * 0.02);
-            if (!a || !b)
+            if (!a || !b || !visible(s.position))
                 continue;
             auto const heat = s.heat();
             aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xFF, 0x9A, 0x30 }.with_alpha(0.5 * heat), 3.0 });

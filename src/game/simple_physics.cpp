@@ -475,6 +475,7 @@ namespace neogfx::game
                 std::size_t body;
                 vec3f point;
                 vec3f normal;
+                bool soft = false;  // (a moving body's (not jointed): kept out of it no faster than SoftDepenetration (see step))
             };
 
             // two bodies' speed into each other at a point stopped (aRestitution of it bounced back) and along each other slowed
@@ -524,19 +525,36 @@ namespace neogfx::game
                 constexpr float StaticSlip = 0.15f;         // (metres per second)
                 constexpr float RestingSpeed = 0.3f;        // (metres per second: slower, touching something, it's brought to rest)
                 constexpr float RestingDamping = 8.0f;      // (per second)
+                constexpr float SoftDepenetration = 1.0f;   // (metres per second: as fast as a body is pushed out of a soft plane)
                 // (how deep a point is in a plane)
                 auto const depth = [&](plane const& aPlane, vec3f const& aPoint) { return (aPlane.point - aPoint).dot(aPlane.normal); };
                 auto const dt = aH / static_cast<float>(aSubsteps);
-                // (as deep in what they touch as they start: moved out of it first, a move, not a speed (else they'd be flung out))
-                for (auto const& p : aPlanes)
-                    for (std::size_t k = 0u, count = extremities(aBodies[p.body], p.normal).size(); k < count; ++k)
-                    {
-                        auto& b = aBodies[p.body];
-                        auto const point = extremities(b, p.normal * -1.0f)[k];
-                        auto const d = depth(p, point);
-                        if (d > 0.0f)
-                            move_apart(b, nullptr, point - b.x, vec3f{}, p.normal * d, 0.0f, dt);
-                    }
+                // (as deep in what they touch as they start: moved out of it first, a move, not a speed (else they'd be flung out);
+                // their joints kept together as they're moved (a few times over), so that a body moved out of something (e.g. made
+                // inside it: a rifle dropped by the body it's dropped in) takes the bodies joined to it with it, rather than leaving
+                // its joints apart, to be pulled together in a substep, and flung by it)
+                for (int iteration = 0; iteration < 8; ++iteration)
+                {
+                    bool apart = false;
+                    for (auto const& p : aPlanes)
+                        for (std::size_t k = 0u, count = extremities(aBodies[p.body], p.normal).size(); k < count; ++k)
+                        {
+                            auto& b = aBodies[p.body];
+                            auto const point = extremities(b, p.normal * -1.0f)[k];
+                            auto const d = depth(p, point);
+                            if (d > 0.0f)
+                            {
+                                move_apart(b, nullptr, point - b.x, vec3f{}, p.normal * d, 0.0f, dt);
+                                apart = apart || d > 0.01f;  // (deeper than resting on it: put in it)
+                            }
+                        }
+                    if (!apart)
+                        break;
+                    for (auto const& j : aJoints)
+                        solve_turning(aBodies[j.first], aBodies[j.second], j.made, dt);
+                    for (auto const& j : aJoints)
+                        solve_point(aBodies[j.first], aBodies[j.second], j.made, dt);
+                }
                 for (std::uint32_t s = 0u; s < aSubsteps; ++s)
                 {
                     for (auto& b : aBodies)
@@ -559,12 +577,15 @@ namespace neogfx::game
                         for (auto const& p : aPlanes)
                             for (std::size_t k = 0u, count = extremities(aBodies[p.body], p.normal).size(); k < count; ++k)
                         {
-                            // (each point in it pushed out of it, where it is now (the others having been))
+                            // (each point in it pushed out of it, where it is now (the others having been); out of a soft one no
+                            // faster than SoftDepenetration)
                             auto& b = aBodies[p.body];
                             auto const point = extremities(b, p.normal * -1.0f)[k];
-                            auto const d = depth(p, point);
+                            auto d = depth(p, point);
                             if (d <= 0.0f)
                                 continue;
+                            if (p.soft)
+                                d = std::min(d, SoftDepenetration * dt);
                             move_apart(b, nullptr, point - b.x, vec3f{}, p.normal * d, 0.0f, dt);
                             // (static friction: where it touches, slipping slowly (less than StaticSlip) this substep, held still)
                             auto const r = point - b.x;
@@ -651,6 +672,7 @@ namespace neogfx::game
             entity_id body;
             vec3f point;
             vec3f normal;
+            bool soft = false;
         };
         std::vector<touching> touched;
         std::vector<joint_solver::plane> planes;
@@ -918,16 +940,17 @@ namespace neogfx::game
                         rigidBody.velocity = aBody.v;
                         set_render_cache_dirty_no_lock(this->ecs(), aBody.entity);
                     };
-                    // (what a jointed body touches, if not jointed too: a plane, kept to through the next step)
-                    auto const plane = [&](joint_solver::body& aBody, vec3f const& aNormal, float aDepth)
+                    // (what a jointed body touches, if not jointed too: a plane, kept to through the next step; a moving body's soft:
+                    // it moves on, and it's pushed away as well (see touch))
+                    auto const plane = [&](joint_solver::body& aBody, vec3f const& aNormal, float aDepth, entity_id aOther)
                     {
                         auto const point = joint_solver::deepest(aBody, aNormal * -1.0f) + aNormal * aDepth;
-                        iJointed->touched.push_back(typename jointed::touching{ aBody.entity, point, aNormal });
+                        iJointed->touched.push_back(typename jointed::touching{ aBody.entity, point, aNormal, other(aOther).has_value() });
                     };
                     if (first && !second)
-                        plane(*first, c.normal, c.depth);
+                        plane(*first, c.normal, c.depth, c.second);
                     else if (second && !first)
-                        plane(*second, c.normal * -1.0f, c.depth);
+                        plane(*second, c.normal * -1.0f, c.depth, c.first);
                     if (first)
                     {
                         auto otherBody = second ? std::optional<joint_solver::body>{} : other(c.second);
@@ -1079,7 +1102,7 @@ namespace neogfx::game
         j.planes.clear();
         for (auto const& t : j.touched)
             if (auto const b = j.index.find(t.body); b != j.index.end() && j.bodies[b->second].inverseMass > 0.0f)
-                j.planes.push_back(joint_solver::plane{ b->second, t.point, t.normal });
+                j.planes.push_back(joint_solver::plane{ b->second, t.point, t.normal, t.soft });
         // (orientations kept only for the bodies still jointed)
         for (auto i = j.orientations.begin(); i != j.orientations.end();)
             if (!j.index.contains(i->first))
