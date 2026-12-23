@@ -19,6 +19,10 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <filesystem>
+#include <fstream>
+#include <system_error>
+
 #include <neolib/core/string_utils.hpp>
 #include <neolib/core/scoped.hpp>
 
@@ -517,6 +521,17 @@ namespace neogfx
     {
         if (iClosed)
             return;
+        // (its place, if it's remembered: see remember_geometry)
+        if (iRememberedGeometry)
+        {
+            auto const folder = service<i_app>().info().settings_folder().to_std_string();
+            auto const file = std::filesystem::path{ std::u8string{ folder.begin(), folder.end() } } / iRememberedGeometry->name;
+            std::error_code ec;
+            std::filesystem::create_directories(file.parent_path(), ec);
+            std::ofstream output{ file, std::ios::out | std::ios::trunc };
+            output << iRememberedGeometry->position.x << ' ' << iRememberedGeometry->position.y << ' ' << iRememberedGeometry->extents.cx << ' ' <<
+                iRememberedGeometry->extents.cy << ' ' << iRememberedGeometry->maximized << std::endl;
+        }
         // ancestors must be re-enabled before the native window is destroyed: the window manager
         // will not activate a disabled owner, so it activates the next window in the z-order
         // instead, which briefly appears before the owner comes back
@@ -1060,6 +1075,50 @@ namespace neogfx
     {
         iPlacement = aPlacement;
         // todo: update native window state
+    }
+
+    void window::remember_geometry(std::string const& aName)
+    {
+        if (!is_surface())
+            return;
+        // (as it was last session, if it was (and is on a display there is now: a display it was on may have gone))
+        auto const folder = service<i_app>().info().settings_folder().to_std_string();
+        std::ifstream input{ std::filesystem::path{ std::u8string{ folder.begin(), folder.end() } } / aName };
+        remembered_geometry saved{ aName };
+        bool restored = false;
+        if (input >> saved.position.x >> saved.position.y >> saved.extents.cx >> saved.extents.cy >> saved.maximized &&
+            saved.extents.cx >= 320.0 && saved.extents.cy >= 200.0)
+        {
+            auto const& surfaces = service<i_surface_manager>();
+            rect const placed{ saved.position, saved.extents };
+            for (std::uint32_t display = 0u; !restored && display < surfaces.display_count(); ++display)
+                if (auto const shown = placed.intersection(surfaces.desktop_rect(display)); shown.cx >= 160.0 && shown.cy >= 100.0)
+                    restored = true;
+        }
+        if (restored)
+        {
+            surface().move_surface(saved.position);
+            surface().resize_surface(saved.extents);
+        }
+        iRememberedGeometry.emplace(remembered_geometry{ aName, surface().surface_position(), surface().surface_extents(), false });
+        if (restored && saved.maximized)
+        {
+            maximize();
+            iRememberedGeometry->maximized = true;
+        }
+        auto const track = [this]()
+        {
+            if (!iRememberedGeometry || is_closed() || !has_native_window())
+                return;
+            iRememberedGeometry->maximized = is_maximized();
+            if (!iRememberedGeometry->maximized && !is_iconic())
+            {
+                iRememberedGeometry->position = surface().surface_position();
+                iRememberedGeometry->extents = surface().surface_extents();
+            }
+        };
+        iSink += PositionChanged(track);
+        iSink += SizeChanged(track);
     }
 
     bool window::window_enabled() const

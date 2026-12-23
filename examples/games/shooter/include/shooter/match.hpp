@@ -30,6 +30,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
 #include <game_scene/level.hpp>
 #include <game_scene/navigation.hpp>
+#include <game_scene/walker.hpp>
 
 namespace shooter
 {
@@ -72,18 +73,16 @@ namespace shooter
             scalar yaw = 0.0;       // radians about +y; 0 faces -z
             scalar pitch = 0.0;     // radians up
         };
-        struct fighter
+        // (its feet, velocity, whether it's on the ground and how far it's crouched (0 standing .. 1 crouched): see
+        // neogames::scene::walker)
+        struct fighter : neogames::scene::walker
         {
             std::string name;
             std::string team;
             bool bot = true;
-            vec3 feet;
-            vec3 velocity;
             scalar yaw = 0.0;
             scalar pitch = 0.0;
             int health = 100;
-            bool grounded = false;
-            scalar crouch = 0.0;    // 0 standing .. 1 crouched
             bool sprinting = false;
             bool aiming = false;
             scalar respawnIn = 0.0; // seconds (dead while positive)

@@ -28,6 +28,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/game/ecs_ids.hpp>
 #include <neogfx/game/i_ecs.hpp>
 #include <neogfx/game/entity_archetype.hpp>
+#include <neogfx/game/ragdoll.hpp>
 
 namespace shooter
 {
@@ -80,18 +81,13 @@ namespace shooter
     };
 
     // a bone where it is (in the world)
-    struct bone_pose
-    {
-        vec3 position;
-        vec4 rotation;
-    };
+    using bone_pose = neogfx::game::ragdoll_bone_pose;
 
     struct ragdoll
     {
         death how = death::Crumple;
-        std::array<neogfx::game::entity_id, BoneCount> bodies;
-        std::array<neogfx::game::entity_id, BoneCount> joints;  // (each bone's to its parent's: none for its pelvis)
-        std::array<vec4, BoneCount> stance;                     // (each joint's rotation as it died: what its muscles hold)
+        neogfx::game::ragdoll physics;                          // (its bones' bodies, its joints, and its joints' rotations as it
+                                                                // died: what its muscles hold (its stance))
         std::array<vec4, BoneCount> twitch;                     // (a spasm's: where each joint is being jerked to)
         std::array<scalar, BoneCount> twitchIn;
         std::array<scalar, BoneCount> giveOut;                  // (seconds: a muscle's, before it's gone)
@@ -108,9 +104,7 @@ namespace shooter
         int count;
     };
 
-    // the physics world's archetypes: a ragdoll's bones (rigid bodies with colliders) and its joints
-    neogfx::game::entity_archetype const& ragdoll_body_archetype();
-    neogfx::game::entity_archetype const& ragdoll_joint_archetype();
+    // (its physics: see neogfx::game::make_ragdoll; its archetypes neogfx::game::ragdoll_body_archetype and ragdoll_joint_archetype)
     // a ragdoll, in a physics world (its ECS), made of a skeleton as it is (aWorld: its graph's nodes' world transformations),
     // moving at aVelocity, pushed away from the round that killed it (aPush: at its head (aHeadshot), else its chest); its bodies'
     // colliders' mask aMask (they don't collide with each other); a cyborg's death chosen (a human's: it crumples) by chance
@@ -121,5 +115,4 @@ namespace shooter
     void animate_ragdoll(neogfx::game::i_ecs& aPhysics, ragdoll& aRagdoll, bool aMetal, scalar aDelta, std::vector<spark_burst>& aSparks);
     // its bones where they are
     std::array<bone_pose, BoneCount> ragdoll_bones(neogfx::game::i_ecs& aPhysics, ragdoll const& aRagdoll);
-    void destroy_ragdoll(neogfx::game::i_ecs& aPhysics, ragdoll const& aRagdoll);
 }

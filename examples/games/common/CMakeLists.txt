@@ -1,6 +1,8 @@
 # neogames::game_net: the example games' networking library (see include/game_net/transport.hpp)
-# neogames::game_scene: levels made as glTF scenes, with their game components (see include/game_scene/level.hpp), and ways
-#   across them (include/game_scene/navigation.hpp) and their skies (include/game_scene/sky.hpp)
+# neogames::game_scene: levels made as glTF scenes, with their game components (see include/game_scene/level.hpp), ways
+#   across them (include/game_scene/navigation.hpp) and their skies (include/game_scene/sky.hpp); and what walks them
+#   (walker.hpp: moving, jumping, crouching; locomotion.hpp: a biped's legs and steps), cameras following it
+#   (chase_camera.hpp), decals and particles (decals.hpp, particles.hpp) and a game's menus (game_menu.hpp)
 #
 #   NEOGAMES_NET_STEAM       also build the Steam backend (ISteamNetworkingSockets). By default it uses Valve's
 #                            open source GameNetworkingSockets (find_package(GameNetworkingSockets): build and
@@ -48,9 +50,14 @@ add_executable(game_net_tests tests/game_net_tests.cpp)
 target_link_libraries(game_net_tests PRIVATE neogames::game_net)
 
 add_library(game_scene STATIC
+    src/game_scene/chase_camera.cpp
+    src/game_scene/decals.cpp
+    src/game_scene/game_menu.cpp
     src/game_scene/level.cpp
+    src/game_scene/locomotion.cpp
     src/game_scene/navigation.cpp
-    src/game_scene/sky.cpp)
+    src/game_scene/sky.cpp
+    src/game_scene/walker.cpp)
 add_library(neogames::game_scene ALIAS game_scene)
 target_include_directories(game_scene PUBLIC include)
 target_link_libraries(game_scene PUBLIC neogfx::neogfx)

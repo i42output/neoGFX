@@ -165,6 +165,10 @@ namespace neogfx
         void set_placement(const window_placement& aPlacement) override;
         void center(bool aSetMinimumSize = true) override;
         void center_on_parent(bool aSetMinimumSize = true) override;
+        // the window's place kept from one session to the next (in a file, aName, in the app's settings folder): where it is and its
+        // size (as it was last not maximized), and whether it's maximized; restored now (if enough of it is on a display there is
+        // now), kept track of as it's moved and resized (but not as it's maximized or minimized), and saved as it closes
+        void remember_geometry(std::string const& aName = "window");
         bool window_enabled() const override;
         void counted_window_enable(bool aEnable) override;
         void modal_enable(bool aEnable) override;
@@ -225,6 +229,14 @@ namespace neogfx
         i_window_manager& iWindowManager;
         i_window* iParentWindow;
         mutable neogfx::window_placement iPlacement;
+        struct remembered_geometry
+        {
+            std::string name;
+            point position;
+            size extents;
+            bool maximized = false;
+        };
+        std::optional<remembered_geometry> iRememberedGeometry;
         bool iCentering;
         bool iClosed;
         bool iModalityRestored = false;

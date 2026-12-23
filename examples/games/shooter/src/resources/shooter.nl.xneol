@@ -29,10 +29,6 @@
         <target>Taal: %1%</target>
     </text>
     <text>
-        <source>Keyboard: %1%</source>
-        <target>Toetsenbord: %1%</target>
-    </text>
-    <text>
         <source>SETTINGS</source>
         <target>INSTELLINGEN</target>
     </text>

@@ -29,10 +29,6 @@
         <target>Мова: %1%</target>
     </text>
     <text>
-        <source>Keyboard: %1%</source>
-        <target>Клавіатура: %1%</target>
-    </text>
-    <text>
         <source>SETTINGS</source>
         <target>НАЛАШТУВАННЯ</target>
     </text>

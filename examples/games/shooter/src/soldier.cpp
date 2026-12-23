@@ -37,6 +37,8 @@ namespace shooter
     namespace sg = neogfx::scene_graph;
     using neogfx::vec4;
     using neogfx::color;
+    // (quaternions (x, y, z, w), and two bone inverse kinematics: see neogfx::scene_graph::scene_graph_3d)
+    using sg3d = neogfx::scene_graph::scene_graph_3d;
 
     namespace
     {
@@ -76,17 +78,6 @@ namespace shooter
         vec3 unit3(vec3 const& a) { auto const m = a.magnitude(); return m > 1e-12 ? a / m : vec3{ 0.0, 1.0, 0.0 }; }
         scalar spow(scalar aValue, scalar aPower) { return std::copysign(std::pow(std::abs(aValue), aPower), aValue); }
 
-        // where a two bone limb's middle joint is, from its root aRoot reaching for aEnd, bending towards aPole
-        vec3 two_bone(vec3 const& aRoot, vec3 const& aEnd, scalar aFirst, scalar aSecond, vec3 const& aPole)
-        {
-            auto const toEnd = aEnd - aRoot;
-            auto const distance = std::clamp(toEnd.magnitude(), std::abs(aFirst - aSecond) + 1e-4, aFirst + aSecond - 1e-4);
-            auto const along = unit3(toEnd);
-            auto const cosine = std::clamp((aFirst * aFirst + distance * distance - aSecond * aSecond) / (2.0 * aFirst * distance), -1.0, 1.0);
-            auto const bend = unit3(aPole - along * dot3(aPole, along));
-            return aRoot + along * (aFirst * cosine) + bend * (aFirst * std::sqrt(1.0 - cosine * cosine));
-        }
-
         // the joints' positions in the bind pose (the soldier's space: its feet at the origin, facing -z): standing, holding the rifle
         std::array<vec3, JointCount> const& bind_positions()
         {
@@ -101,10 +92,10 @@ namespace shooter
                 // (the left shoulder a little forward, the right back: a shooter's stance)
                 p[joint::UpperArmL] = vec3{ -0.17, 1.44, -0.04 };
                 p[joint::HandL] = vec3{ 0.10, 1.355, -0.50 };
-                p[joint::ForearmL] = two_bone(p[joint::UpperArmL], p[joint::HandL], UpperArmLength, ForearmLength, vec3{ -0.3, -1.0, 0.0 });
+                p[joint::ForearmL] = sg3d::two_bone(p[joint::UpperArmL], p[joint::HandL], UpperArmLength, ForearmLength, vec3{ -0.3, -1.0, 0.0 });
                 p[joint::UpperArmR] = vec3{ 0.18, 1.44, 0.03 };
                 p[joint::HandR] = vec3{ 0.13, 1.30, -0.24 };
-                p[joint::ForearmR] = two_bone(p[joint::UpperArmR], p[joint::HandR], UpperArmLength, ForearmLength, vec3{ 1.0, -0.6, 0.6 });
+                p[joint::ForearmR] = sg3d::two_bone(p[joint::UpperArmR], p[joint::HandR], UpperArmLength, ForearmLength, vec3{ 1.0, -0.6, 0.6 });
                 for (scalar side : { -1.0, 1.0 })
                 {
                     std::size_t const base = side < 0.0 ? joint::ThighL : joint::ThighR;
@@ -554,8 +545,8 @@ namespace shooter
         auto const kneel = crouch * (1.0 - moving * moving * (3.0 - 2.0 * moving));
         auto const low = crouch - kneel;
         // walking: the thighs swing in turn (forwards and backwards in the way its steps go: its hips turned towards the way it is
-        // going, its legs about them the rest of the way, and backwards if it is going backwards (see turn_legs)), as far as its
-        // feet on the ground keep pace with it (its steps as long as they are at its speed: see soldier_step_length); the leg swinging
+        // going, its legs about them the rest of the way, and backwards if it is going backwards (see neogames::scene::turn_legs)), as far as its
+        // feet on the ground keep pace with it (its steps as long as they are at its speed: see neogames::scene::step_length); the leg swinging
         // forwards lifts its knee (its thigh up, its foot clearing the ground), and the hips dip as the legs part (so that the feet
         // stay on the ground)
         auto const step = std::clamp(aPose.gait, 0.0, 1.6) * (1.0 - 0.6 * kneel) * (1.0 - air);
@@ -563,18 +554,11 @@ namespace shooter
         auto const along = std::clamp(aPose.forward * std::cos(turn) + aPose.sideways * std::sin(turn), -1.0, 1.0);
         auto const kneelDrop = 0.40 * kneel + 0.24 * low;
         auto const drop = p[joint::ThighL].y - kneelDrop - p[joint::FootL].y;
-        auto const stride = std::asin(std::clamp(soldier_step_length(aPose.speed, crouch) / (2.0 * drop), 0.0, std::sin(0.72)));
-        // (a leg's swing, -1 behind .. 1 in front, through its cycle (from where it's furthest behind): on the ground (half its
-        // cycle), going back steadily, as the ground goes by; in the air, swinging forwards again (the left leg's cycle from the
-        // stride's -pi/2, the right's half a cycle on))
-        auto const wave = [](scalar aPhase)
-        {
-            auto const u = aPhase / (2.0 * std::numbers::pi) - std::floor(aPhase / (2.0 * std::numbers::pi));
-            return u < 0.5 ? -std::cos(2.0 * std::numbers::pi * u) : 1.0 - 4.0 * (u - 0.5);
-        };
+        auto const stride = std::asin(std::clamp(neogames::scene::step_length(aPose.speed, crouch) / (2.0 * drop), 0.0, std::sin(0.72)));
+        // (its legs' swing: on the ground, going back steadily, as the ground goes by: see neogames::scene::stride_swing)
         auto const reach = stride * along * (1.0 - air) * (1.0 - kneel);
-        auto const swingL = reach * wave(aPose.stride + std::numbers::pi / 2.0);
-        auto const swingR = reach * wave(aPose.stride + 3.0 * std::numbers::pi / 2.0);
+        auto const swingL = reach * neogames::scene::stride_swing(aPose.stride + std::numbers::pi / 2.0);
+        auto const swingR = reach * neogames::scene::stride_swing(aPose.stride + 3.0 * std::numbers::pi / 2.0);
         auto const liftL = 0.75 * step * std::max(std::cos(aPose.stride), 0.0);
         auto const liftR = 0.75 * step * std::max(-std::cos(aPose.stride), 0.0);
         auto const planted = std::cos(aPose.stride) <= 0.0 ? swingL : swingR;
@@ -615,71 +599,6 @@ namespace shooter
 
     namespace
     {
-        // quaternions (x, y, z, w)
-        vec4 conjugate(vec4 const& q) { return vec4{ -q[0], -q[1], -q[2], q[3] }; }
-        vec3 rotate(vec4 const& q, vec3 const& v)
-        {
-            vec3 const u{ q[0], q[1], q[2] };
-            auto const t = cross3(u, v) * 2.0;
-            return v + t * q[3] + cross3(u, t);
-        }
-        vec4 times(vec4 const& a, vec4 const& b) { return sg::scene_graph_3d::multiply(a, b); }
-        vec4 unit_q(vec4 const& q)
-        {
-            auto const m = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-            return m > 1e-12 ? q / m : Identity;
-        }
-        vec4 nlerp(vec4 const& a, vec4 b, scalar t)
-        {
-            if (a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3] < 0.0)
-                b = -b;
-            return unit_q(a * (1.0 - t) + b * t);
-        }
-        // the rotation of a rotation matrix (its columns)
-        vec4 from_columns(vec3 const& c0, vec3 const& c1, vec3 const& c2)
-        {
-            vec3 const columns[3] = { c0, c1, c2 };
-            auto const r = [&](int aRow, int aColumn) { return columns[aColumn][aRow]; };
-            auto const trace = r(0, 0) + r(1, 1) + r(2, 2);
-            vec4 q;
-            if (trace > 0.0)
-            {
-                auto const s = std::sqrt(trace + 1.0) * 2.0;
-                q = vec4{ (r(2, 1) - r(1, 2)) / s, (r(0, 2) - r(2, 0)) / s, (r(1, 0) - r(0, 1)) / s, 0.25 * s };
-            }
-            else if (r(0, 0) > r(1, 1) && r(0, 0) > r(2, 2))
-            {
-                auto const s = std::sqrt(1.0 + r(0, 0) - r(1, 1) - r(2, 2)) * 2.0;
-                q = vec4{ 0.25 * s, (r(0, 1) + r(1, 0)) / s, (r(0, 2) + r(2, 0)) / s, (r(2, 1) - r(1, 2)) / s };
-            }
-            else if (r(1, 1) > r(2, 2))
-            {
-                auto const s = std::sqrt(1.0 + r(1, 1) - r(0, 0) - r(2, 2)) * 2.0;
-                q = vec4{ (r(0, 1) + r(1, 0)) / s, 0.25 * s, (r(1, 2) + r(2, 1)) / s, (r(0, 2) - r(2, 0)) / s };
-            }
-            else
-            {
-                auto const s = std::sqrt(1.0 + r(2, 2) - r(0, 0) - r(1, 1)) * 2.0;
-                q = vec4{ (r(0, 2) + r(2, 0)) / s, (r(1, 2) + r(2, 1)) / s, 0.25 * s, (r(1, 0) - r(0, 1)) / s };
-            }
-            return unit_q(q);
-        }
-        // the rotation turning aAxis to aToAxis and, about it, aNormal to aToNormal (as near as they are at right angles to them)
-        vec4 align(vec3 const& aAxis, vec3 const& aNormal, vec3 const& aToAxis, vec3 const& aToNormal)
-        {
-            auto const frame = [](vec3 const& aX, vec3 const& aY)
-            {
-                auto const x = unit3(aX);
-                auto const y = unit3(aY - x * dot3(aY, x));
-                return std::array<vec3, 3>{ x, y, cross3(x, y) };
-            };
-            auto const from = frame(aAxis, aNormal);
-            auto const to = frame(aToAxis, aToNormal);
-            vec3 columns[3];
-            for (int c = 0; c < 3; ++c)
-                columns[c] = to[0] * from[0][c] + to[1] * from[1][c] + to[2] * from[2][c];
-            return from_columns(columns[0], columns[1], columns[2]);
-        }
 
         // a soldier's joints (and, last, its rifle) where they are and how they're turned in its space, as posed
         struct placement
@@ -697,7 +616,7 @@ namespace shooter
                 if (aParent == NoParent)
                     return { trs.translation, trs.rotation };
                 auto const& parent = result[aParent];
-                return { parent.position + rotate(parent.rotation, trs.translation), times(parent.rotation, trs.rotation) };
+                return { parent.position + sg3d::rotate(parent.rotation, trs.translation), sg3d::multiply(parent.rotation, trs.rotation) };
             };
             for (std::size_t j = 0u; j < JointCount; ++j)
                 result[j] = place(Parent[j], aRig.joints[j]);
@@ -713,99 +632,58 @@ namespace shooter
         vec3 wrist_l(scalar aZ) { return vec3{ -0.02, -0.10, aZ }; }
 
         // a CT model's animation as a clip (see ct_assets::clip): its joints' rotations and its hips' position (each, if it has
-        // no keyframes, its bind pose's), sampled 60 times a second over its keyframes (looped: its last as its first), and its pace
-        // and its left heel's strike found from its left foot
-        std::optional<ct_assets::clip> read_clip(sg::scene_graph_3d const& aGraph, ct_assets const& aAssets, sg::index aAnimation)
+        // no keyframes, its bind pose's), sampled 60 times a second over its keyframes (looped: its last as its first; see
+        // neogfx::scene_graph::animation_player::sample), and its pace and its left heel's strike found from its left foot
+        std::optional<ct_assets::clip> read_clip(sg::scene_graph_3d& aGraph, ct_assets const& aAssets, sg::index aAnimation)
         {
-            struct track
-            {
-                std::vector<scalar> times;
-                std::vector<scalar> values;
-                std::uint32_t components = 0u;
-                sg::animation_interpolation interpolation = sg::animation_interpolation::Linear;
-            };
-            auto const& animation = aGraph.animation(aAnimation);
             auto const& joints = aAssets.joints;
             auto const root = aAssets.order.front();
             auto const units = aAssets.armature.scale.x;
-            std::vector<std::optional<track>> turns(joints.size());
-            std::optional<track> hips;
-            scalar duration = 0.0;
-            for (std::uint32_t c = 0u; c < animation.channel_count(); ++c)
+            // (its channels' joints: its joints' rotations, and its root's (its hips') translation)
+            sg::animation_player player{ aGraph, aAnimation };
+            auto const duration = player.duration();
+            std::vector<sg::animation_player::sampled_channel> sampled;
+            player.sample(0.0, sampled);
+            std::vector<std::optional<std::size_t>> jointOf(sampled.size());
+            bool hasHips = false;
+            for (std::size_t c = 0u; c < sampled.size(); ++c)
             {
-                auto const& channel = animation.channel(c);
-                if (!channel.has_target_node())
-                    continue;
-                auto const joint = std::find_if(joints.begin(), joints.end(), [&](ct_assets::joint const& j) { return j.node == channel.target_node(); });
+                auto const joint = std::find_if(joints.begin(), joints.end(), [&](ct_assets::joint const& j) { return j.node == sampled[c].node; });
                 if (joint == joints.end())
                     continue;
                 auto const j = static_cast<std::size_t>(std::distance(joints.begin(), joint));
-                bool const turn = channel.target_path() == sg::animation_path::Rotation;
-                if (!turn && !(channel.target_path() == sg::animation_path::Translation && j == root))
-                    continue;
-                auto const& sampler = animation.sampler(channel.sampler());
-                track t;
-                std::uint32_t timeComponents = 0u;
-                t.times = sg::read_accessor(aGraph, sampler.input(), timeComponents);
-                t.values = sg::read_accessor(aGraph, sampler.output(), t.components);
-                t.interpolation = sampler.interpolation();
-                auto const perKey = t.interpolation == sg::animation_interpolation::CubicSpline ? 3u : 1u;
-                if (t.times.empty() || timeComponents != 1u || t.components != (turn ? 4u : 3u) || t.values.size() < t.times.size() * perKey * t.components)
-                    continue;
-                duration = std::max(duration, t.times.back());
-                (turn ? turns[j] : hips) = std::move(t);
-            }
-            if (duration < 0.1 || !hips)
-                return {};
-            // (a track's value at a time: its keyframes' (a cubic spline's but its values), between them linearly)
-            auto const value = [](track const& aTrack, scalar aTime, auto aMix)
-            {
-                auto const perKey = aTrack.interpolation == sg::animation_interpolation::CubicSpline ? 3u : 1u;
-                auto const offset = perKey == 3u ? 1u : 0u;
-                auto const at = [&](std::size_t aKey)
+                if (sampled[c].path == sg::animation_path::Rotation && sampled[c].value.size() == 4u)
+                    jointOf[c] = j;
+                else if (sampled[c].path == sg::animation_path::Translation && sampled[c].value.size() == 3u && j == root)
                 {
-                    std::array<scalar, 4> v{};
-                    for (std::uint32_t i = 0u; i < aTrack.components; ++i)
-                        v[i] = aTrack.values[(aKey * perKey + offset) * aTrack.components + i];
-                    return v;
-                };
-                auto const& times = aTrack.times;
-                if (times.size() == 1u || aTime <= times.front())
-                    return at(0u);
-                if (aTime >= times.back())
-                    return at(times.size() - 1u);
-                auto const next = static_cast<std::size_t>(std::distance(times.begin(), std::upper_bound(times.begin(), times.end(), aTime)));
-                auto const key = next - 1u;
-                if (aTrack.interpolation == sg::animation_interpolation::Step)
-                    return at(key);
-                return aMix(at(key), at(next), (aTime - times[key]) / std::max(times[next] - times[key], 1e-9));
-            };
+                    jointOf[c] = j;
+                    hasHips = true;
+                }
+            }
+            if (duration < 0.1 || !hasHips)
+                return {};
             ct_assets::clip clip;
             clip.duration = duration;
             auto const frames = std::max<std::size_t>(static_cast<std::size_t>(std::lround(duration * 60.0)), 2u);
             for (std::size_t f = 0u; f < frames; ++f)
             {
                 auto const time = duration * static_cast<scalar>(f) / static_cast<scalar>(frames);
+                player.sample(time, sampled);
                 auto& rotations = clip.rotations.emplace_back();
-                for (std::size_t j = 0u; j < joints.size(); ++j)
+                for (auto const& joint : joints)
+                    rotations.push_back(joint.bind.rotation);
+                vec3 hips{};
+                for (std::size_t c = 0u; c < sampled.size(); ++c)
                 {
-                    if (!turns[j])
-                    {
-                        rotations.push_back(joints[j].bind.rotation);
+                    if (!jointOf[c])
                         continue;
-                    }
-                    auto const q = value(*turns[j], time, [](std::array<scalar, 4> const& a, std::array<scalar, 4> const& b, scalar t)
-                    {
-                        auto const v = nlerp(vec4{ a[0], a[1], a[2], a[3] }, vec4{ b[0], b[1], b[2], b[3] }, t);
-                        return std::array<scalar, 4>{ v[0], v[1], v[2], v[3] };
-                    });
-                    rotations.push_back(unit_q(vec4{ q[0], q[1], q[2], q[3] }));
+                    auto const& v = sampled[c].value;
+                    if (sampled[c].path == sg::animation_path::Rotation)
+                        rotations[*jointOf[c]] = vec4{ v[0], v[1], v[2], v[3] };
+                    else
+                        hips = vec3{ v[0], v[1], v[2] };
                 }
-                auto const h = value(*hips, time, [](std::array<scalar, 4> const& a, std::array<scalar, 4> const& b, scalar t)
-                {
-                    return std::array<scalar, 4>{ mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t), 0.0 };
-                });
-                clip.hips.push_back(vec3{ h[0], h[1], h[2] } * units);
+                clip.hips.push_back(hips * units);
             }
             // its left ankle (in a soldier's space: facing -z), frame by frame: on the ground (within 3 cm of its lowest), going back
             // as fast as the clip would go forwards; furthest forward, its heel striking
@@ -821,10 +699,10 @@ namespace shooter
                 auto rotation = clip.rotations[f][root];
                 for (std::size_t c = 1u; c < chain.size(); ++c)
                 {
-                    position = position + rotate(rotation, joints[chain[c]].bind.translation * units);
-                    rotation = times(rotation, clip.rotations[f][chain[c]]);
+                    position = position + sg3d::rotate(rotation, joints[chain[c]].bind.translation * units);
+                    rotation = sg3d::multiply(rotation, clip.rotations[f][chain[c]]);
                 }
-                ankle.push_back(rotate(aAssets.armature.rotation, position));
+                ankle.push_back(sg3d::rotate(aAssets.armature.rotation, position));
             }
             auto const lowest = std::min_element(ankle.begin(), ankle.end(), [](vec3 const& a, vec3 const& b) { return a.y < b.y; })->y;
             auto const step = duration / static_cast<scalar>(frames);
@@ -844,7 +722,7 @@ namespace shooter
             // (and on the ground: its hips lowered as far as its ankle, at its lowest, is over the bind pose's (standing), less 2 cm
             // (its heel and toes, rolling, go below a flat foot's))
             auto const drop = std::max(lowest - joints[aAssets.role[ct_assets::FootL]].bindPosition.y - 0.02, 0.0);
-            auto const down = rotate(conjugate(aAssets.armature.rotation), vec3{ 0.0, drop, 0.0 });
+            auto const down = sg3d::rotate(sg3d::conjugate(aAssets.armature.rotation), vec3{ 0.0, drop, 0.0 });
             for (auto& h : clip.hips)
                 h = h - down;
             return clip;
@@ -860,7 +738,7 @@ namespace shooter
             auto const t = at - static_cast<scalar>(frame);
             aRotations.resize(aClip.rotations[frame].size());
             for (std::size_t j = 0u; j < aRotations.size(); ++j)
-                aRotations[j] = nlerp(aClip.rotations[frame][j], aClip.rotations[next][j], t);
+                aRotations[j] = sg3d::nlerp(aClip.rotations[frame][j], aClip.rotations[next][j], t);
             aHips = aClip.hips[frame] * (1.0 - t) + aClip.hips[next] * t;
         }
 
@@ -895,16 +773,16 @@ namespace shooter
             auto const& start = aPosition[aUpper];
             auto const upper = local(aLower).magnitude();
             auto const lower = local(aEnd).magnitude();
-            auto const middle = two_bone(start, aTarget, upper, lower, aPole - start);
+            auto const middle = sg3d::two_bone(start, aTarget, upper, lower, aPole - start);
             auto const end = middle + unit3(aTarget - middle) * lower;
             auto bend = cross3(middle - start, end - middle);
             if (bend.magnitude() < 1e-6)
                 bend = cross3(aTarget - start, aPole - start);
             auto bindBend = cross3(joints[aLower].bindPosition - joints[aUpper].bindPosition, joints[aEnd].bindPosition - joints[aLower].bindPosition);
             if (bindBend.magnitude() < 1e-9)
-                bindBend = rotate(joints[aUpper].bindRotation, vec3{ 1.0, 0.0, 0.0 });
-            aReached[aUpper] = align(local(aLower), rotate(conjugate(joints[aUpper].bindRotation), bindBend), middle - start, bend);
-            aReached[aLower] = align(local(aEnd), rotate(conjugate(joints[aLower].bindRotation), bindBend), end - middle, bend);
+                bindBend = sg3d::rotate(joints[aUpper].bindRotation, vec3{ 1.0, 0.0, 0.0 });
+            aReached[aUpper] = sg3d::align(local(aLower), sg3d::rotate(sg3d::conjugate(joints[aUpper].bindRotation), bindBend), middle - start, bend);
+            aReached[aLower] = sg3d::align(local(aEnd), sg3d::rotate(sg3d::conjugate(joints[aLower].bindRotation), bindBend), end - middle, bend);
         }
     }
 
@@ -1004,21 +882,21 @@ namespace shooter
             // the skeleton's parent (its units: e.g. centimetres scaled to metres), turned to face -z (as a soldier does), and so
             // the joints' bind pose in a soldier's space
             auto const& armature = aGraph.node(parents.at(skinJoints[root])).trs();
-            assets.armature = sg::i_node::trs_transform{ vec3{}, times(about_y(std::numbers::pi), armature.rotation), armature.scale };
+            assets.armature = sg::i_node::trs_transform{ vec3{}, sg3d::multiply(about_y(std::numbers::pi), armature.rotation), armature.scale };
             auto const units = armature.scale.x;
             for (auto j : assets.order)
             {
                 auto& joint = assets.joints[j];
                 if (joint.parent == NoParent)
                 {
-                    joint.bindRotation = times(assets.armature.rotation, joint.bind.rotation);
-                    joint.bindPosition = rotate(assets.armature.rotation, joint.bind.translation * units);
+                    joint.bindRotation = sg3d::multiply(assets.armature.rotation, joint.bind.rotation);
+                    joint.bindPosition = sg3d::rotate(assets.armature.rotation, joint.bind.translation * units);
                 }
                 else
                 {
                     auto const& parent = assets.joints[joint.parent];
-                    joint.bindRotation = times(parent.bindRotation, joint.bind.rotation);
-                    joint.bindPosition = parent.bindPosition + rotate(parent.bindRotation, joint.bind.translation * units);
+                    joint.bindRotation = sg3d::multiply(parent.bindRotation, joint.bind.rotation);
+                    joint.bindPosition = parent.bindPosition + sg3d::rotate(parent.bindRotation, joint.bind.translation * units);
                 }
             }
             // its clips (by name: "Walking", "Running" and so on)
@@ -1046,19 +924,10 @@ namespace shooter
             std::vector<placement> chain;
             for (auto node = *rifle; node != rifleTemplate; node = parents.at(node))
                 chain.push_back(placement{ aGraph.node(node).trs().translation, aGraph.node(node).trs().rotation });
-            std::vector<vec3> vertices;
-            for (std::uint32_t p = 0u; p < aGraph.mesh(assets.rifle).primitive_count(); ++p)
-            {
-                std::uint32_t components = 0u;
-                auto const positions = sg::read_accessor(aGraph, aGraph.mesh(assets.rifle).primitive(p).attributes().attribute(sg::vertex_attribute::POSITION), components);
-                for (std::size_t v = 0u; v + 2u < positions.size(); v += components)
-                {
-                    vec3 vertex{ positions[v], positions[v + 1u], positions[v + 2u] };
-                    for (auto const& link : chain)
-                        vertex = link.position + rotate(link.rotation, vertex);
-                    vertices.push_back(vertex);
-                }
-            }
+            auto vertices = sg::mesh_positions(aGraph, assets.rifle);
+            for (auto& vertex : vertices)
+                for (auto const& link : chain)
+                    vertex = link.position + sg3d::rotate(link.rotation, vertex);
             if (vertices.empty())
                 return {};
             // its barrel along its longer horizontal axis, y up; its muzzle the end that is the slimmer (its stock's is the deeper):
@@ -1095,19 +964,19 @@ namespace shooter
             vec3 towardsMuzzle{};
             towardsMuzzle[along] = muzzleLow ? -1.0 : 1.0;
             auto const scale = std::abs(soldier_assets::MuzzleZ) / length;
-            auto const turn = align(towardsMuzzle, vec3{ 0.0, 1.0, 0.0 }, vec3{ 0.0, 0.0, -1.0 }, vec3{ 0.0, 1.0, 0.0 });
+            auto const turn = sg3d::align(towardsMuzzle, vec3{ 0.0, 1.0, 0.0 }, vec3{ 0.0, 0.0, -1.0 }, vec3{ 0.0, 1.0, 0.0 });
             vec3 const gameMuzzle{ 0.0, soldier_assets::MuzzleY, soldier_assets::MuzzleZ };
-            auto const translation = gameMuzzle - rotate(turn, muzzle * scale);
+            auto const translation = gameMuzzle - sg3d::rotate(turn, muzzle * scale);
             // (the transformation of the rifle's mesh: its nodes' (in its model), then this)
             placement ofMesh{ vec3{}, Identity };
             for (auto const& link : chain)
-                ofMesh = placement{ link.position + rotate(link.rotation, ofMesh.position), times(link.rotation, ofMesh.rotation) };
-            assets.rifleTransform = sg::i_node::trs_transform{ translation + rotate(turn, ofMesh.position * scale), times(turn, ofMesh.rotation),
+                ofMesh = placement{ link.position + sg3d::rotate(link.rotation, ofMesh.position), sg3d::multiply(link.rotation, ofMesh.rotation) };
+            assets.rifleTransform = sg::i_node::trs_transform{ translation + sg3d::rotate(turn, ofMesh.position * scale), sg3d::multiply(turn, ofMesh.rotation),
                 vec3{ scale, scale, scale } };
             scalar top = -1e9;
             for (auto const& v : vertices)
             {
-                assets.rifleVertices.push_back(translation + rotate(turn, v * scale));
+                assets.rifleVertices.push_back(translation + sg3d::rotate(turn, v * scale));
                 top = std::max(top, assets.rifleVertices.back().y);
             }
             // (its sight line: just over its top (e.g. over an optic's housing))
@@ -1161,36 +1030,9 @@ namespace shooter
         return rig;
     }
 
-    void turn_legs(ct_gait& aGait, scalar aSpeed, scalar aForward, scalar aSideways, bool aOnItsFeet, scalar aDelta)
-    {
-        // (its hips: turned towards the way it is going, as far as 45 degrees from its facing (its waist twisting no further), its
-        // steps turned, about its hips, the rest of the way (as far as 60 degrees more: going sideways, its feet crossing over); going
-        // backwards, facing away from it, its steps (a CT's clips) going backwards (going from one to the other only once it is well
-        // past going sideways, so that it doesn't keep turning around))
-        scalar constexpr MaxHipTurn = std::numbers::pi * 45.0 / 180.0;
-        scalar constexpr MaxStepTurn = std::numbers::pi * 60.0 / 180.0;
-        scalar constexpr Backwards = std::numbers::pi * 100.0 / 180.0;
-        scalar constexpr Forwards = std::numbers::pi * 80.0 / 180.0;
-        aGait.speed = aSpeed;
-        scalar way = 0.0;
-        bool const moving = aOnItsFeet && aSpeed > 0.3;
-        if (moving)
-        {
-            auto const heading = std::atan2(aSideways, aForward);
-            if (!aGait.backwards && std::abs(heading) > Backwards)
-                aGait.backwards = true;
-            else if (aGait.backwards && std::abs(heading) < Forwards)
-                aGait.backwards = false;
-            way = aGait.backwards ? heading - std::copysign(std::numbers::pi, heading) : heading;
-        }
-        auto const legs = std::clamp(way, -MaxHipTurn, MaxHipTurn);
-        aGait.legs += (legs - aGait.legs) * std::min(8.0 * aDelta, 1.0);
-        auto const warp = std::clamp(way - aGait.legs, -MaxStepTurn, MaxStepTurn);
-        aGait.warp += (warp - aGait.warp) * std::min(12.0 * aDelta, 1.0);
-    }
-
     void advance_ct(ct_assets const& aAssets, ct_gait& aGait, scalar aSpeed, bool aOnItsFeet, scalar aDelta)
     {
+        aGait.speed = aSpeed;
         scalar const direction = aGait.backwards ? -1.0 : 1.0;
         if (!aOnItsFeet || (!aAssets.walking && !aAssets.running))
             return;
@@ -1233,35 +1075,35 @@ namespace shooter
                 vec3 runningHips;
                 sample(*aAssets.running, aGait.cycle, runningTurns, runningHips);
                 for (std::size_t j = 0u; j < turns.size(); ++j)
-                    turns[j] = nlerp(turns[j], runningTurns[j], run);
+                    turns[j] = sg3d::nlerp(turns[j], runningTurns[j], run);
                 hips = hips * (1.0 - run) + runningHips * run;
             }
-            auto const legs = times(about_y(-aGait.legs), aAssets.armature.rotation);
+            auto const legs = sg3d::multiply(about_y(-aGait.hips), aAssets.armature.rotation);
             clipRotation.resize(joints.size());
             // (its steps turned the rest of the way: each leg turned about its hip, its foot turned back halfway (its toes pointing
             // between its hips' way and its steps'))
-            auto const warp = about_y(-aGait.warp);
-            auto const unwarp = about_y(0.5 * aGait.warp);
+            auto const warp = about_y(-aGait.steps);
+            auto const unwarp = about_y(0.5 * aGait.steps);
             for (auto j : aAssets.order)
             {
-                clipRotation[j] = times(joints[j].parent == NoParent ? legs : clipRotation[joints[j].parent], turns[j]);
+                clipRotation[j] = sg3d::multiply(joints[j].parent == NoParent ? legs : clipRotation[joints[j].parent], turns[j]);
                 if (j == role[ct_assets::UpLegL] || j == role[ct_assets::UpLegR])
-                    clipRotation[j] = times(warp, clipRotation[j]);
+                    clipRotation[j] = sg3d::multiply(warp, clipRotation[j]);
                 else if (j == role[ct_assets::FootL] || j == role[ct_assets::FootR])
-                    clipRotation[j] = times(unwarp, clipRotation[j]);
+                    clipRotation[j] = sg3d::multiply(unwarp, clipRotation[j]);
             }
             auto const ownHips = joints[root].bindPosition + (soldier[joint::Hips].position - p[joint::Hips]);
-            auto const clipHips = rotate(legs, hips);
+            auto const clipHips = sg3d::rotate(legs, hips);
             auto hipsTransform = aGraph.node(aSoldier.joints[joint::Hips]).trs();
             hipsTransform.translation = hipsTransform.translation + (clipHips - ownHips) * clipped;
             aGraph.node(aSoldier.joints[joint::Hips]).set_trs(hipsTransform);
             soldier = placed(aGraph, aSoldier);
         }
-        auto const twist = [&](scalar aShare) { return about_y(-aGait.legs * clipped * aShare); };
+        auto const twist = [&](scalar aShare) { return about_y(-aGait.hips * clipped * aShare); };
         std::vector<vec4> rotation(joints.size(), Identity);
         std::vector<vec3> position(joints.size());
         std::vector<std::optional<vec4>> reached(joints.size());
-        auto const turned = [&](std::size_t aJoint, vec4 const& aTurn) { return times(aTurn, joints[aJoint].bindRotation); };
+        auto const turned = [&](std::size_t aJoint, vec4 const& aTurn) { return sg3d::multiply(aTurn, joints[aJoint].bindRotation); };
         auto const local = [&](std::size_t aJoint) { return joints[aJoint].bind.translation * units; };
         // a limb (its upper and lower bones and its end) reaching for a point, its middle joint bending towards another: each bone
         // turned to point at the next joint, bending as it does in the bind pose
@@ -1271,11 +1113,11 @@ namespace shooter
         };
         // its hands' targets: alive, its rifle's grips (the left as far forward as it reaches); dead, the soldier's hands
         auto const& rifle = soldier[JointCount];
-        auto const onRifle = [&](vec3 const& aPoint) { return rifle.position + rotate(rifle.rotation, aPoint); };
+        auto const onRifle = [&](vec3 const& aPoint) { return rifle.position + sg3d::rotate(rifle.rotation, aPoint); };
         auto const ankle = [&](std::size_t aFoot, std::size_t aSoldierFoot)
         {
             // (its ankle is higher than the soldier's: as far above the soldier's, in the foot's own up)
-            return soldier[aSoldierFoot].position + rotate(soldier[aSoldierFoot].rotation, vec3{ 0.0, joints[aFoot].bindPosition.y - p[aSoldierFoot].y, 0.0 });
+            return soldier[aSoldierFoot].position + sg3d::rotate(soldier[aSoldierFoot].rotation, vec3{ 0.0, joints[aFoot].bindPosition.y - p[aSoldierFoot].y, 0.0 });
         };
         for (auto j : aAssets.order)
         {
@@ -1284,17 +1126,17 @@ namespace shooter
             if (joint.parent == NoParent)
                 position[j] = joint.bindPosition;
             else
-                position[j] = position[joint.parent] + rotate(rotation[joint.parent], local(j));
-            rotation[j] = times(parentRotation, joint.bind.rotation);
+                position[j] = position[joint.parent] + sg3d::rotate(rotation[joint.parent], local(j));
+            rotation[j] = sg3d::multiply(parentRotation, joint.bind.rotation);
             if (j == role[ct_assets::Hips])
             {
                 position[j] = joint.bindPosition + (soldier[joint::Hips].position - p[joint::Hips]);
                 rotation[j] = turned(j, soldier[joint::Hips].rotation);
             }
             else if (j == role[ct_assets::Spine])
-                rotation[j] = turned(j, times(twist(0.6), soldier[joint::Spine].rotation));
+                rotation[j] = turned(j, sg3d::multiply(twist(0.6), soldier[joint::Spine].rotation));
             else if (j == role[ct_assets::Spine1])
-                rotation[j] = turned(j, times(twist(0.3), nlerp(soldier[joint::Spine].rotation, soldier[joint::Chest].rotation, 0.5)));
+                rotation[j] = turned(j, sg3d::multiply(twist(0.3), sg3d::nlerp(soldier[joint::Spine].rotation, soldier[joint::Chest].rotation, 0.5)));
             else if (j == role[ct_assets::Spine2] || j == role[ct_assets::ShoulderL] || j == role[ct_assets::ShoulderR])
                 rotation[j] = turned(j, soldier[joint::Chest].rotation);
             else if (j == role[ct_assets::Neck])
@@ -1330,12 +1172,12 @@ namespace shooter
             if (reached[j])
                 rotation[j] = *reached[j];
             if (lower[j])
-                rotation[j] = nlerp(rotation[j], clipRotation[j], clipped);
+                rotation[j] = sg3d::nlerp(rotation[j], clipRotation[j], clipped);
             // (its local transformation: its bind pose's but turned (and, its hips, moved))
             auto transform = joint.bind;
-            transform.rotation = unit_q(times(conjugate(parentRotation), rotation[j]));
+            transform.rotation = sg3d::normalized(sg3d::multiply(sg3d::conjugate(parentRotation), rotation[j]));
             if (joint.parent == NoParent)
-                transform.translation = rotate(conjugate(aAssets.armature.rotation), position[j]) / units;
+                transform.translation = sg3d::rotate(sg3d::conjugate(aAssets.armature.rotation), position[j]) / units;
             aGraph.node(aRig.joints[j]).set_trs(transform);
         }
     }
@@ -1354,9 +1196,9 @@ namespace shooter
         std::array<bone_pose, BoneCount> in_soldier_space(sg::i_node::trs_transform const& aOrigin, std::array<bone_pose, BoneCount> const& aBones)
         {
             std::array<bone_pose, BoneCount> result;
-            auto const inverse = conjugate(aOrigin.rotation);
+            auto const inverse = sg3d::conjugate(aOrigin.rotation);
             for (std::size_t b = 0u; b < BoneCount; ++b)
-                result[b] = bone_pose{ rotate(inverse, aBones[b].position - aOrigin.translation), unit_q(times(inverse, aBones[b].rotation)) };
+                result[b] = bone_pose{ sg3d::rotate(inverse, aBones[b].position - aOrigin.translation), sg3d::normalized(sg3d::multiply(inverse, aBones[b].rotation)) };
             return result;
         }
     }
@@ -1460,7 +1302,7 @@ namespace shooter
         rotation[joint::Hips] = bones[Pelvis].rotation;
         rotation[joint::Spine] = bones[Torso].rotation;
         rotation[joint::Chest] = bones[Torso].rotation;
-        rotation[joint::Neck] = nlerp(bones[Torso].rotation, bones[Skull].rotation, 0.5);
+        rotation[joint::Neck] = sg3d::nlerp(bones[Torso].rotation, bones[Skull].rotation, 0.5);
         rotation[joint::Head] = bones[Skull].rotation;
         rotation[joint::UpperArmL] = bones[UpperArmLeft].rotation;
         rotation[joint::ForearmL] = bones[ForearmLeft].rotation;
@@ -1478,7 +1320,7 @@ namespace shooter
         {
             auto const parent = Parent[j];
             auto const translation = parent == NoParent ? bones[Pelvis].position : p[j] - p[parent];
-            auto const local = parent == NoParent ? rotation[j] : unit_q(times(conjugate(rotation[parent]), rotation[j]));
+            auto const local = parent == NoParent ? rotation[j] : sg3d::normalized(sg3d::multiply(sg3d::conjugate(rotation[parent]), rotation[j]));
             aGraph.node(aSoldier.joints[j]).set_trs(sg::i_node::trs_transform{ translation, local });
         }
     }
@@ -1512,11 +1354,11 @@ namespace shooter
         {
             auto const& joint = joints[j];
             auto const parentRotation = joint.parent == NoParent ? aAssets.armature.rotation : rotation[joint.parent];
-            rotation[j] = driven(j).value_or(times(parentRotation, joint.bind.rotation));
+            rotation[j] = driven(j).value_or(sg3d::multiply(parentRotation, joint.bind.rotation));
             auto transform = joint.bind;
-            transform.rotation = unit_q(times(conjugate(parentRotation), rotation[j]));
+            transform.rotation = sg3d::normalized(sg3d::multiply(sg3d::conjugate(parentRotation), rotation[j]));
             if (joint.parent == NoParent)
-                transform.translation = rotate(conjugate(aAssets.armature.rotation), bones[Pelvis].position) / units;
+                transform.translation = sg3d::rotate(sg3d::conjugate(aAssets.armature.rotation), bones[Pelvis].position) / units;
             aGraph.node(aRig.joints[j]).set_trs(transform);
         }
     }

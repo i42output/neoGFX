@@ -10,6 +10,12 @@
 #include <game_scene/level.hpp>
 #include <game_scene/navigation.hpp>
 #include <game_scene/sky.hpp>
+#include <game_scene/walker.hpp>
+#include <game_scene/locomotion.hpp>
+#include <game_scene/chase_camera.hpp>
+#include <game_scene/particles.hpp>
+#include <game_scene/game_menu.hpp>
+#include <random>
 
 namespace sg = neogfx::scene_graph;
 using neogfx::vec3;
@@ -323,6 +329,81 @@ int main()
             std::printf("warning: %s\n", w.c_str());
         auto const hit = modelLevel.raycast(vec3{ 0.6, 0.5, 5.0 }, vec3{ 0.0, 0.0, 1.0 }, 100.0);
         CHECK(hit && close_to(hit->distance, 5.0 - (std::sqrt(0.5) - 0.6), 1e-3));
+    }
+
+    // walking: dropped onto the floor, it lands (and stands on it); walking at the wall (x=5) it's stopped by it; stepping up
+    // onto the step (0.3 high, at z=-4)
+    {
+        neogames::scene::walker_traits const traits;
+        neogames::scene::walker w{ vec3{ 0.0, 2.0, 0.0 }, vec3{} };
+        std::optional<double> landed;
+        for (int i = 0; i < 120 && !landed; ++i)
+            landed = neogames::scene::walk(lvl, traits, w, vec3{}, false, 0.0, 1.0 / 60.0);
+        CHECK(landed && *landed > 5.0 && *landed < 7.0);
+        CHECK(w.grounded && close_to(w.feet.y, 0.0, 0.02));
+        for (int i = 0; i < 240; ++i)
+            neogames::scene::walk(lvl, traits, w, vec3{ 1.0, 0.0, 0.0 }, false, 4.0, 1.0 / 60.0);
+        CHECK(w.feet.x < 5.0 - 0.5 - traits.radius + 0.05 && w.feet.x > 3.5);
+        neogames::scene::walker climber{ vec3{ 0.0, 0.0, -1.5 }, vec3{}, true };
+        for (int i = 0; i < 120; ++i)
+            neogames::scene::walk(lvl, traits, climber, vec3{ 0.0, 0.0, -1.0 }, false, 2.0, 1.0 / 60.0);
+        CHECK(climber.grounded && close_to(climber.feet.y, 0.3, 0.02));
+        // (crouching: down in a fifth of a second; pushed apart from another it stands in)
+        for (int i = 0; i < 30; ++i)
+            neogames::scene::crouch(lvl, traits, climber, true, 1.0 / 60.0);
+        CHECK(close_to(climber.crouch, 1.0) && close_to(neogames::scene::walker_height(traits, climber), traits.crouchHeight));
+        neogames::scene::walker a{ vec3{ -2.0, 0.0, 2.0 }, vec3{}, true };
+        neogames::scene::walker const b{ vec3{ -2.1, 0.0, 2.0 }, vec3{}, true };
+        neogames::scene::push_apart(lvl, traits, a, b, vec3{ 1.0, 0.0, 0.0 });
+        CHECK(close_to((a.feet - b.feet).magnitude(), 2.0 * traits.radius, 1e-3));
+    }
+    // a biped's legs and steps: its hips turned as far as 45 degrees towards the way it's going (sideways), its steps the rest; going
+    // backwards, its steps backwards; its steps as long as its speed needs, its swing steady on the ground
+    {
+        neogames::scene::leg_turn turn;
+        for (int i = 0; i < 120; ++i)
+            neogames::scene::turn_legs(turn, 4.0, 0.0, 1.0, true, 1.0 / 60.0);
+        CHECK(close_to(turn.hips, std::numbers::pi / 4.0, 1e-3) && close_to(turn.hips + turn.steps, std::numbers::pi / 2.0, 1e-3) && !turn.backwards);
+        for (int i = 0; i < 120; ++i)
+            neogames::scene::turn_legs(turn, 4.0, -1.0, 0.0, true, 1.0 / 60.0);
+        CHECK(turn.backwards && close_to(turn.hips, 0.0, 1e-3));
+        for (double speed : { 0.5, 1.5, 4.3, 6.5 })
+            CHECK(close_to(neogames::scene::step_length(speed, 0.0) * neogames::scene::step_cadence(speed, 0.0), speed));
+        CHECK(neogames::scene::step_length(1.9, 1.0) < neogames::scene::step_length(1.9, 0.0));
+        CHECK(close_to(neogames::scene::stride_swing(0.0), -1.0) && close_to(neogames::scene::stride_swing(std::numbers::pi), 1.0));
+        CHECK(close_to(neogames::scene::stride_swing(1.5 * std::numbers::pi), 0.0) && close_to(neogames::scene::stride_swing(2.0 * std::numbers::pi), -1.0));
+    }
+    // a chase camera: behind and over its subject, nearer where the wall comes between them
+    {
+        neogames::scene::chase_camera camera;
+        neogames::scene::follow(lvl, camera, vec3{ 0.0, 1.6, 0.0 }, 0.0, 0.0, 1.0 / 60.0);
+        CHECK(!camera.cut && close_to(camera.eye.z, 3.0) && close_to(camera.eye.y, 2.05) && close_to(camera.look.z, -8.0));
+        // (facing -x near the wall at x=5 (its face at 4.5): the camera, behind it at +x, kept in front of the wall)
+        camera.cut = true;
+        neogames::scene::follow(lvl, camera, vec3{ 3.5, 1.6, 0.0 }, std::numbers::pi / 2.0, 0.0, 1.0 / 60.0);
+        CHECK(camera.eye.x < 4.5 && camera.eye.x > 3.5);
+    }
+    // particles: thrown, falling, gone once their lives are up; no more than the pool holds
+    {
+        std::mt19937 random{ 1u };
+        neogames::scene::particles sparks{ 10u };
+        sparks.emit(random, vec3{ 0.0, 1.0, 0.0 }, vec3{ 0.0, 1.0, 0.0 }, 20, 0.6, 2.0, 6.0, 0.25, 0.6);
+        CHECK(sparks.all().size() == 10u);
+        CHECK(close_to(sparks.all()[0].heat(), 1.0));
+        sparks.advance(0.2);
+        CHECK(sparks.all().size() == 10u && sparks.all()[0].heat() < 1.0);
+        sparks.advance(0.5);
+        CHECK(sparks.all().empty());
+    }
+    // a menu's keys: round from one end to the other; what's chosen
+    {
+        neogames::scene::menu m;
+        m.items = { "one", "two", "three" };
+        CHECK(neogames::scene::navigate(m, true, false, false, false, false, false) == neogames::scene::menu_action::None && m.selected == 2u);
+        CHECK(neogames::scene::navigate(m, false, true, false, false, false, false) == neogames::scene::menu_action::None && m.selected == 0u);
+        CHECK(neogames::scene::navigate(m, false, false, false, false, true, false) == neogames::scene::menu_action::Select);
+        CHECK(neogames::scene::navigate(m, false, false, true, false, false, false) == neogames::scene::menu_action::Previous);
+        CHECK(neogames::scene::navigate(m, false, false, false, true, false, true) == neogames::scene::menu_action::Back);
     }
 
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);

@@ -28,12 +28,17 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <vector>
 
 #include <neogfx/gfx/scene_graph.hpp>
+#include <neogfx/app/settings.hpp>
 #include <neogfx/gfx/text/font.hpp>
 #include <neogfx/game/scene_graph_canvas.hpp>
 #include <neogfx/game/physics_world.hpp>
 #include <neogfx/gui/widget/timer.hpp>
 
 #include <game_scene/level.hpp>
+#include <game_scene/chase_camera.hpp>
+#include <game_scene/decals.hpp>
+#include <game_scene/game_menu.hpp>
+#include <game_scene/particles.hpp>
 #include <game_scene/sky.hpp>
 #include <shooter/match.hpp>
 #include <shooter/soldier.hpp>
@@ -97,7 +102,8 @@ namespace shooter
         void pause_game();
         void resume_game();
         std::vector<std::string> menu_items() const;
-        neogfx::rect menu_item_rect(std::size_t aItem) const;                  // (client coordinates)
+        neogames::scene::menu current_menu() const;                            // (the menu shown: see neogames::scene::menu)
+        neogames::scene::menu_style menu_style() const;
         std::optional<std::size_t> menu_item_at(neogfx::point const& aPosition) const;
         void select_menu_item(std::size_t aItem);
         // a setting changed: to the next (or previous) physics engine, language, or keyboard layout (see the settings menu)
@@ -151,10 +157,7 @@ namespace shooter
         neogfx::scene_graph::index iViewRifle = neogfx::scene_graph::invalid_index;
         neogfx::scene_graph::index iViewArms = neogfx::scene_graph::invalid_index;
         neogfx::scene_graph::index iViewFlash = neogfx::scene_graph::invalid_index;
-        std::vector<neogfx::scene_graph::index> iLitFlashes;    // (the flashes lit: see scene_graph_canvas::add_point_light)
-        std::vector<neogfx::scene_graph::index> iBulletHoles;
-        std::size_t iNextBulletHole = 0u;
-        std::size_t iBulletHolesUsed = 0u;                      // (those not yet used are hidden)
+        neogames::scene::decals iBulletHoles;                   // (those not yet used are hidden)
         std::uint64_t iImpactsSeen = 0u;
         vec3 iEye;                                  // (the camera's, as last posed)
         scalar iViewKick = 0.0;                     // 0 .. 1: the rifle's recoil
@@ -173,16 +176,9 @@ namespace shooter
             shooter::ragdoll ragdoll;
             neogfx::scene_graph::i_node::trs_transform origin;
         };
-        struct spark
-        {
-            vec3 position;
-            vec3 velocity;
-            scalar ttl;
-            scalar life;
-        };
         std::vector<shooter::ragdoll_skeleton> iSkeletons;      // (by fighter: a cyborg's or a CT's)
         std::vector<std::optional<dead_body>> iDeadBodies;      // (by fighter)
-        std::vector<spark> iSparks;
+        neogames::scene::particles iSparks{ 400u };
         std::optional<neogfx::game::physics_world_3d> iPhysics;
         std::vector<neogfx::game::entity_id> iSoldierBodies;    // (by fighter: its capsule, while it's alive)
         neolib::sink iPhysicsSink;
@@ -208,8 +204,8 @@ namespace shooter
         bool iEscapeKey = false;
         screen iScreen = screen::MainMenu;
         bool iSettings = false;                                 // (the main or pause menu's settings shown in its place)
-        bool iAzerty = false;                                   // (the keyboard's layout: Z/Q/S/D to move, not W/A/S/D; see the settings)
         bool iFriendlyFire = false;                             // (see the settings, and match::set_friendly_fire)
+        std::unique_ptr<neogfx::settings> iGameSettings;        // (its settings, kept: see game_settings)
         std::size_t iMenuSelection = 0u;
         bool iUpKey = false;
         bool iDownKey = false;
@@ -230,9 +226,7 @@ namespace shooter
         // the demo's chase camera: who it follows (and for how much longer), where it is and what it looks at
         std::size_t iChaseTarget = 0u;
         scalar iChaseFor = 0.0;
-        vec3 iChaseEye;
-        vec3 iChaseLook;
-        bool iChaseCut = true;
+        neogames::scene::chase_camera iChase;
         bool iNoPointerLock = false;
         neolib::sink iMouseSink;
         neogfx::point iLastMouse;

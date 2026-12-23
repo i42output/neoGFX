@@ -172,6 +172,7 @@ set(NEOGFX_SOURCE_FILES
     src/game/engine_physics.cpp
     src/game/game_world.cpp
     src/game/physics_world.cpp
+    src/game/ragdoll.cpp
     src/game/rectangle.cpp
     src/game/renderable_entity_archetype.cpp
     src/game/scene_graph_canvas.cpp

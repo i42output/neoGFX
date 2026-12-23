@@ -29,10 +29,6 @@
         <target>语言：%1%</target>
     </text>
     <text>
-        <source>Keyboard: %1%</source>
-        <target>键盘：%1%</target>
-    </text>
-    <text>
         <source>SETTINGS</source>
         <target>设置</target>
     </text>

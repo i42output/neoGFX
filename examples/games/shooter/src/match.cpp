@@ -39,6 +39,9 @@ namespace shooter
         constexpr scalar AimSpeed = 2.6;            // moving while aiming down the sights
         constexpr scalar CrouchSpeed = 1.9;
         constexpr scalar CrouchRate = 5.0;          // per second (down or up in a fifth of a second)
+        // (how fighters walk: see neogames::scene::walker)
+        neogames::scene::walker_traits const Walking{ match::Radius, match::Height, match::CrouchHeight, StepHeight, Gravity, JumpSpeed,
+            GroundTraction, AirControl, CrouchRate };
         constexpr scalar SafeFallSpeed = 8.0;       // m/s on landing (a drop of about 3.3 m) before it hurts
         constexpr scalar FallDamage = 14.0;         // health per m/s over that
         constexpr scalar WeaponRange = 200.0;
@@ -315,17 +318,7 @@ namespace shooter
 
     void match::stance(fighter& aFighter, bool aCrouch, scalar aDelta)
     {
-        auto target = aCrouch ? 1.0 : 0.0;
-        // (standing up only where there's room overhead)
-        if (!aCrouch && aFighter.crouch > 0.0)
-        {
-            auto const& feet = aFighter.feet;
-            neogames::scene::box const standing{ vec3{ feet.x - Radius, feet.y + 0.05, feet.z - Radius },
-                vec3{ feet.x + Radius, feet.y + Height, feet.z + Radius }, {} };
-            if (!iLevel.clear(standing))
-                target = aFighter.crouch;
-        }
-        aFighter.crouch += std::clamp(target - aFighter.crouch, -CrouchRate * aDelta, CrouchRate * aDelta);
+        neogames::scene::crouch(iLevel, Walking, aFighter, aCrouch, aDelta);
     }
 
     void match::weapon(fighter& aFighter, bool aReload, scalar aDelta)
@@ -358,63 +351,21 @@ namespace shooter
 
     void match::move(fighter& aFighter, vec3 const& aWish, bool aJump, scalar aSpeed, scalar aDelta)
     {
-        auto& v = aFighter.velocity;
-        vec3 const target{ aWish.x * aSpeed, 0.0, aWish.z * aSpeed };
-        bool const wasGrounded = aFighter.grounded;
-        if (aFighter.grounded)
-        {
-            // (getting up to speed, and stopping, take a moment)
-            auto const traction = std::min(GroundTraction * aDelta, 1.0);
-            v.x += (target.x - v.x) * traction;
-            v.z += (target.z - v.z) * traction;
-            if (aJump)
-                v.y = JumpSpeed;
-        }
-        else
-        {
-            // (a little control in the air)
-            auto const control = std::min(AirControl * aDelta, 1.0);
-            v.x += (target.x - v.x) * control;
-            v.z += (target.z - v.z) * control;
-        }
-        v.y -= Gravity * aDelta;
-        auto const impact = -v.y;
-        bool grounded = false;
-        auto const from = aFighter.feet;
-        aFighter.feet = iLevel.move(aFighter.feet, v * aDelta, Radius, aFighter.height(), StepHeight, grounded);
-        aFighter.grounded = grounded;
+        auto const landed = neogames::scene::walk(iLevel, Walking, aFighter, aWish, aJump, aSpeed, aDelta);
         // (a hard landing hurts)
-        if (grounded && !wasGrounded && aFighter.alive() && !over() && impact > SafeFallSpeed)
+        if (landed && aFighter.alive() && !over() && *landed > SafeFallSpeed)
         {
             auto const index = static_cast<std::size_t>(&aFighter - iFighters.data());
-            aFighter.health -= static_cast<int>(std::round((impact - SafeFallSpeed) * FallDamage));
+            aFighter.health -= static_cast<int>(std::round((*landed - SafeFallSpeed) * FallDamage));
             if (iHasPlayer && index == 0u)
                 ++iPlayerHurt;
             if (aFighter.health <= 0)
                 killed(index, index);
         }
-        // (fighters don't overlap: pushed out of any living one it's in (its feet and head within the other's), through the level,
-        // which still blocks it)
+        // (fighters don't overlap: pushed out of any living one it's in (on top of each other: out to its right))
         for (auto const& other : iFighters)
-        {
-            if (&other == &aFighter || !other.alive() || std::abs(other.feet.y - aFighter.feet.y) >= Height)
-                continue;
-            vec3 apart{ aFighter.feet.x - other.feet.x, 0.0, aFighter.feet.z - other.feet.z };
-            auto const distance = apart.magnitude();
-            if (distance >= 2.0 * Radius)
-                continue;
-            // (on top of each other: out to its right)
-            if (distance < 1e-6)
-                apart = vec3{ std::cos(aFighter.yaw), 0.0, -std::sin(aFighter.yaw) };
-            else
-                apart = apart / distance;
-            bool pushedGrounded = false;
-            aFighter.feet = iLevel.move(aFighter.feet, apart * (2.0 * Radius - distance), Radius, aFighter.height(), StepHeight, pushedGrounded);
-        }
-        if (grounded && v.y < 0.0)
-            v.y = 0.0;
-        if (v.y > 0.0 && aFighter.feet.y - from.y < v.y * aDelta * 0.5)
-            v.y = 0.0; // (a ceiling)
+            if (&other != &aFighter && other.alive())
+                neogames::scene::push_apart(iLevel, Walking, aFighter, other, vec3{ std::cos(aFighter.yaw), 0.0, -std::sin(aFighter.yaw) });
         // (out of the level: back to a spawn point)
         if (aFighter.feet.y < iLevel.bounds().min.y - 20.0)
             spawn(aFighter);

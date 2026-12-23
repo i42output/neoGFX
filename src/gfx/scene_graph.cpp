@@ -1390,6 +1390,148 @@ namespace neogfx::scene_graph
         return q.normalized();
     }
 
+    vec4 scene_graph_3d::conjugate(vec4 const& aRotation)
+    {
+        return vec4{ -aRotation[0], -aRotation[1], -aRotation[2], aRotation[3] };
+    }
+
+    vec4 scene_graph_3d::normalized(vec4 const& aRotation)
+    {
+        auto const magnitude = std::sqrt(aRotation[0] * aRotation[0] + aRotation[1] * aRotation[1] + aRotation[2] * aRotation[2] + aRotation[3] * aRotation[3]);
+        return magnitude > 1e-12 ? aRotation / magnitude : vec4{ 0.0, 0.0, 0.0, 1.0 };
+    }
+
+    vec3 scene_graph_3d::rotate(vec4 const& aRotation, vec3 const& aVector)
+    {
+        vec3 const u{ aRotation[0], aRotation[1], aRotation[2] };
+        auto const t = u.cross(aVector) * 2.0;
+        return aVector + t * aRotation[3] + u.cross(t);
+    }
+
+    vec4 scene_graph_3d::from_axes(vec3 const& aX, vec3 const& aY, vec3 const& aZ)
+    {
+        // (r(row, column): the columns aX, aY and aZ)
+        vec3 const columns[3] = { aX, aY, aZ };
+        auto const r = [&](int aRow, int aColumn) { return columns[aColumn][aRow]; };
+        auto const trace = r(0, 0) + r(1, 1) + r(2, 2);
+        vec4 q;
+        if (trace > 0.0)
+        {
+            auto const s = std::sqrt(trace + 1.0) * 2.0;
+            q = vec4{ (r(2, 1) - r(1, 2)) / s, (r(0, 2) - r(2, 0)) / s, (r(1, 0) - r(0, 1)) / s, 0.25 * s };
+        }
+        else if (r(0, 0) > r(1, 1) && r(0, 0) > r(2, 2))
+        {
+            auto const s = std::sqrt(1.0 + r(0, 0) - r(1, 1) - r(2, 2)) * 2.0;
+            q = vec4{ 0.25 * s, (r(0, 1) + r(1, 0)) / s, (r(0, 2) + r(2, 0)) / s, (r(2, 1) - r(1, 2)) / s };
+        }
+        else if (r(1, 1) > r(2, 2))
+        {
+            auto const s = std::sqrt(1.0 + r(1, 1) - r(0, 0) - r(2, 2)) * 2.0;
+            q = vec4{ (r(0, 1) + r(1, 0)) / s, 0.25 * s, (r(1, 2) + r(2, 1)) / s, (r(0, 2) - r(2, 0)) / s };
+        }
+        else
+        {
+            auto const s = std::sqrt(1.0 + r(2, 2) - r(0, 0) - r(1, 1)) * 2.0;
+            q = vec4{ (r(0, 2) + r(2, 0)) / s, (r(1, 2) + r(2, 1)) / s, 0.25 * s, (r(1, 0) - r(0, 1)) / s };
+        }
+        return normalized(q);
+    }
+
+    vec4 scene_graph_3d::rotation_of(mat44 const& aTransformation)
+    {
+        auto const column = [&](int aColumn)
+        {
+            vec3 const c{ aTransformation[aColumn][0], aTransformation[aColumn][1], aTransformation[aColumn][2] };
+            auto const magnitude = c.magnitude();
+            return magnitude > 1e-12 ? c / magnitude : c;
+        };
+        return from_axes(column(0), column(1), column(2));
+    }
+
+    vec4 scene_graph_3d::nlerp(vec4 const& aFrom, vec4 const& aTo, scalar aT)
+    {
+        auto const to = (aFrom[0] * aTo[0] + aFrom[1] * aTo[1] + aFrom[2] * aTo[2] + aFrom[3] * aTo[3] < 0.0) ? -aTo : aTo;
+        return normalized(aFrom + (to - aFrom) * aT);
+    }
+
+    vec4 scene_graph_3d::slerp(vec4 const& aFrom, vec4 const& aTo, scalar aT)
+    {
+        auto to = aTo;
+        auto dot = aFrom[0] * to[0] + aFrom[1] * to[1] + aFrom[2] * to[2] + aFrom[3] * to[3];
+        if (dot < 0.0)
+        {
+            to = -to;
+            dot = -dot;
+        }
+        vec4 result;
+        if (dot > 0.9995)
+        {
+            for (std::uint32_t c = 0u; c < 4u; ++c)
+                result[c] = aFrom[c] + (to[c] - aFrom[c]) * aT;
+        }
+        else
+        {
+            auto const theta = std::acos(std::clamp(dot, -1.0, 1.0));
+            auto const sinTheta = std::sin(theta);
+            auto const a = std::sin((1.0 - aT) * theta) / sinTheta;
+            auto const b = std::sin(aT * theta) / sinTheta;
+            for (std::uint32_t c = 0u; c < 4u; ++c)
+                result[c] = aFrom[c] * a + to[c] * b;
+        }
+        auto const magnitude = result.magnitude();
+        return magnitude > 0.0 ? result / magnitude : vec4{ 0.0, 0.0, 0.0, 1.0 };
+    }
+
+    vec3 scene_graph_3d::euler_angles(vec4 const& aRotation)
+    {
+        // (r(row, column): the columns, the axes x, y and z turned)
+        auto const x = rotate(aRotation, vec3{ 1.0, 0.0, 0.0 });
+        auto const y = rotate(aRotation, vec3{ 0.0, 1.0, 0.0 });
+        auto const z = rotate(aRotation, vec3{ 0.0, 0.0, 1.0 });
+        auto const sy = std::clamp(-x.z, -1.0, 1.0);
+        auto const ay = std::asin(sy);
+        // (n.b. right up to gimbal lock: its terms all scaled by cos y, which atan2 doesn't mind)
+        if (std::abs(sy) < 1.0 - 1e-12)
+            return vec3{ std::atan2(y.z, z.z), ay, std::atan2(x.y, x.x) };
+        return vec3{ 0.0, ay, std::atan2(-y.x, y.y) };
+    }
+
+    vec4 scene_graph_3d::from_euler_angles(vec3 const& aAngles)
+    {
+        auto const m = rotation_matrix(aAngles);
+        // (column major: m[column][row])
+        return from_axes(vec3{ m[0][0], m[0][1], m[0][2] }, vec3{ m[1][0], m[1][1], m[1][2] }, vec3{ m[2][0], m[2][1], m[2][2] });
+    }
+
+    vec3 scene_graph_3d::two_bone(vec3 const& aRoot, vec3 const& aEnd, scalar aFirst, scalar aSecond, vec3 const& aPole)
+    {
+        auto const unit = [](vec3 const& v) { auto const m = v.magnitude(); return m > 1e-12 ? v / m : vec3{ 0.0, 1.0, 0.0 }; };
+        auto const toEnd = aEnd - aRoot;
+        auto const distance = std::clamp(toEnd.magnitude(), std::abs(aFirst - aSecond) + 1e-4, aFirst + aSecond - 1e-4);
+        auto const along = unit(toEnd);
+        auto const cosine = std::clamp((aFirst * aFirst + distance * distance - aSecond * aSecond) / (2.0 * aFirst * distance), -1.0, 1.0);
+        auto const bend = unit(aPole - along * aPole.dot(along));
+        return aRoot + along * (aFirst * cosine) + bend * (aFirst * std::sqrt(1.0 - cosine * cosine));
+    }
+
+    vec4 scene_graph_3d::align(vec3 const& aAxis, vec3 const& aNormal, vec3 const& aToAxis, vec3 const& aToNormal)
+    {
+        auto const unit = [](vec3 const& v) { auto const m = v.magnitude(); return m > 1e-12 ? v / m : vec3{ 0.0, 1.0, 0.0 }; };
+        auto const frame = [&](vec3 const& aX, vec3 const& aY)
+        {
+            auto const x = unit(aX);
+            auto const y = unit(aY - x * aY.dot(x));
+            return std::array<vec3, 3>{ x, y, x.cross(y) };
+        };
+        auto const from = frame(aAxis, aNormal);
+        auto const to = frame(aToAxis, aToNormal);
+        vec3 columns[3];
+        for (int c = 0; c < 3; ++c)
+            columns[c] = to[0] * from[0][c] + to[1] * from[1][c] + to[2] * from[2][c];
+        return from_axes(columns[0], columns[1], columns[2]);
+    }
+
     index scene_graph_3d::add_node(std::optional<std::string> const& aName, vec3 const& aTranslation, vec4 const& aRotation, vec3 const& aScale, index aParent, index aMesh)
     {
         return scene_graph_model::add_node(aName, i_node::trs_transform{ aTranslation, aRotation, aScale }, aParent, aMesh);
@@ -1798,34 +1940,22 @@ namespace neogfx::scene_graph
         }
     }
 
-    namespace
+    std::vector<vec3> mesh_positions(i_scene_graph const& aGraph, index aMesh)
     {
-        vec4 slerp(vec4 const& aFrom, vec4 aTo, scalar aT)
+        std::vector<vec3> result;
+        if (aMesh >= aGraph.mesh_count())
+            return result;
+        auto const& mesh = aGraph.mesh(aMesh);
+        for (std::uint32_t p = 0u; p < mesh.primitive_count(); ++p)
         {
-            auto dot = aFrom[0] * aTo[0] + aFrom[1] * aTo[1] + aFrom[2] * aTo[2] + aFrom[3] * aTo[3];
-            if (dot < 0.0)
-            {
-                aTo = -aTo;
-                dot = -dot;
-            }
-            vec4 result;
-            if (dot > 0.9995)
-            {
-                for (std::uint32_t c = 0u; c < 4u; ++c)
-                    result[c] = aFrom[c] + (aTo[c] - aFrom[c]) * aT;
-            }
-            else
-            {
-                auto const theta = std::acos(std::clamp(dot, -1.0, 1.0));
-                auto const sinTheta = std::sin(theta);
-                auto const a = std::sin((1.0 - aT) * theta) / sinTheta;
-                auto const b = std::sin(aT * theta) / sinTheta;
-                for (std::uint32_t c = 0u; c < 4u; ++c)
-                    result[c] = aFrom[c] * a + aTo[c] * b;
-            }
-            auto const magnitude = result.magnitude();
-            return magnitude > 0.0 ? result / magnitude : vec4{ 0.0, 0.0, 0.0, 1.0 };
+            if (!mesh.primitive(p).attributes().has_attribute(vertex_attribute::POSITION))
+                continue;
+            std::uint32_t components = 0u;
+            auto const positions = read_accessor(aGraph, mesh.primitive(p).attributes().attribute(vertex_attribute::POSITION), components);
+            for (std::size_t v = 0u; components >= 3u && v + 2u < positions.size(); v += components)
+                result.push_back(vec3{ positions[v], positions[v + 1u], positions[v + 2u] });
         }
+        return result;
     }
 
     animation_player::animation_player(i_scene_graph& aGraph, index aAnimation) :
@@ -1877,69 +2007,94 @@ namespace neogfx::scene_graph
         return iDuration;
     }
 
+    void animation_player::value_at(channel const& aChannel, scalar aTime, std::vector<scalar>& aValue)
+    {
+        auto const& c = aChannel;
+        auto& value = aValue;
+        auto const n = c.components;
+        auto const cubic = (c.interpolation == animation_interpolation::CubicSpline);
+        auto const stride = (cubic ? 3u : 1u) * n;
+        // the value (not tangent) of keyframe k
+        auto key_value = [&](std::size_t k, std::uint32_t i) { return c.values[k * stride + (cubic ? n : 0u) + i]; };
+        value.assign(n, 0.0);
+        auto const& times = c.times;
+        if (aTime <= times.front() || times.size() == 1u)
+        {
+            for (std::uint32_t i = 0u; i < n; ++i)
+                value[i] = key_value(0u, i);
+        }
+        else if (aTime >= times.back())
+        {
+            for (std::uint32_t i = 0u; i < n; ++i)
+                value[i] = key_value(times.size() - 1u, i);
+        }
+        else
+        {
+            auto const next = static_cast<std::size_t>(std::upper_bound(times.begin(), times.end(), aTime) - times.begin());
+            auto const k = next - 1u;
+            auto const td = times[next] - times[k];
+            auto const s = td > 0.0 ? (aTime - times[k]) / td : 0.0;
+            switch (c.interpolation)
+            {
+            case animation_interpolation::Step:
+                for (std::uint32_t i = 0u; i < n; ++i)
+                    value[i] = key_value(k, i);
+                break;
+            case animation_interpolation::CubicSpline:
+                {
+                    auto const s2 = s * s;
+                    auto const s3 = s2 * s;
+                    for (std::uint32_t i = 0u; i < n; ++i)
+                    {
+                        auto const outTangent = c.values[k * stride + 2u * n + i];
+                        auto const inTangent = c.values[next * stride + i];
+                        value[i] = (2.0 * s3 - 3.0 * s2 + 1.0) * key_value(k, i) + (s3 - 2.0 * s2 + s) * td * outTangent +
+                            (-2.0 * s3 + 3.0 * s2) * key_value(next, i) + (s3 - s2) * td * inTangent;
+                    }
+                }
+                break;
+            case animation_interpolation::Linear:
+            default:
+                if (c.path == animation_path::Rotation && n == 4u)
+                {
+                    auto const q = scene_graph_3d::slerp(
+                        vec4{ key_value(k, 0u), key_value(k, 1u), key_value(k, 2u), key_value(k, 3u) },
+                        vec4{ key_value(next, 0u), key_value(next, 1u), key_value(next, 2u), key_value(next, 3u) }, s);
+                    for (std::uint32_t i = 0u; i < 4u; ++i)
+                        value[i] = q[i];
+                }
+                else
+                    for (std::uint32_t i = 0u; i < n; ++i)
+                        value[i] = key_value(k, i) + (key_value(next, i) - key_value(k, i)) * s;
+                break;
+            }
+        }
+    }
+
+    void animation_player::sample(scalar aTime, std::vector<sampled_channel>& aResult) const
+    {
+        aResult.resize(iChannels.size());
+        for (std::size_t c = 0u; c < iChannels.size(); ++c)
+        {
+            aResult[c].node = iChannels[c].node;
+            aResult[c].path = iChannels[c].path;
+            value_at(iChannels[c], aTime, aResult[c].value);
+            if (aResult[c].path == animation_path::Rotation && aResult[c].value.size() == 4u)
+            {
+                auto const q = scene_graph_3d::normalized(vec4{ aResult[c].value[0], aResult[c].value[1], aResult[c].value[2], aResult[c].value[3] });
+                for (std::uint32_t i = 0u; i < 4u; ++i)
+                    aResult[c].value[i] = q[i];
+            }
+        }
+    }
+
     void animation_player::apply(scalar aTime)
     {
         thread_local std::vector<scalar> value;
         for (auto const& c : iChannels)
         {
+            value_at(c, aTime, value);
             auto const n = c.components;
-            auto const cubic = (c.interpolation == animation_interpolation::CubicSpline);
-            auto const stride = (cubic ? 3u : 1u) * n;
-            // the value (not tangent) of keyframe k
-            auto key_value = [&](std::size_t k, std::uint32_t i) { return c.values[k * stride + (cubic ? n : 0u) + i]; };
-            value.assign(n, 0.0);
-            auto const& times = c.times;
-            if (aTime <= times.front() || times.size() == 1u)
-            {
-                for (std::uint32_t i = 0u; i < n; ++i)
-                    value[i] = key_value(0u, i);
-            }
-            else if (aTime >= times.back())
-            {
-                for (std::uint32_t i = 0u; i < n; ++i)
-                    value[i] = key_value(times.size() - 1u, i);
-            }
-            else
-            {
-                auto const next = static_cast<std::size_t>(std::upper_bound(times.begin(), times.end(), aTime) - times.begin());
-                auto const k = next - 1u;
-                auto const td = times[next] - times[k];
-                auto const s = td > 0.0 ? (aTime - times[k]) / td : 0.0;
-                switch (c.interpolation)
-                {
-                case animation_interpolation::Step:
-                    for (std::uint32_t i = 0u; i < n; ++i)
-                        value[i] = key_value(k, i);
-                    break;
-                case animation_interpolation::CubicSpline:
-                    {
-                        auto const s2 = s * s;
-                        auto const s3 = s2 * s;
-                        for (std::uint32_t i = 0u; i < n; ++i)
-                        {
-                            auto const outTangent = c.values[k * stride + 2u * n + i];
-                            auto const inTangent = c.values[next * stride + i];
-                            value[i] = (2.0 * s3 - 3.0 * s2 + 1.0) * key_value(k, i) + (s3 - 2.0 * s2 + s) * td * outTangent +
-                                (-2.0 * s3 + 3.0 * s2) * key_value(next, i) + (s3 - s2) * td * inTangent;
-                        }
-                    }
-                    break;
-                case animation_interpolation::Linear:
-                default:
-                    if (c.path == animation_path::Rotation && n == 4u)
-                    {
-                        auto const q = slerp(
-                            vec4{ key_value(k, 0u), key_value(k, 1u), key_value(k, 2u), key_value(k, 3u) },
-                            vec4{ key_value(next, 0u), key_value(next, 1u), key_value(next, 2u), key_value(next, 3u) }, s);
-                        for (std::uint32_t i = 0u; i < 4u; ++i)
-                            value[i] = q[i];
-                    }
-                    else
-                        for (std::uint32_t i = 0u; i < n; ++i)
-                            value[i] = key_value(k, i) + (key_value(next, i) - key_value(k, i)) * s;
-                    break;
-                }
-            }
             auto& node = iGraph.node(c.node);
             auto trs = (node.transform_flavour() == i_node::local_transform_flavour::TRS ? node.trs() : i_node::trs_transform{});
             switch (c.path)

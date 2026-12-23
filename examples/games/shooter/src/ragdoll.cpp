@@ -26,6 +26,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/game/rigid_body.hpp>
 #include <neogfx/game/box_collider.hpp>
 #include <neogfx/game/joint.hpp>
+#include <neogfx/game/ragdoll.hpp>
 
 namespace shooter
 {
@@ -33,100 +34,9 @@ namespace shooter
     {
         namespace game = neogfx::game;
 
-        // (quaternions: x, y, z, w)
-        vec4 times(vec4 const& a, vec4 const& b)
-        {
-            return vec4{
-                a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
-                a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
-                a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
-                a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2] };
-        }
-        vec4 conjugate(vec4 const& q) { return vec4{ -q[0], -q[1], -q[2], q[3] }; }
-        vec4 unit_q(vec4 const& q)
-        {
-            auto const l = std::sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]);
-            return l > 0.0 ? q / l : vec4{ 0.0, 0.0, 0.0, 1.0 };
-        }
-        vec3 rotate(vec4 const& q, vec3 const& v)
-        {
-            vec3 const u{ q[0], q[1], q[2] };
-            auto const t = u.cross(v) * 2.0;
-            return v + t * q[3] + u.cross(t);
-        }
-        vec4 axis_angle(vec3 const& aAxis, scalar aAngle)
-        {
-            auto const a = aAxis.magnitude() > 1e-12 ? aAxis / aAxis.magnitude() : vec3{ 1.0, 0.0, 0.0 };
-            auto const s = std::sin(aAngle / 2.0);
-            return vec4{ a.x * s, a.y * s, a.z * s, std::cos(aAngle / 2.0) };
-        }
+        // (quaternions (x, y, z, w): see neogfx::scene_graph::scene_graph_3d)
+        using sg3d = neogfx::scene_graph::scene_graph_3d;
         vec3 unit(vec3 const& v) { return v.magnitude() > 1e-12 ? v / v.magnitude() : vec3{}; }
-
-        // the rotation whose columns (the axes it turns x, y and z to) these are
-        vec4 from_columns(vec3 const& x, vec3 const& y, vec3 const& z)
-        {
-            auto const trace = x.x + y.y + z.z;
-            vec4 q;
-            if (trace > 0.0)
-            {
-                auto const s = std::sqrt(trace + 1.0) * 2.0;
-                q = vec4{ (y.z - z.y) / s, (z.x - x.z) / s, (x.y - y.x) / s, 0.25 * s };
-            }
-            else if (x.x > y.y && x.x > z.z)
-            {
-                auto const s = std::sqrt(1.0 + x.x - y.y - z.z) * 2.0;
-                q = vec4{ 0.25 * s, (y.x + x.y) / s, (z.x + x.z) / s, (y.z - z.y) / s };
-            }
-            else if (y.y > z.z)
-            {
-                auto const s = std::sqrt(1.0 + y.y - x.x - z.z) * 2.0;
-                q = vec4{ (y.x + x.y) / s, 0.25 * s, (z.y + y.z) / s, (z.x - x.z) / s };
-            }
-            else
-            {
-                auto const s = std::sqrt(1.0 + z.z - x.x - y.y) * 2.0;
-                q = vec4{ (z.x + x.z) / s, (z.y + y.z) / s, 0.25 * s, (x.y - y.x) / s };
-            }
-            return unit_q(q);
-        }
-
-        // a rigid body's angles (see neogfx::rotation_matrix: about z, then y, then x) from a rotation, and back
-        neogfx::vec3f euler_of(vec4 const& q)
-        {
-            auto const x = rotate(q, vec3{ 1.0, 0.0, 0.0 });
-            auto const y = rotate(q, vec3{ 0.0, 1.0, 0.0 });
-            auto const z = rotate(q, vec3{ 0.0, 0.0, 1.0 });
-            // (r(row, column): the columns x, y and z)
-            auto const sy = std::clamp(-x.z, -1.0, 1.0);
-            auto const ay = std::asin(sy);
-            if (std::abs(sy) < 1.0 - 1e-12)
-                return vec3{ std::atan2(y.z, z.z), ay, std::atan2(x.y, x.x) }.as<float>();
-            return vec3{ 0.0, ay, std::atan2(-y.x, y.y) }.as<float>();
-        }
-        vec4 rotation_of_euler(neogfx::vec3f const& aAngles)
-        {
-            auto const m = neogfx::rotation_matrix(aAngles).as<scalar>();
-            // (column major: m[column][row])
-            return from_columns(vec3{ m[0][0], m[0][1], m[0][2] }, vec3{ m[1][0], m[1][1], m[1][2] }, vec3{ m[2][0], m[2][1], m[2][2] });
-        }
-
-        // a (column major) transformation's translation and rotation (its scale, if any, taken out)
-        bone_pose decompose(neogfx::mat44 const& m)
-        {
-            auto const column = [&](int c) { return unit(vec3{ m[c][0], m[c][1], m[c][2] }); };
-            return bone_pose{ vec3{ m[3][0], m[3][1], m[3][2] }, from_columns(column(0), column(1), column(2)) };
-        }
-
-        // a joint's frame (in a soldier's space, in its bind pose): its z the way the bone it joins on points, its x across that,
-        // as near the way the soldier faces (-z) as it can be
-        vec4 frame(vec3 const& aZ, vec3 const& aX)
-        {
-            auto const z = unit(aZ);
-            auto x = unit(aX - z * aX.dot(z));
-            if (x.magnitude() < 0.5)
-                x = unit(vec3{ 1.0, 0.0, 0.0 } - z * z.x);
-            return from_columns(x, z.cross(x), z);
-        }
 
         // how each bone joins its parent: a ball joint (its swing, its cone tilted forwards; its twist) or a hinge (bending one way)
         enum class muscle_group { None, Spine, Neck, Shoulder, Elbow, Hip, Knee, Ankle };
@@ -196,22 +106,10 @@ namespace shooter
             auto& r = aRagdoll.random;
             auto const angle = (0.15 + 0.3 * chance(r)) * (legs(spec(aBone).group) ? 0.4 : 1.0);
             if (spec(aBone).type == game::joint_type::Hinge)
-                return unit_q(times(aRagdoll.stance[aBone], axis_angle(vec3{ 0.0, 0.0, 1.0 }, (chance(r) < 0.5 ? -angle : angle))));
+                return sg3d::normalized(sg3d::multiply(aRagdoll.physics.stance[aBone], sg3d::axis_angle(vec3{ 0.0, 0.0, 1.0 }, (chance(r) < 0.5 ? -angle : angle))));
             vec3 const axis{ chance(r) - 0.5, chance(r) - 0.5, chance(r) - 0.5 };
-            return unit_q(times(aRagdoll.stance[aBone], axis_angle(axis, angle)));
+            return sg3d::normalized(sg3d::multiply(aRagdoll.physics.stance[aBone], sg3d::axis_angle(axis, angle)));
         }
-    }
-
-    game::entity_archetype const& ragdoll_body_archetype()
-    {
-        static game::entity_archetype const sArchetype{ "Shooter Ragdoll Bone", { game::rigid_body::meta::id(), game::box_collider_3d::meta::id() } };
-        return sArchetype;
-    }
-
-    game::entity_archetype const& ragdoll_joint_archetype()
-    {
-        static game::entity_archetype const sArchetype{ "Shooter Ragdoll Joint", { game::joint_3d::meta::id() } };
-        return sArchetype;
     }
 
     ragdoll make_ragdoll(game::i_ecs& aPhysics, ragdoll_skeleton const& aSkeleton, std::vector<std::optional<neogfx::mat44>> const& aWorld,
@@ -229,20 +127,16 @@ namespace shooter
         else
             result.how = roll < 0.3 ? death::Seize : roll < 0.6 ? death::Buckle : roll < 0.75 ? death::Spasm : death::PowerDown;
         result.spasm = 0.7 + 0.5 * chance(r);
-        // its bones as they are: where their nodes are (and how they're turned), as bodies
-        std::array<bone_pose, BoneCount> now;
-        for (std::size_t b = 0u; b < BoneCount; ++b)
-        {
-            auto const node = aSkeleton.bones[b].node;
-            now[b] = node < aWorld.size() && aWorld[node] ? decompose(*aWorld[node]) : bone_pose{ vec3{}, vec4{ 0.0, 0.0, 0.0, 1.0 } };
-        }
-        // (the push: at its head, or its chest (and shoulders), less at its hips; a cyborg, heavier, pushed less; one that seizes
-        // topples, stiff, the way it was pushed (or forwards); one whose knees fail pitches forwards)
-        auto const facing = rotate(now[Pelvis].rotation, rotate(conjugate(aSkeleton.bones[Pelvis].bindRotation), vec3{ 0.0, 0.0, -1.0 }));
+        // (the way it faced as it died: its pelvis's)
+        auto const& pelvis = aSkeleton.bones[Pelvis];
+        auto const pelvisNow = pelvis.node < aWorld.size() && aWorld[pelvis.node] ? sg3d::rotation_of(*aWorld[pelvis.node]) : vec4{ 0.0, 0.0, 0.0, 1.0 };
+        auto const facing = sg3d::rotate(pelvisNow, sg3d::rotate(sg3d::conjugate(pelvis.bindRotation), vec3{ 0.0, 0.0, -1.0 }));
         auto const forwards = unit(vec3{ facing.x, 0.0, facing.z });
         result.forwards = forwards;
-        // (a cyborg whose knees fail barely rocked by the round (it pitches forwards, as its back gives: see animate_ragdoll); one
-        // whose power fails sinking where it stands)
+        // (the push: at its head, or its chest (and shoulders), less at its hips; a cyborg, heavier, pushed less; one that seizes
+        // topples, stiff, the way it was pushed (or forwards); one whose knees fail pitches forwards; a cyborg whose knees fail
+        // barely rocked by the round (it pitches forwards, as its back gives: see animate_ragdoll); one whose power fails sinking
+        // where it stands)
         auto push = aPush * (!aSkeleton.metal ? 1.0 : result.how == death::Buckle ? 0.15 : result.how == death::PowerDown ? 0.3 : 0.6);
         if (result.how == death::Seize)
             push = push + (push.magnitude() > 0.1 ? unit(vec3{ push.x, 0.0, push.z }) : forwards) * 0.9;
@@ -258,89 +152,60 @@ namespace shooter
             default: return 0.0;
             }
         };
+        // its bones (a cyborg's heavier) and how each joins its parent: a ball (its cone and twist), or a hinge (about the way it
+        // bends (as in the bind pose, if it's bent there: elbows), bending positively; an elbow forwards, a knee backwards, a
+        // foot's toes up)
+        vec3 const forward{ 0.0, 0.0, -1.0 };
+        vec3 const up{ 0.0, 1.0, 0.0 };
+        std::array<game::ragdoll_bone, BoneCount> bones;
+        std::array<vec3, BoneCount> velocities;
         for (std::size_t b = 0u; b < BoneCount; ++b)
         {
             auto const& bone = aSkeleton.bones[b];
-            game::rigid_body body{ now[b].position.as<float>(), static_cast<float>(bone.mass * (aSkeleton.metal ? 1.6 : 1.0)) };
-            body.angle = euler_of(now[b].rotation);
-            body.velocity = (aVelocity + push * pushed(b) + vec3{ chance(r) - 0.5, chance(r) - 0.5, chance(r) - 0.5 } * 0.2).as<float>();
-            game::box_collider_3d collider{ aMask };
-            collider.hull.push_back(rotate(conjugate(bone.bindRotation), bone.bindFrom - bone.bindStart).as<float>());
-            collider.hull.push_back(rotate(conjugate(bone.bindRotation), bone.bindTo - bone.bindStart).as<float>());
-            collider.shape = game::collider_shape::Hull;
-            collider.radius = static_cast<float>(bone.radius);
-            result.bodies[b] = aPhysics.create_entity(ragdoll_body_archetype(), body, collider);
-        }
-        // its joints: their frames as its bind pose has them, holding it as it died (its stance)
-        vec3 const forward{ 0.0, 0.0, -1.0 };
-        vec3 const up{ 0.0, 1.0, 0.0 };
-        result.joints.fill(game::null_entity);
-        for (std::size_t b = 1u; b < BoneCount; ++b)
-        {
             auto const& s = spec(static_cast<ragdoll_bone>(b));
-            auto const& child = aSkeleton.bones[b];
-            auto const& parent = aSkeleton.bones[s.parent];
-            auto const aim = child.bindAim;
-            game::joint_3d joint;
-            joint.first = result.bodies[s.parent];
-            joint.second = result.bodies[b];
-            joint.type = s.type;
-            vec4 parentFrame;
-            vec4 childFrame;
-            if (s.type == game::joint_type::Ball)
+            auto& to = bones[b];
+            to.parent = b == Pelvis ? std::nullopt : std::optional<std::size_t>{ s.parent };
+            to.node = bone.node;
+            to.bindStart = bone.bindStart;
+            to.bindRotation = bone.bindRotation;
+            to.bindFrom = bone.bindFrom;
+            to.bindTo = bone.bindTo;
+            to.bindAim = bone.bindAim;
+            to.radius = bone.radius;
+            to.mass = bone.mass * (aSkeleton.metal ? 1.6 : 1.0);
+            to.joint = s.type;
+            to.swing = s.swing;
+            to.twist = s.twist;
+            to.tilt = s.tilt;
+            if (b != Pelvis && s.type == game::joint_type::Hinge)
             {
-                auto const across = aim.cross(forward).magnitude() > 0.2 ? aim.cross(forward) : aim.cross(up);
-                childFrame = frame(aim, across);
-                // (its cone tilted forwards: turned about its x, its z towards the front)
-                parentFrame = unit_q(times(axis_angle(rotate(childFrame, vec3{ 1.0, 0.0, 0.0 }), s.tilt), childFrame));
-                joint.swing = static_cast<float>(s.swing);
-                joint.lowerTwist = static_cast<float>(-s.twist);
-                joint.upperTwist = static_cast<float>(s.twist);
-            }
-            else
-            {
-                // (a hinge: about the way it bends (as in the bind pose, if it's bent there: elbows), bending positively; an elbow
-                // forwards, a knee backwards, a foot's toes up)
+                auto const& parent = aSkeleton.bones[s.parent];
+                auto const aim = bone.bindAim;
                 auto const bent = parent.bindAim.cross(aim);
-                vec3 axis;
                 scalar bend = 0.0;
                 if (s.group == muscle_group::Ankle)
-                    axis = aim.cross(up);
+                    to.hingeAxis = aim.cross(up);
                 else if (bent.magnitude() > 0.2 * parent.bindAim.magnitude() * aim.magnitude())
                 {
-                    axis = bent;
+                    to.hingeAxis = bent;
                     bend = std::acos(std::clamp(unit(parent.bindAim).dot(unit(aim)), -1.0, 1.0));
                 }
                 else
-                    axis = s.group == muscle_group::Knee ? forward.cross(aim) : aim.cross(forward);
-                if (axis.magnitude() < 1e-6)
-                    axis = vec3{ 1.0, 0.0, 0.0 };
-                childFrame = parentFrame = frame(axis, aim);
-                if (s.group == muscle_group::Ankle)
-                {
-                    joint.lowerTwist = -0.7f;
-                    joint.upperTwist = 0.45f;
-                }
-                else
-                {
-                    joint.lowerTwist = static_cast<float>(-bend - 0.05);
-                    joint.upperTwist = static_cast<float>(2.5 - bend);
-                }
+                    to.hingeAxis = s.group == muscle_group::Knee ? forward.cross(aim) : aim.cross(forward);
+                to.lowerBend = s.group == muscle_group::Ankle ? -0.7 : -bend - 0.05;
+                to.upperBend = s.group == muscle_group::Ankle ? 0.45 : 2.5 - bend;
             }
-            joint.firstPoint = rotate(conjugate(parent.bindRotation), child.bindStart - parent.bindStart).as<float>();
-            joint.firstAxes = unit_q(times(conjugate(parent.bindRotation), parentFrame)).as<float>();
-            joint.secondPoint = neogfx::vec3f{};
-            joint.secondAxes = unit_q(times(conjugate(child.bindRotation), childFrame)).as<float>();
-            // (its stance: the second frame's rotation from the first, as it died)
-            auto const first = times(now[s.parent].rotation, joint.firstAxes.as<scalar>());
-            auto const second = times(now[b].rotation, joint.secondAxes.as<scalar>());
-            result.stance[b] = unit_q(times(conjugate(first), second));
-            if (s.type == game::joint_type::Hinge)
-                result.stance[b] = unit_q(vec4{ 0.0, 0.0, result.stance[b][2], result.stance[b][3] });
-            result.twitch[b] = result.stance[b];
+            velocities[b] = aVelocity + push * pushed(b) + vec3{ chance(r) - 0.5, chance(r) - 0.5, chance(r) - 0.5 } * 0.2;
+        }
+        result.physics = game::make_ragdoll(aPhysics, bones, aWorld, velocities, aMask);
+        // its muscles: holding it as it died (its stance); how soon each gives out (a human's legs first, at random (one before
+        // the other), then its arms, its neck and its back; a cyborg's power failing part by part: its arms first (they drop), then,
+        // as it sinks, its neck, its back and its legs)
+        for (std::size_t b = 1u; b < BoneCount; ++b)
+        {
+            auto const& s = spec(static_cast<ragdoll_bone>(b));
+            result.twitch[b] = result.physics.stance[b];
             result.twitchIn[b] = 0.0;
-            // (how soon its muscle gives out: a human's legs first, at random (one before the other), then its arms, its neck and
-            // its back)
             switch (s.group)
             {
             case muscle_group::Knee: result.giveOut[b] = 0.06 + 0.06 * chance(r); break;
@@ -352,12 +217,9 @@ namespace shooter
             case muscle_group::Spine: result.giveOut[b] = 0.25 + 0.15 * chance(r); break;
             default: result.giveOut[b] = 0.2; break;
             }
-            // (a cyborg's power fails part by part: its arms first (they drop), then, as it sinks, its neck, its back and its legs)
             if (result.how == death::PowerDown)
                 result.giveOut[b] = (s.group == muscle_group::Shoulder || s.group == muscle_group::Elbow ? 0.2 : s.group == muscle_group::Neck ? 0.6 :
                     s.group == muscle_group::Spine ? 0.75 : 0.7) + 0.1 * chance(r);
-            joint.target = result.stance[b].as<float>();
-            result.joints[b] = aPhysics.create_entity(ragdoll_joint_archetype(), joint);
         }
         std::vector<spark_burst> none;
         animate_ragdoll(aPhysics, result, aSkeleton.metal, 0.0, none);
@@ -373,7 +235,7 @@ namespace shooter
         auto& r = aRagdoll.random;
         auto& rigidBodies = aPhysics.component<game::rigid_body>();
         auto& joints = aPhysics.component<game::joint_3d>();
-        auto const at = [&](ragdoll_bone aBone) { return rigidBodies.entity_record_no_lock(aRagdoll.bodies[aBone]).position.as<scalar>(); };
+        auto const at = [&](ragdoll_bone aBone) { return rigidBodies.entity_record_no_lock(aRagdoll.physics.bodies[aBone]).position.as<scalar>(); };
         auto const sparks = [&](ragdoll_bone aBone, int aCount) { if (aMetal) aSparks.push_back(spark_burst{ at(aBone), aCount }); };
         // a cyborg's sparks, as its machinery fails
         switch (aRagdoll.how)
@@ -401,7 +263,7 @@ namespace shooter
                 // (its weight thrown forwards as its back gives)
                 for (auto bone : { Torso, Skull, UpperArmLeft, UpperArmRight })
                 {
-                    auto& body = rigidBodies.entity_record_no_lock(aRagdoll.bodies[bone]);
+                    auto& body = rigidBodies.entity_record_no_lock(aRagdoll.physics.bodies[bone]);
                     body.velocity = body.velocity + (aRagdoll.forwards * (bone == Torso ? 1.4 : 1.8) + vec3{ 0.0, 0.3, 0.0 }).as<float>();
                 }
             }
@@ -431,7 +293,7 @@ namespace shooter
             scalar hertz = 0.0;
             scalar damping = 1.0;
             scalar friction = 0.0;
-            vec4 target = aRagdoll.stance[b];
+            vec4 target = aRagdoll.physics.stance[b];
             switch (aRagdoll.how)
             {
             case death::Crumple:
@@ -493,14 +355,14 @@ namespace shooter
                     auto const bend = group == muscle_group::Knee ? 1.3 : group == muscle_group::Hip ? 1.0 : group == muscle_group::Ankle ? 0.45 :
                         group == muscle_group::Spine ? 0.45 : group == muscle_group::Neck ? 0.6 : 0.0;
                     auto const axis = spec(bone).type == game::joint_type::Hinge ? vec3{ 0.0, 0.0, 1.0 } : vec3{ 1.0, 0.0, 0.0 };
-                    target = unit_q(times(axis_angle(axis, bend * slump), aRagdoll.stance[b]));
+                    target = sg3d::normalized(sg3d::multiply(sg3d::axis_angle(axis, bend * slump), aRagdoll.physics.stance[b]));
                     auto const remaining = std::clamp(1.0 - (t - aRagdoll.giveOut[b]) / 0.5, 0.0, 1.0);
                     hertz = remaining > 0.03 ? 10.0 * remaining : 0.0;
                     friction = servo * (0.3 + 0.7 * remaining);
                 }
                 break;
             }
-            auto& joint = joints.entity_record_no_lock(aRagdoll.joints[b]);
+            auto& joint = joints.entity_record_no_lock(aRagdoll.physics.joints[b]);
             joint.hertz = static_cast<float>(hertz);
             joint.dampingRatio = static_cast<float>(damping);
             joint.friction = static_cast<float>(friction);
@@ -511,22 +373,8 @@ namespace shooter
     std::array<bone_pose, BoneCount> ragdoll_bones(game::i_ecs& aPhysics, ragdoll const& aRagdoll)
     {
         std::array<bone_pose, BoneCount> result;
-        auto& rigidBodies = aPhysics.component<game::rigid_body>();
-        for (std::size_t b = 0u; b < BoneCount; ++b)
-        {
-            auto const& body = rigidBodies.entity_record_no_lock(aRagdoll.bodies[b]);
-            result[b] = bone_pose{ body.position.as<scalar>(), rotation_of_euler(body.angle) };
-        }
+        auto const bones = game::ragdoll_bones(aPhysics, aRagdoll.physics);
+        std::copy_n(bones.begin(), std::min<std::size_t>(bones.size(), BoneCount), result.begin());
         return result;
-    }
-
-    void destroy_ragdoll(game::i_ecs& aPhysics, ragdoll const& aRagdoll)
-    {
-        for (auto joint : aRagdoll.joints)
-            if (joint != game::null_entity)
-                aPhysics.destroy_entity(joint);
-        for (auto body : aRagdoll.bodies)
-            if (body != game::null_entity)
-                aPhysics.destroy_entity(body);
     }
 }

@@ -798,6 +798,26 @@ namespace neogfx
             static vec4 multiply(vec4 const& aLhs, vec4 const& aRhs);
             // rotation of a node at aEye so that its -z axis points at aTarget
             static vec4 look_at(vec3 const& aEye, vec3 const& aTarget, vec3 const& aUp = vec3{ 0.0, 1.0, 0.0 });
+            // quaternions (x, y, z, w): a rotation's inverse; one made unit length again (as rotations are composed, rounding errors
+            // build up; none: no rotation); a vector turned by one; the rotation whose columns (the axes it turns x, y and z to) these
+            // are; the rotation of a (column major) transformation (its scale, if any, taken out); part way from one rotation to
+            // another, the short way (normalized linear, and spherical linear, interpolation)
+            static vec4 conjugate(vec4 const& aRotation);
+            static vec4 normalized(vec4 const& aRotation);
+            static vec3 rotate(vec4 const& aRotation, vec3 const& aVector);
+            static vec4 from_axes(vec3 const& aX, vec3 const& aY, vec3 const& aZ);
+            static vec4 rotation_of(mat44 const& aTransformation);
+            static vec4 nlerp(vec4 const& aFrom, vec4 const& aTo, scalar aT);
+            static vec4 slerp(vec4 const& aFrom, vec4 const& aTo, scalar aT);
+            // a rotation as a rigid body's angles (see rotation_matrix: about z, then y, then x; at gimbal lock, x taken as 0), and
+            // back
+            static vec3 euler_angles(vec4 const& aRotation);
+            static vec4 from_euler_angles(vec3 const& aAngles);
+            // two bone inverse kinematics: where a limb's middle joint is, its root at aRoot reaching for aEnd (its bones aFirst and
+            // aSecond long; as near as they reach), bending towards aPole (a direction); and the rotation that turns a frame (an axis,
+            // and a normal across it) to another (e.g. a bone turned to point along its limb, bending as it bends in its bind pose)
+            static vec3 two_bone(vec3 const& aRoot, vec3 const& aEnd, scalar aFirst, scalar aSecond, vec3 const& aPole);
+            static vec4 align(vec3 const& aAxis, vec3 const& aNormal, vec3 const& aToAxis, vec3 const& aToNormal);
         public:
             using scene_graph_model::add_node;
             index add_node(std::optional<std::string> const& aName, vec3 const& aTranslation, vec4 const& aRotation = vec4{ 0.0, 0.0, 0.0, 1.0 }, vec3 const& aScale = vec3{ 1.0, 1.0, 1.0 }, index aParent = invalid_index, index aMesh = invalid_index);
@@ -818,6 +838,8 @@ namespace neogfx
         // n.b. texture coordinates are converted from glTF's convention (v down, origin top left) to neoGFX's (v up);
         // aTexCoord selects the TEXCOORD_n set (0 or 1)
         bool to_ecs_mesh(i_scene_graph const& aGraph, i_mesh_primitive const& aPrimitive, game::mesh& aResult, std::uint32_t aTexCoord = 0u);
+        // a mesh's vertices' positions (all its primitives', in its own space)
+        std::vector<vec3> mesh_positions(i_scene_graph const& aGraph, index aMesh);
         // the encoded image file (e.g. PNG) of an image from its buffer view, data URI or file URI (relative to the base directory)
         bool image_data(i_scene_graph const& aGraph, index aImage, std::vector<std::byte>& aResult);
         std::vector<std::byte> decode_base64(std::string_view aText);
@@ -838,6 +860,16 @@ namespace neogfx
             scalar duration() const;
             // apply the animation at aTime (seconds; clamped to the keyframes)
             void apply(scalar aTime);
+            // its channels' values at aTime (as apply's), without applying them (e.g. to blend animations, or to apply them to only
+            // some of their nodes): each channel's target node, what it animates and its value (a translation's or a scale's three
+            // components, a rotation's four (a unit quaternion: x, y, z, w), or a weight for each morph target)
+            struct sampled_channel
+            {
+                index node;
+                animation_path path;
+                std::vector<scalar> value;
+            };
+            void sample(scalar aTime, std::vector<sampled_channel>& aResult) const;
         private:
             struct channel
             {
@@ -848,6 +880,7 @@ namespace neogfx
                 std::vector<scalar> values;
                 std::uint32_t components;
             };
+            static void value_at(channel const& aChannel, scalar aTime, std::vector<scalar>& aValue);
         private:
             i_scene_graph& iGraph;
             index iAnimation;

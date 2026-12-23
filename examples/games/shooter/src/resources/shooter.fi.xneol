@@ -29,10 +29,6 @@
         <target>Kieli: %1%</target>
     </text>
     <text>
-        <source>Keyboard: %1%</source>
-        <target>Näppäimistö: %1%</target>
-    </text>
-    <text>
         <source>SETTINGS</source>
         <target>ASETUKSET</target>
     </text>

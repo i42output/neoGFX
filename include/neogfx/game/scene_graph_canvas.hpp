@@ -105,7 +105,8 @@ namespace neogfx::game
         // nodes added to the graph (appended: its nodes before them unchanged; aRevision: its revision before): their entities 
         // made (and the colliders again), not all of them; if the graph was not built as of aRevision, all made as usual
         void nodes_added(std::uint64_t aRevision);
-        // nodes not drawn (e.g. hidden in an editor), by index (those beyond its size are drawn); n.b. their colliders are kept
+        // nodes not drawn (e.g. hidden in an editor), by index (those beyond its size are drawn), their point lights (added, or the
+        // scene's own) off too; n.b. their colliders are kept
         void set_hidden_nodes(std::vector<bool> aHidden);
         // nodes removed from the graph (aRemoved: their indices before, ascending; the others renumbered, in order; aRevision: its 
         // revision before): their entities destroyed and the others' renumbered (and the colliders made again), not all made again; 

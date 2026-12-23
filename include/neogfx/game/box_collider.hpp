@@ -21,6 +21,10 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <algorithm>
+#include <optional>
+#include <span>
+
 #include <neolib/core/uuid.hpp>
 #include <neolib/core/string.hpp>
 
@@ -298,6 +302,31 @@ namespace neogfx::game
                     return true;
             return false;
         }
+    }
+
+    // a Hull collider's points for a shape given as points (e.g. a mesh's vertices: see scene_graph::mesh_positions), simplified:
+    // its farthest point each of 26 ways (along the axes, and between them), about aCentre (e.g. its rigid body's centre)
+    inline vertices hull_of(std::span<vec3 const> aPoints, vec3 const& aCentre = vec3{})
+    {
+        vertices hull;
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y)
+                for (int z = -1; z <= 1; ++z)
+                {
+                    if (x == 0 && y == 0 && z == 0)
+                        continue;
+                    vec3 const direction{ static_cast<scalar>(x), static_cast<scalar>(y), static_cast<scalar>(z) };
+                    std::optional<vec3> farthest;
+                    for (auto const& point : aPoints)
+                        if (!farthest || point.dot(direction) > farthest->dot(direction))
+                            farthest = point;
+                    if (!farthest)
+                        continue;
+                    auto const point = (*farthest - aCentre).as<float>();
+                    if (std::find(hull.begin(), hull.end(), point) == hull.end())
+                        hull.push_back(point);
+                }
+        return hull;
     }
 
     // a 3D collider's current transformation (none: identity) in double precision

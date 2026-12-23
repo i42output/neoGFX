@@ -1228,12 +1228,13 @@ namespace neogfx::game
             // n.b. the camera position is set when the camera is known (below)
             if (!lit || iLightingModel != scene_lighting::PhysicallyBased)
                 service<i_rendering_engine>().default_shader_program().pbr_shader().set_pbr_light(std::nullopt, vec3{});
-            // the point lights: at their nodes' (world) positions
+            // the point lights: at their nodes' (world) positions (those of hidden nodes (see set_hidden_nodes) not lit)
+            auto const hidden = [&](sg::index aNode) { return aNode < iHiddenNodes.size() && iHiddenNodes[aNode]; };
             thread_local std::vector<scene_point_light> tPointLights;
             tPointLights.clear();
             if (lit)
                 for (auto const& pointLight : iPointLights)
-                    if (pointLight.node < world.size() && world[pointLight.node])
+                    if (pointLight.node < world.size() && world[pointLight.node] && !hidden(pointLight.node))
                     {
                         auto const& nodeWorld = *world[pointLight.node];
                         tPointLights.push_back(scene_point_light{ vec3{ nodeWorld[3][0], nodeWorld[3][1], nodeWorld[3][2] },
@@ -1243,7 +1244,7 @@ namespace neogfx::game
             // their cones)
             if (lit)
                 for (sg::index n = 0u; n < world.size() && n < g.node_count(); ++n)
-                    if (world[n] && g.node(n).has_light() && g.node(n).light() < g.light_count())
+                    if (world[n] && !hidden(n) && g.node(n).has_light() && g.node(n).light() < g.light_count())
                     {
                         auto const& sceneLight = g.light(g.node(n).light());
                         if (sceneLight.type() == sg::light_type::Directional)
