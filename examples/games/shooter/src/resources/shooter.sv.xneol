@@ -137,6 +137,10 @@
         <target>Gem: %1%</target>
     </text>
     <text>
+        <source>None</source>
+        <target>Inga</target>
+    </text>
+    <text>
         <source>On</source>
         <target>På</target>
     </text>

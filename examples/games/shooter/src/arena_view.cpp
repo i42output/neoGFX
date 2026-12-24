@@ -146,7 +146,7 @@ namespace shooter
         constexpr float FeetLow = -0.6f;        // (it doesn't hit the level): upright where they lie (and deep, so that the way out of
                                                 // it is to the side), so that it pushes them aside, not down into the floor)
         constexpr float PaperClipMass = 0.4f;   // kg (light, for its size: kicked a long way)
-        constexpr std::size_t PaperClipCount = 300u;
+        constexpr std::array<std::uint32_t, 4u> PaperClipCounts{ 0u, 250u, 500u, 1000u };     // (to choose from: see the settings)
 
         // the physics engine: one that neoGFX was built with, if any, else its own
         neogfx::game::physics_engine preferred_physics_engine()
@@ -210,9 +210,10 @@ namespace shooter
         }
 
         // the game's settings, from one session to the next (see neogfx::settings: shooter.xml, in the app's settings folder): friendly
-        // fire and the paper clips (each off unless chosen); n.b. the language is the app's (see neogfx::i_app::save_language)
+        // fire (off unless chosen) and how many paper clips (none unless chosen); n.b. the language is the app's (see
+        // neogfx::i_app::save_language)
         neolib::string const FriendlyFire{ "game.rules.friendly_fire" };
-        neolib::string const PaperClips{ "game.scenery.paper_clips" };
+        neolib::string const PaperClips{ "game.scenery.paper_clip_count" };
 
         std::unique_ptr<neogfx::settings> game_settings()
         {
@@ -224,7 +225,7 @@ namespace shooter
             result->register_group(neolib::string{ "game.rules" }, neolib::string{ "Rules" });
             result->register_setting<bool>(FriendlyFire, false, neolib::string{ "Friendly fire: %?%" });
             result->register_group(neolib::string{ "game.scenery" }, neolib::string{ "Scenery" });
-            result->register_setting<bool>(PaperClips, false, neolib::string{ "Paper clips: %?%" });
+            result->register_setting<std::uint32_t>(PaperClips, 0u, neolib::string{ "Paper clips: %?%" });
             return result;
         }
 
@@ -289,7 +290,9 @@ namespace shooter
         iGameSettings = game_settings();
         iFriendlyFire = iGameSettings->setting(FriendlyFire).value<bool>();
         iMatch.set_friendly_fire(iFriendlyFire);
-        set_paper_clips(iGameSettings->setting(PaperClips).value<bool>());
+        // (a number saved that isn't one of those to choose from (edited by hand): none)
+        auto const clips = iGameSettings->setting(PaperClips).value<std::uint32_t>();
+        set_paper_clips(std::find(PaperClipCounts.begin(), PaperClipCounts.end(), clips) != PaperClipCounts.end() ? clips : 0u);
 
         // mouse look: while the pointer is locked to this view, the mouse's own motion turns the player
         iMouseSink += neogfx::service<neogfx::i_mouse>().moved_relative()([this](neogfx::delta const& aMotion)
@@ -904,7 +907,7 @@ namespace shooter
                 continue;
             }
             // (and its feet: kinematic too, kicking paper clips; none while the clips are off: there's nothing else for them to kick)
-            if (!iPaperClipsOn)
+            if (iPaperClipCount == 0u)
             {
                 if (feet != neogfx::game::null_entity)
                 {
@@ -994,7 +997,10 @@ namespace shooter
         std::uniform_real_distribution<scalar> unit{ 0.0, 1.0 };
         std::vector<std::vector<sg::i_node::trs_transform>> instances(meshes.size());
         std::vector<std::pair<vec3, scalar>> placed;  // (where each is, and its reach)
-        for (std::size_t attempt = 0u; attempt < PaperClipCount * 40u && iPaperClips.size() < PaperClipCount; ++attempt)
+        // (its farthest point 128 ways: the 26 leave its loops' curves and legs out, a clip upended resting on a face of its hull
+        // that cuts through the wire, in the floor; the same for every clip, but for its scale)
+        auto const hull = neogfx::game::hull_of(vertices, vec3{}, 128u);
+        for (std::size_t attempt = 0u; attempt < iPaperClipCount * 40u && iPaperClips.size() < iPaperClipCount; ++attempt)
         {
             vec3 const at{ bounds.min.x + (bounds.max.x - bounds.min.x) * unit(iRandom), bounds.max.y + 1.0, bounds.min.z + (bounds.max.z - bounds.min.z) * unit(iRandom) };
             auto const yaw = 2.0 * std::numbers::pi * unit(iRandom);
@@ -1029,9 +1035,7 @@ namespace shooter
             neogfx::game::rigid_body body{ position.as<float>(), PaperClipMass };
             body.angle = sg::scene_graph_3d::euler_angles(rotation).as<float>();
             neogfx::game::box_collider_3d collider{ PaperClipMask };
-            // (its farthest point 128 ways: the 26 leave its loops' curves and legs out, a clip upended resting on a face of its
-            // hull that cuts through the wire, in the floor)
-            collider.hull = neogfx::game::hull_of(vertices, vec3{}, 128u);
+            collider.hull = hull;
             for (auto& point : collider.hull)
                 point = point * static_cast<float>(scale);
             collider.shape = neogfx::game::collider_shape::Hull;
@@ -1061,23 +1065,21 @@ namespace shooter
         iGraph->touch();
     }
 
-    void arena_view::set_paper_clips(bool aOn)
+    void arena_view::set_paper_clips(std::size_t aCount)
     {
-        // on: scattered afresh; off: their bodies gone from the physics world, their nodes left without instances (hidden: see pose),
-        // and the soldiers' feet, which kick only them (see place_soldiers)
-        iPaperClipsOn = aOn;
-        if (aOn)
-        {
-            if (iPaperClips.empty())
-                scatter_paper_clips();
+        // those there gone: their bodies from the physics world, their nodes left without instances (hidden: see pose); then as
+        // many as chosen scattered afresh; none: the soldiers' feet gone too, which kick only them (see place_soldiers)
+        if (aCount == iPaperClipCount && (aCount == 0u || !iPaperClips.empty()))
             return;
-        }
         for (auto const& clip : iPaperClips)
             iPhysics->ecs().destroy_entity(clip.body);
         iPaperClips.clear();
         for (auto node : iPaperClipNodes)
             if (node != sg::invalid_index)
                 iGraph->node(node).instances().clear();
+        iPaperClipCount = aCount;
+        if (aCount != 0u)
+            scatter_paper_clips();
         iGraph->touch();
     }
 
@@ -1228,7 +1230,7 @@ namespace shooter
             return { tr("Physics: %1%", { physics_engine_name(iPhysics->engine()) }),
                 tr("Language: %1%", { shown_language(neogfx::service<neogfx::i_app>().language().to_std_string()) }),
                 tr("Friendly fire: %1%", { iFriendlyFire ? tr("On") : tr("Off") }),
-                tr("Paper clips: %1%", { iPaperClipsOn ? tr("On") : tr("Off") }), tr("Back") };
+                tr("Paper clips: %1%", { iPaperClipCount == 0u ? tr("None") : std::to_string(iPaperClipCount) }), tr("Back") };
         if (iScreen == screen::Paused)
             return { tr("Resume Game"), tr("Settings"), tr("Exit") };
         return { tr("New Game"), tr("Settings"), tr("Exit") };
@@ -1308,9 +1310,12 @@ namespace shooter
         }
         else if (aItem == 3u)
         {
-            // the paper clips: off or on (at once: scattered afresh, or gone); saved for next time
-            set_paper_clips(!iPaperClipsOn);
-            iGameSettings->setting(PaperClips).set_value(iPaperClipsOn);
+            // how many paper clips: none, 250, 500 or 1000 (at once: scattered afresh, or gone); saved for next time
+            auto const current = static_cast<std::size_t>(std::distance(PaperClipCounts.begin(), std::find(PaperClipCounts.begin(), PaperClipCounts.end(),
+                static_cast<std::uint32_t>(iPaperClipCount))));
+            auto const next = PaperClipCounts[current < PaperClipCounts.size() ? step(current, PaperClipCounts.size()) : 0u];
+            set_paper_clips(next);
+            iGameSettings->setting(PaperClips).set_value(next);
             iGameSettings->apply_changes();
         }
     }

@@ -137,6 +137,10 @@
         <target>Papirclips: %1%</target>
     </text>
     <text>
+        <source>None</source>
+        <target>Ingen</target>
+    </text>
+    <text>
         <source>On</source>
         <target>Til</target>
     </text>

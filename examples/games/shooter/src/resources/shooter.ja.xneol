@@ -149,6 +149,10 @@
         <target>ゼムクリップ：%1%</target>
     </text>
     <text>
+        <source>None</source>
+        <target>なし</target>
+    </text>
+    <text>
         <source>On</source>
         <target>オン</target>
     </text>

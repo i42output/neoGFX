@@ -133,6 +133,10 @@
         <target>Büroklammern: %1%</target>
     </text>
     <text>
+        <source>None</source>
+        <target>Keine</target>
+    </text>
+    <text>
         <source>On</source>
         <target>An</target>
     </text>

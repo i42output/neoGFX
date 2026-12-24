@@ -145,6 +145,10 @@
         <target>Clips: %1%</target>
     </text>
     <text>
+        <source>None</source>
+        <target>Ninguno</target>
+    </text>
+    <text>
         <source>On</source>
         <target>Activado</target>
     </text>

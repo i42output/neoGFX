@@ -129,6 +129,10 @@
         <target>Paperclips: %1%</target>
     </text>
     <text>
+        <source>None</source>
+        <target>Geen</target>
+    </text>
+    <text>
         <source>On</source>
         <target>Aan</target>
     </text>

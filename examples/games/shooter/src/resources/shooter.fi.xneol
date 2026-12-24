@@ -145,6 +145,10 @@
         <target>Paperiliittimet: %1%</target>
     </text>
     <text>
+        <source>None</source>
+        <target>Ei yhtään</target>
+    </text>
+    <text>
         <source>On</source>
         <target>Päällä</target>
     </text>

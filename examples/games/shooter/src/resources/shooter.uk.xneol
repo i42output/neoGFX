@@ -153,6 +153,10 @@
         <target>Скріпки: %1%</target>
     </text>
     <text>
+        <source>None</source>
+        <target>Немає</target>
+    </text>
+    <text>
         <source>On</source>
         <target>Увімк.</target>
     </text>

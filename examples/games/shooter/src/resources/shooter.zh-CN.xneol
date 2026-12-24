@@ -149,6 +149,10 @@
         <target>回形针：%1%</target>
     </text>
     <text>
+        <source>None</source>
+        <target>无</target>
+    </text>
+    <text>
         <source>On</source>
         <target>开</target>
     </text>

@@ -106,7 +106,7 @@ namespace shooter
         neogames::scene::menu_style menu_style() const;
         std::optional<std::size_t> menu_item_at(neogfx::point const& aPosition) const;
         void select_menu_item(std::size_t aItem);
-        // a setting changed: to the next (or previous) physics engine or language, or friendly fire or the paper clips on or off (see
+        // a setting changed: to the next (or previous) physics engine or language, or friendly fire on or off, or how many paper clips (see
         // the settings menu)
         void change_setting(std::size_t aItem, int aDirection);
         void paint_menu(neogfx::i_graphics_context& aGc) const;
@@ -120,10 +120,10 @@ namespace shooter
         // a soldier's rifle falling from its hands as it dies (see dropped_rifle), and taken away as it respawns
         void drop_rifle(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld);
         void remove_rifle(std::size_t aFighter);
-        // litter: oversized paper clips lying about, bodies in the physics world (kicked about by the soldiers' feet); if chosen (see the
-        // settings): scattered afresh as they're turned on, gone as they're turned off
+        // litter: oversized paper clips lying about, bodies in the physics world (kicked about by the soldiers' feet); as many as
+        // chosen (see the settings: none, 250, 500 or 1000), scattered afresh as the number is chosen, gone if none
         void scatter_paper_clips();
-        void set_paper_clips(bool aOn);
+        void set_paper_clips(std::size_t aCount);
         // a fighter's ragdoll, as it dies (pushed away from whoever killed it), and gone as it respawns
         void make_dead_body(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld);
         void remove_dead_body(std::size_t aFighter);
@@ -221,7 +221,7 @@ namespace shooter
         screen iScreen = screen::MainMenu;
         bool iSettings = false;                                 // (the main or pause menu's settings shown in its place)
         bool iFriendlyFire = false;                             // (see the settings, and match::set_friendly_fire)
-        bool iPaperClipsOn = false;                             // (see the settings, and set_paper_clips)
+        std::size_t iPaperClipCount = 0u;                       // (see the settings, and set_paper_clips)
         std::unique_ptr<neogfx::settings> iGameSettings;        // (its settings, kept: see game_settings)
         std::size_t iMenuSelection = 0u;
         bool iUpKey = false;

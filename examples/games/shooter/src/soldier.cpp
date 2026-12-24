@@ -549,6 +549,9 @@ namespace shooter
         add(color{ 0xF0, 0xC0, 0x20 }, 0.4, 0.0, "paper clip yellow");
         add(color{ 0x30, 0xB0, 0x48 }, 0.4, 0.0, "paper clip green");
         add(color{ 0xF0, 0x70, 0xB0 }, 0.4, 0.0, "paper clip pink");
+        add(color{ 0xF0, 0x80, 0x20 }, 0.4, 0.0, "paper clip orange");
+        add(color{ 0x1E, 0x1E, 0x20 }, 0.4, 0.0, "paper clip black");
+        add(color{ 0xF2, 0xF2, 0xEE }, 0.4, 0.0, "paper clip white");
         return clips;
     }
 

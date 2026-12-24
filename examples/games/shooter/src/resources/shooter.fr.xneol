@@ -133,6 +133,10 @@
         <target>Trombones : %1%</target>
     </text>
     <text>
+        <source>None</source>
+        <target>Aucun</target>
+    </text>
+    <text>
         <source>On</source>
         <target>Activé</target>
     </text>
