@@ -19,6 +19,8 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <cstring>
+
 #include <neogfx/game/ecs.hpp>
 #include <neogfx/game/mesh_render_cache.hpp>
 #include <neogfx/game/engine_physics.hpp>
@@ -147,10 +149,7 @@ namespace neogfx::game
         {
             result.type = aRigidBody->mass > 0.0f ? engine_body_type::Dynamic : engine_body_type::Kinematic;
             result.mass = aRigidBody->mass;
-            result.position = aRigidBody->position;
-            result.orientation = euler_to_quaternion(aRigidBody->angle);
-            result.velocity = aRigidBody->velocity;
-            result.angularVelocity = aRigidBody->spin;
+            state_of(*aRigidBody, result);
             result.shape = to_engine_shape(aCollider, placement, true);
         }
         else
@@ -165,13 +164,25 @@ namespace neogfx::game
             result.shape = to_engine_shape(aCollider, shapePlacement, false);
         }
         if constexpr (std::is_same_v<ColliderType, box_collider_2d>)
+            result.position.z = 0.0f;
+        return result;
+    }
+
+    template <typename ColliderType>
+    void engine_physics<ColliderType>::state_of(rigid_body const& aRigidBody, engine_body& aBody)
+    {
+        using namespace engine_physics_detail;
+        aBody.position = aRigidBody.position;
+        aBody.orientation = euler_to_quaternion(aRigidBody.angle);
+        aBody.velocity = aRigidBody.velocity;
+        aBody.angularVelocity = aRigidBody.spin;
+        if constexpr (std::is_same_v<ColliderType, box_collider_2d>)
         {
             // (2D: about z only)
-            result.position.z = 0.0f;
-            result.velocity.z = 0.0f;
-            result.angularVelocity = vec3f{ 0.0f, 0.0f, result.angularVelocity.z };
+            aBody.position.z = 0.0f;
+            aBody.velocity.z = 0.0f;
+            aBody.angularVelocity = vec3f{ 0.0f, 0.0f, aBody.angularVelocity.z };
         }
-        return result;
     }
 
     template <typename ColliderType>
@@ -195,6 +206,18 @@ namespace neogfx::game
                 l.centre == r.centre && l.rotation == r.rotation && l.halfExtents == r.halfExtents && l.radius == r.radius &&
                 l.halfHeight == r.halfHeight && l.points == r.points;
         };
+        // (a collider as its body was made from: its shape the same, not made again (each step, for every body, asleep or not,
+        // its hull's points turned and scaled, then compared, point by point, with those it had); its hull's points the same, byte
+        // for byte (a point the same but not byte for byte (-0, +0): its shape made again, and compared))
+        auto const same_collider = [](collider_type const& aLeft, collider_type const& aRight)
+        {
+            if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+                if (aLeft.shape != aRight.shape || aLeft.radius != aRight.radius)
+                    return false;
+            return aLeft.mask == aRight.mask && aLeft.hull.size() == aRight.hull.size() &&
+                (aLeft.hull.empty() || std::memcmp(aLeft.hull.data(), aRight.hull.data(), aLeft.hull.size() * sizeof(aLeft.hull[0])) == 0) &&
+                aLeft.transformation == aRight.transformation && aLeft.untransformedAabb == aRight.untransformedAabb;
+        };
         // bodies: new, changed (made again), moved by the game (teleported), or kinematic (moved by their velocities)
         for (auto const& collider : iColliders.component_data())
         {
@@ -202,8 +225,32 @@ namespace neogfx::game
             if (entity == null_entity || iInfos.entity_record_no_lock(entity).destroyed)
                 continue;
             rigid_body const* rigidBody = iRigidBodies.has_entity_record_no_lock(entity) ? &iRigidBodies.entity_record_no_lock(entity) : nullptr;
-            auto wanted = desired(entity, collider, rigidBody);
             auto existing = iBodies.find(entity);
+            if (existing != iBodies.end() && same_collider(existing->second.collider, collider) &&
+                existing->second.body.type == (rigidBody == nullptr ? engine_body_type::Static : rigidBody->mass > 0.0f ? engine_body_type::Dynamic : engine_body_type::Kinematic) &&
+                existing->second.body.mass == (rigidBody == nullptr ? 0.0f : rigidBody->mass))
+            {
+                // (unchanged: static, where it was; otherwise, moved by the game (teleported), or kinematic)
+                auto& known = existing->second;
+                known.present = true;
+                if (rigidBody == nullptr)
+                    continue;
+                // (not moved by the game since: nothing to tell the engine (its angle not turned into a quaternion to see))
+                if (known.body.type != engine_body_type::Kinematic && known.angle && *known.angle == rigidBody->angle &&
+                    known.body.position == rigidBody->position && known.body.velocity == rigidBody->velocity && known.body.angularVelocity == rigidBody->spin)
+                    continue;
+                known.angle = rigidBody->angle;
+                auto const position = known.body.position;
+                auto const orientation = known.body.orientation;
+                auto const velocity = known.body.velocity;
+                auto const angularVelocity = known.body.angularVelocity;
+                state_of(*rigidBody, known.body);
+                if (known.body.type == engine_body_type::Kinematic || known.body.position != position || known.body.orientation != orientation ||
+                    known.body.velocity != velocity || known.body.angularVelocity != angularVelocity)
+                    set_body_state(known.body);
+                continue;
+            }
+            auto wanted = desired(entity, collider, rigidBody);
             if (existing == iBodies.end() || !same_shape(existing->second.body, wanted))
             {
                 if (existing != iBodies.end())
@@ -212,11 +259,12 @@ namespace neogfx::game
                     destroy_body(entity);
                 }
                 create_body(wanted);
-                iBodies[entity] = tracked{ wanted, true };
+                iBodies[entity] = tracked{ wanted, collider, true };
                 continue;
             }
             auto& known = existing->second;
             known.present = true;
+            known.collider = collider;
             if (wanted.type == engine_body_type::Kinematic || known.body.position != wanted.position || known.body.orientation != wanted.orientation ||
                 known.body.velocity != wanted.velocity || known.body.angularVelocity != wanted.angularVelocity)
             {
@@ -245,7 +293,8 @@ namespace neogfx::game
             auto const entity = iRigidBodies.entity(rigidBody);
             if (entity == null_entity || iInfos.entity_record_no_lock(entity).destroyed)
                 continue;
-            vec3f force = rigidBody.mass * (rotation_matrix(rigidBody.angle) * rigidBody.acceleration);
+            // (no acceleration: none to turn by its angle)
+            vec3f force = rigidBody.acceleration == vec3f{} ? vec3f{} : rigidBody.mass * (rotation_matrix(rigidBody.angle) * rigidBody.acceleration);
             if (universalGravitation)
                 for (auto const& other : iRigidBodies.component_data())
                 {
@@ -399,8 +448,22 @@ namespace neogfx::game
         {
             if (known.body.type == engine_body_type::Static || !iRigidBodies.has_entity_record_no_lock(entity))
                 continue;
+            auto const orientation = known.body.orientation;
             get_body_state(known.body);
             auto& rigidBody = iRigidBodies.entity_record_no_lock(entity);
+            if (known.body.orientation == known.reported && known.angle && *known.angle == rigidBody.angle)
+            {
+                // (not turned since it was last read back (asleep, or sliding): its angle as it was, not made again from its
+                // orientation, and back)
+                known.body.orientation = orientation;
+                if (rigidBody.position != known.body.position)
+                    set_render_cache_dirty_no_lock(this->ecs(), entity);
+                rigidBody.position = known.body.position;
+                rigidBody.velocity = known.body.velocity;
+                rigidBody.spin = known.body.angularVelocity;
+                continue;
+            }
+            known.reported = known.body.orientation;
             auto const angle = quaternion_to_euler(known.body.orientation);
             if (rigidBody.position != known.body.position || rigidBody.angle != angle)
                 set_render_cache_dirty_no_lock(this->ecs(), entity);
@@ -410,6 +473,7 @@ namespace neogfx::game
             rigidBody.spin = known.body.angularVelocity;
             // (as the game sees it: a change it makes is a teleport)
             known.body.orientation = euler_to_quaternion(angle);
+            known.angle = angle;
         }
     }
 

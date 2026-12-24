@@ -244,18 +244,18 @@ namespace neogfx::game
                 {
                     if (aFirst >= hull.size())
                         return vec3{};
+                    // (compared in float, as the points are: only the furthest made double)
                     auto const last = std::min(hull.size(), aFirst + aCount);
-                    result = hull[aFirst].as<scalar>();
-                    auto best = result.x * aDirection.x + result.y * aDirection.y + result.z * aDirection.z;
+                    float const dx = static_cast<float>(aDirection.x), dy = static_cast<float>(aDirection.y), dz = static_cast<float>(aDirection.z);
+                    auto bestIndex = aFirst;
+                    auto best = hull[aFirst].x * dx + hull[aFirst].y * dy + hull[aFirst].z * dz;
                     for (auto i = aFirst + 1u; i < last; ++i)
-                    {
-                        vec3 const point = hull[i].as<scalar>();
-                        if (auto const d = point.x * aDirection.x + point.y * aDirection.y + point.z * aDirection.z; d > best)
+                        if (auto const d = hull[i].x * dx + hull[i].y * dy + hull[i].z * dz; d > best)
                         {
                             best = d;
-                            result = point;
+                            bestIndex = i;
                         }
-                    }
+                    result = hull[bestIndex].as<scalar>();
                 }
                 break;
             }

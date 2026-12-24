@@ -19,11 +19,14 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <algorithm>
 #include <array>
 #include <limits>
 #include <numbers>
+#include <optional>
 #include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 #include <neogfx/core/async_thread.hpp>
 #include <neogfx/game/ecs.hpp>
@@ -689,8 +692,11 @@ namespace neogfx::game
     // step's fall more, for one resting on something touches it only every other step), for SleepTime is put to sleep: it isn't moved (nor
     // falls), its pairs with what isn't moving aren't tested (see collision_detector::set_resting), and what touches it finds it
     // immovable. It's woken by something touching it that moves faster than WakeSpeed, or pushes into it more than WakeDepth;
-    // by the game changing its rigid body; and (all of them are) by colliders being added or removed (what one rested on may be
-    // gone). n.b. not with universal gravitation, or without collision response.
+    // by the game changing its rigid body; by what it rested on (touched as it fell asleep) going, moving (more than WakeDepth)
+    // or changing (its entity id reused for another: its collider's mask or number of points not the same, or it isn't where it
+    // was); and (all of them are) by a collider without a
+    // rigid body being added (one, still, put where one sleeps: their pair isn't tested; one with a rigid body wakes those it
+    // touches, as it moves). n.b. not with universal gravitation, or without collision response.
     template <typename ColliderType>
     struct simple_physics<ColliderType>::sleeping
     {
@@ -702,9 +708,19 @@ namespace neogfx::game
 
         std::unordered_map<entity_id, float> resting;           // (awake: how long it has been at rest)
         std::unordered_map<entity_id, rigid_body> asleep;       // (asleep: its rigid body as it was left)
+        struct support
+        {
+            entity_id entity;
+            std::uint64_t mask;
+            std::size_t points;
+            std::optional<vec3f> position;  // (its rigid body's, if it has one)
+        };
+        std::unordered_map<entity_id, std::vector<support>> supports;   // (asleep: what it rested on)
         std::unordered_set<entity_id> touched;
         std::unordered_set<entity_id> touchedBefore;    // (the step before's)
+        std::vector<contact> contactsBefore;            // (the step before's)
         std::size_t colliders = 0u;
+        std::size_t statics = 0u;                       // (colliders without a rigid body)
 
         bool is_asleep(entity_id aEntity) const
         {
@@ -718,6 +734,7 @@ namespace neogfx::game
         {
             if (asleep.erase(aEntity) != 0u)
                 aPhysics.iCollisionDetector.set_resting(aEntity, false);
+            supports.erase(aEntity);
             resting.erase(aEntity);
         }
         void wake_all(simple_physics& aPhysics)
@@ -725,9 +742,11 @@ namespace neogfx::game
             for (auto const& s : asleep)
                 aPhysics.iCollisionDetector.set_resting(s.first, false);
             asleep.clear();
+            supports.clear();
             resting.clear();
         }
-        // (before a step: those the game has changed, or that are gone or jointed, woken; all of them if colliders came or went)
+        // (before a step: those the game has changed, that are gone or jointed, or whose supports are gone or changed, woken; all
+        // of them if a collider without a rigid body came)
         void check(simple_physics& aPhysics)
         {
             if (!enabled(aPhysics))
@@ -739,9 +758,30 @@ namespace neogfx::game
             if (count != colliders)
             {
                 colliders = count;
-                wake_all(aPhysics);
-                return;
+                std::size_t now = 0u;
+                for (auto const& collider : aPhysics.iColliders.component_data())
+                    if (auto const entity = aPhysics.iColliders.entity(collider); entity != null_entity && !aPhysics.iRigidBodies.has_entity_record_no_lock(entity))
+                        ++now;
+                bool const more = now > statics;
+                statics = now;
+                if (more)
+                {
+                    wake_all(aPhysics);
+                    return;
+                }
             }
+            auto const gone = [&](support const& aSupport)
+            {
+                if (!aPhysics.iColliders.has_entity_record_no_lock(aSupport.entity) || aPhysics.iInfos.entity_record_no_lock(aSupport.entity).destroyed)
+                    return true;
+                auto const& collider = aPhysics.iColliders.entity_record_no_lock(aSupport.entity);
+                if (collider.mask != aSupport.mask || collider.hull.size() != aSupport.points)
+                    return true;
+                bool const hasRigidBody = aPhysics.iRigidBodies.has_entity_record_no_lock(aSupport.entity);
+                if (hasRigidBody != aSupport.position.has_value())
+                    return true;
+                return hasRigidBody && (aPhysics.iRigidBodies.entity_record_no_lock(aSupport.entity).position - *aSupport.position).magnitude() > WakeDepth;
+            };
             for (auto s = asleep.begin(); s != asleep.end();)
             {
                 auto const entity = s->first;
@@ -754,9 +794,13 @@ namespace neogfx::game
                     wakes = now.position != left.position || now.velocity != left.velocity || now.acceleration != left.acceleration ||
                         now.angle != left.angle || now.spin != left.spin || now.mass != left.mass;
                 }
+                if (!wakes)
+                    if (auto const sup = supports.find(entity); sup != supports.end())
+                        wakes = std::any_of(sup->second.begin(), sup->second.end(), gone);
                 if (wakes)
                 {
                     aPhysics.iCollisionDetector.set_resting(entity, false);
+                    supports.erase(entity);
                     s = asleep.erase(s);
                 }
                 else
@@ -793,6 +837,7 @@ namespace neogfx::game
                 touched.insert(c.second);
             }
             auto const fall = (aPhysics.iPhysicalConstants.uniformGravity ? aPhysics.iPhysicalConstants.uniformGravity->magnitude() : 0.0f) * aElapsed;
+            std::vector<entity_id> fellAsleep;
             for (auto& rigidBody : aPhysics.iRigidBodies.component_data())
             {
                 auto const entity = aPhysics.iRigidBodies.entity(rigidBody);
@@ -816,7 +861,40 @@ namespace neogfx::game
                 rigidBody.spin = vec3f{};
                 asleep[entity] = rigidBody;
                 aPhysics.iCollisionDetector.set_resting(entity, true);
+                fellAsleep.push_back(entity);
             }
+            // (what those that fell asleep rested on: what they touched this step or the last)
+            if (!fellAsleep.empty())
+            {
+                std::unordered_map<entity_id, std::vector<entity_id>> partners;
+                for (auto const& entity : fellAsleep)
+                    partners[entity];
+                for (auto const* list : std::array<std::vector<contact> const*, 2u>{ &aContacts, &contactsBefore })
+                    for (auto const& c : *list)
+                    {
+                        if (auto p = partners.find(c.first); p != partners.end())
+                            p->second.push_back(c.second);
+                        if (auto p = partners.find(c.second); p != partners.end())
+                            p->second.push_back(c.first);
+                    }
+                for (auto& [entity, others] : partners)
+                {
+                    auto& list = supports[entity];
+                    list.clear();
+                    std::sort(others.begin(), others.end());
+                    others.erase(std::unique(others.begin(), others.end()), others.end());
+                    for (auto const other : others)
+                        if (aPhysics.iColliders.has_entity_record_no_lock(other))
+                        {
+                            auto const& collider = aPhysics.iColliders.entity_record_no_lock(other);
+                            std::optional<vec3f> position;
+                            if (aPhysics.iRigidBodies.has_entity_record_no_lock(other))
+                                position = aPhysics.iRigidBodies.entity_record_no_lock(other).position;
+                            list.push_back(support{ other, collider.mask, collider.hull.size(), position });
+                        }
+                }
+            }
+            contactsBefore = aContacts;
         }
     };
 

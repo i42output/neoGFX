@@ -411,6 +411,7 @@ namespace neogfx::game
         void synchronize(float aTimeStep);
         void read_back();
         engine_body desired(entity_id aEntity, collider_type const& aCollider, rigid_body const* aRigidBody) const;
+        static void state_of(rigid_body const& aRigidBody, engine_body& aBody);   ///< (its position, orientation and velocities)
     private:
         neolib::ecs::time& iTime;
         neolib::ecs::clock& iWorldClock;
@@ -422,7 +423,10 @@ namespace neogfx::game
         struct tracked
         {
             engine_body body;
+            collider_type collider;     ///< (as its body was made, or last changed, from: unchanged, its shape isn't made again)
             bool present;
+            vec4f reported = vec4f{};   ///< (its orientation as the engine last gave it: unchanged, its angle is too)
+            std::optional<vec3f> angle; ///< (its rigid body's angle as last read back, or sent: unchanged, its orientation is too)
         };
         std::unordered_map<entity_id, tracked> iBodies;
         struct tracked_joint

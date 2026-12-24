@@ -75,7 +75,8 @@ namespace neogfx::game
         //   3D: bodies joined by joints (see joint_3d) move as rigid bodies do (about their centres of mass, with their colliders'
         // inertia), held by their joints and, with collision response, turned by what they touch where they touch it.
         //   3D: with collision response, a body at rest on something sleeps (costing next to nothing) until something moving
-        // touches it, the game changes it, or colliders are added or removed (see simple_physics.cpp: sleeping).
+        // touches it, the game changes it, what it rests on goes, or a collider without a rigid body is added (see simple_physics.cpp:
+        // sleeping).
         bool collision_response_enabled() const;
         void enable_collision_response(float aRestitution = 0.0f, float aFriction = 0.5f);
         void disable_collision_response();
