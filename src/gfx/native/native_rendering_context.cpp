@@ -2339,8 +2339,18 @@ namespace neogfx
                     originTranslation[3][1] = entityOrigin.y;
                     originTranslation[3][2] = entityOrigin.z;
                     tModelEntries.emplace_back(entity, static_cast<std::uint32_t>(tModelMatrices.size()));
-                    tModelMatrices.push_back(originTranslation * rigidBodyTransformation * meshFilterTransformation * animationMeshFilterTransformation * model->matrix);
-                    tModelMatrices.insert(tModelMatrices.end(), model->joints.begin(), model->joints.end());
+                    auto const modelMatrix = originTranslation * rigidBodyTransformation * meshFilterTransformation * animationMeshFilterTransformation * model->matrix;
+                    if (model->instanced())
+                    {
+                        // instanced (GPU instancing): a model matrix for each instance, one after the other (see standard.vert)
+                        for (auto const& instance : model->instances)
+                            tModelMatrices.push_back(modelMatrix * instance);
+                    }
+                    else
+                    {
+                        tModelMatrices.push_back(modelMatrix);
+                        tModelMatrices.insert(tModelMatrices.end(), model->joints.begin(), model->joints.end());
+                    }
                 }
                 else if (!game::is_render_cache_clean_no_lock(cache, entity))
                 {
@@ -3654,6 +3664,9 @@ namespace neogfx
                 else
                     meshRenderCache.state = game::cache_state::Dirty;
             }
+            // (instanced: drawn once for each instance, see draw_entities)
+            if (range && meshDrawable.model != nullptr)
+                range->instances = meshDrawable.model->instance_count();
             tRanges[static_cast<std::size_t>(md - aFirst)] = range;
             if (!tBounds[static_cast<std::size_t>(md - aFirst)] && meshDrawable.entity != game::null_entity)
             {
@@ -3669,7 +3682,7 @@ namespace neogfx
 
         // meshes drawn in the same state as the mesh before them (untextured, without per-mesh shader state of their own: their colour
         // is in their vertices and their transformation in the model table) set no state up again: they are drawn by the draw call
-        // alone, one draw call for those whose indices follow on from each other's
+        // alone, one draw call for those whose indices follow on from each other's (but an instanced mesh, by a draw call of its own)
         auto const same_state = [&](mesh_drawable const& aPrevious, mesh_drawable const& aNext)
         {
             auto const& previous = *aPrevious.renderer;
@@ -3686,10 +3699,11 @@ namespace neogfx
         };
         mesh_drawable const* stateOf = nullptr;
         std::optional<std::pair<std::uint32_t, std::uint32_t>> pending;
+        std::uint32_t pendingInstances = 1u;
         auto const draw_pending = [&]()
         {
             if (pending)
-                graphics_backend().draw_elements(gpu_primitive::Triangles, pending->first, pending->second - pending->first);
+                graphics_backend().draw_elements(gpu_primitive::Triangles, pending->first, pending->second - pending->first, pendingInstances);
             pending = std::nullopt;
         };
 
@@ -3700,12 +3714,13 @@ namespace neogfx
                 continue;
             if (stateOf != nullptr && same_state(*stateOf, *md))
             {
-                if (pending && pending->second == range->indexStart)
+                if (pending && pending->second == range->indexStart && pendingInstances == 1u && range->instances == 1u)
                     pending->second = range->indexEnd;
                 else
                 {
                     draw_pending();
                     pending = std::make_pair(range->indexStart, range->indexEnd);
+                    pendingInstances = range->instances;
                 }
                 continue;
             }
@@ -3868,7 +3883,7 @@ namespace neogfx
             else
                 pbrShader.clear_pbr();
 
-            sceneBuffer.draw(*this, program, transformation, range->indexStart, range->indexEnd - range->indexStart);
+            sceneBuffer.draw(*this, program, transformation, range->indexStart, range->indexEnd - range->indexStart, range->instances);
 
             disable_sample_shading();
             graphics_backend().set_per_pixel_shading(true);
@@ -4012,7 +4027,8 @@ namespace neogfx
         }
 
         // the shadow casters: the meshes each view draws, those that can cast a shadow into it (whose bounds meet the view's sides
-        // and, a point light's, its reach); all of them for a mesh whose bounds aren't known (skinned, animated or a rigid body)
+        // and, a point light's, its reach); all of them for a mesh whose bounds aren't known (skinned, animated, a rigid body or
+        // instanced)
         thread_local std::vector<std::uint8_t> tCasters;
         tCasters.assign(tViews.size() * aMeshes.size(), 1u);
         {
@@ -4031,7 +4047,7 @@ namespace neogfx
                 if (!aMeshes[meshIndex])
                     continue;
                 auto const& drawable = aDrawables[meshIndex];
-                if (drawable.model == nullptr || !drawable.model->joints.empty() || drawable.animationFilter != nullptr ||
+                if (drawable.model == nullptr || !drawable.model->joints.empty() || drawable.model->instanced() || drawable.animationFilter != nullptr ||
                     (rigidBodies != nullptr && rigidBodies->has_entity_record_no_lock(drawable.entity)) || !aBounds[meshIndex])
                     continue;
                 // its bounds (a sphere about its box), where it is drawn: its cached vertices' bounds (see draw_scene_meshes) through its

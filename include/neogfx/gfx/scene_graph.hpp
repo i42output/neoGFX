@@ -577,6 +577,8 @@ namespace neogfx
             bool has_light() const final { return iLight != invalid_index; }
             index light() const final { return iLight; }
             neolib::vector<scalar> const& weights() const final { return iWeights; }
+            neolib::vector<trs_transform> const& instances() const final { return iInstances; }
+            neolib::vector<trs_transform>& instances() final { return iInstances; }
             neolib::string const& extras() const final { return iExtras; }
             void set_extras(neolib::i_string const& aJson) final { iExtras = aJson; }
             neolib::string const& extensions() const final { return iExtensions; }
@@ -597,6 +599,7 @@ namespace neogfx
             index iSkin = invalid_index;
             index iLight = invalid_index;
             neolib::vector<scalar> iWeights;
+            neolib::vector<trs_transform> iInstances;
             neolib::string iExtras;
             neolib::string iExtensions;
         };

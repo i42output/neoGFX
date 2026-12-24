@@ -138,7 +138,7 @@ namespace neogfx
                 "                    skinned += VertexWeights[i] * (bModelMatrices[first + 1u + uint(VertexJoints[i] + 0.5)] * position);\n"
                 "            position = skinned;\n"
                 "        }\n"
-                "        position = bModelMatrices[first] * position;\n"
+                "        position = bModelMatrices[first + uint(gl_InstanceID)] * position;\n"
                 "    }\n"
                 "    gl_Position = uViewProjection * vec4(position.xyz / position.w, 1.0);\n"
                 "}\n";
@@ -722,12 +722,20 @@ namespace neogfx
         glCheck(glDrawArrays(to_gl_enum(aPrimitive), static_cast<GLint>(aFirst), static_cast<GLsizei>(aCount)));
     }
 
-    void opengl_graphics_backend::draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount)
+    void opengl_graphics_backend::draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount, std::uint32_t aInstances)
     {
-        if (scissored_out())
+        if (scissored_out() || aInstances == 0u)
             return;
-        glCheck(glDrawElements(to_gl_enum(aPrimitive), static_cast<GLsizei>(aCount), GL_UNSIGNED_INT,
-            reinterpret_cast<const void*>(aFirstIndex * sizeof(std::uint32_t))));
+        if (aInstances == 1u)
+        {
+            glCheck(glDrawElements(to_gl_enum(aPrimitive), static_cast<GLsizei>(aCount), GL_UNSIGNED_INT,
+                reinterpret_cast<const void*>(aFirstIndex * sizeof(std::uint32_t))));
+        }
+        else
+        {
+            glCheck(glDrawElementsInstanced(to_gl_enum(aPrimitive), static_cast<GLsizei>(aCount), GL_UNSIGNED_INT,
+                reinterpret_cast<const void*>(aFirstIndex * sizeof(std::uint32_t)), static_cast<GLsizei>(aInstances)));
+        }
     }
 
     void opengl_graphics_backend::texture_barrier()
@@ -1080,19 +1088,21 @@ namespace neogfx
         // other's
         bool prepared = false;
         std::optional<GLint> alphaTestSet;
+        // (an instanced mesh (see gpu_mesh_range) drawn by a draw call of its own)
         std::optional<std::pair<std::uint32_t, std::uint32_t>> pending;
-        auto const draw = [&](std::uint32_t aStart, std::uint32_t aEnd)
+        std::uint32_t pendingInstances = 1u;
+        auto const draw = [&](std::uint32_t aStart, std::uint32_t aEnd, std::uint32_t aInstances)
         {
             if (!prepared)
-                aSceneBuffer.draw_depth(aStart, aEnd - aStart);
+                aSceneBuffer.draw_depth(aStart, aEnd - aStart, aInstances);
             else
-                draw_elements(gpu_primitive::Triangles, aStart, aEnd - aStart);
+                draw_elements(gpu_primitive::Triangles, aStart, aEnd - aStart, aInstances);
             prepared = true;
         };
         auto const draw_pending = [&]()
         {
             if (pending)
-                draw(pending->first, pending->second);
+                draw(pending->first, pending->second, pendingInstances);
             pending = std::nullopt;
         };
         for (std::uint32_t view = 0u; view < aViews.size(); ++view)
@@ -1120,12 +1130,13 @@ namespace neogfx
                         glCheck(glUniform1i(resources.alphaTest, 0));
                         alphaTestSet = 0;
                     }
-                    if (pending && pending->second == mesh->indexStart)
+                    if (pending && pending->second == mesh->indexStart && pendingInstances == 1u && mesh->instances == 1u)
                         pending->second = mesh->indexEnd;
                     else
                     {
                         draw_pending();
                         pending = std::make_pair(mesh->indexStart, mesh->indexEnd);
+                        pendingInstances = mesh->instances;
                     }
                     continue;
                 }
@@ -1140,7 +1151,7 @@ namespace neogfx
                 glCheck(glUniform4f(resources.textureTransform, transform.x, transform.y, transform.z, transform.w));
                 glCheck(glUniform1f(resources.alphaCutoff, cutoff));
                 glCheck(glUniform2i(resources.textureWrap, static_cast<GLint>(wrapS), static_cast<GLint>(wrapT)));
-                draw(mesh->indexStart, mesh->indexEnd);
+                draw(mesh->indexStart, mesh->indexEnd, mesh->instances);
             }
             draw_pending();
         }

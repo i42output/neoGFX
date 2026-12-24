@@ -239,6 +239,22 @@ namespace shooter
             });
         }
 
+        // a wire of radius aRadius along a path in the xz plane (at y 0; its turns smooth, its points not doubled), its ends rounded
+        void wire(primitive_data& aData, std::vector<vec3> const& aPath, scalar aRadius, std::uint32_t aColumns = 10u)
+        {
+            auto const count = static_cast<std::uint32_t>(aPath.size());
+            add_grid(aData, count, aColumns, {}, [&](std::uint32_t r, std::uint32_t c)
+            {
+                auto const tangent = unit3(aPath[std::min(r + 1u, count - 1u)] - aPath[r > 0u ? r - 1u : 0u]);
+                auto const side = unit3(cross3(tangent, vec3{ 0.0, 1.0, 0.0 }));
+                auto const theta = 2.0 * std::numbers::pi * c / aColumns;
+                auto const radial = side * std::cos(theta) + vec3{ 0.0, std::sin(theta), 0.0 };
+                return grid_vertex{ aPath[r] + radial * aRadius, radial, 0.0 };
+            });
+            for (auto const& end : { aPath.front(), aPath.back() })
+                superellipsoid(aData, end, vec3{ aRadius, aRadius, aRadius }, 1.0, {}, -std::numbers::pi / 2.0, std::numbers::pi / 2.0, 7u, aColumns);
+        }
+
         sg::index add_material(sg::scene_graph_3d& aGraph, color const& aColor, scalar aRoughness, scalar aMetallic, std::string const& aName,
             bool aDoubleSided = false, vec3 const& aEmissive = vec3{})
         {
@@ -484,6 +500,56 @@ namespace shooter
             assets.inverseBindMatrices = aGraph.add(inverseBind);
         }
         return assets;
+    }
+
+    std::vector<sg::index> add_paper_clips(sg::scene_graph_3d& aGraph)
+    {
+        // the classic shape (a Gem): a wire bent back on itself three times (round the big loop's end, the other end, then the small
+        // loop's), in units of its width: its legs along x, its loops' ends at x 0 (and a little in from it) and x 4; then scaled up
+        // (comically: as long as a leg) and centred
+        constexpr scalar Width = 0.22;          // metres
+        constexpr scalar Thickness = 0.06;      // (the wire's radius, in widths: a real one's)
+        std::vector<vec3> path;
+        auto const leg = [&](scalar aFromX, scalar aToX, scalar aY)
+        {
+            path.push_back(vec3{ aFromX, 0.0, aY });
+            path.push_back(vec3{ aToX, 0.0, aY });
+        };
+        auto const bend = [&](scalar aX, scalar aY, scalar aRadius, scalar aFrom, scalar aTo)
+        {
+            // (between the legs it joins: their ends are already on the path)
+            constexpr int Steps = 12;
+            for (int step = 1; step < Steps; ++step)
+            {
+                auto const angle = aFrom + (aTo - aFrom) * step / Steps;
+                path.push_back(vec3{ aX + aRadius * std::cos(angle), 0.0, aY + aRadius * std::sin(angle) });
+            }
+        };
+        auto const half = std::numbers::pi / 2.0;
+        leg(2.6, 0.5, -0.5);
+        bend(0.5, 0.0, 0.5, -half, -3.0 * half);
+        leg(0.5, 3.6, 0.5);
+        bend(3.6, 0.09375, 0.40625, half, -half);
+        leg(3.6, 0.9, -0.3125);
+        bend(0.9, -0.0625, 0.25, -half, -3.0 * half);
+        leg(0.9, 2.9, 0.1875);
+        for (auto& point : path)
+            point = vec3{ (point.x - 2.0) * Width, 0.0, point.z * Width };
+        // (bare steel, and coated in coloured vinyl)
+        std::vector<sg::index> clips;
+        auto const add = [&](color const& aColor, scalar aRoughness, scalar aMetallic, std::string const& aName)
+        {
+            mesh_data m;
+            wire(m[add_material(aGraph, aColor, aRoughness, aMetallic, aName)], path, Thickness * Width);
+            clips.push_back(add_mesh(aGraph, m, aName, false));
+        };
+        add(color{ 0xD4, 0xD8, 0xDE }, 0.18, 1.0, "paper clip steel");
+        add(color{ 0xD8, 0x30, 0x28 }, 0.4, 0.0, "paper clip red");
+        add(color{ 0x28, 0x64, 0xD8 }, 0.4, 0.0, "paper clip blue");
+        add(color{ 0xF0, 0xC0, 0x20 }, 0.4, 0.0, "paper clip yellow");
+        add(color{ 0x30, 0xB0, 0x48 }, 0.4, 0.0, "paper clip green");
+        add(color{ 0xF0, 0x70, 0xB0 }, 0.4, 0.0, "paper clip pink");
+        return clips;
     }
 
     soldier_rig add_soldier(sg::scene_graph_3d& aGraph, soldier_assets const& aAssets, std::string const& aName, bool aRed)

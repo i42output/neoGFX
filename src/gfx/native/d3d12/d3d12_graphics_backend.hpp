@@ -306,7 +306,7 @@ namespace neogfx
         void set_index_buffer(gpu_buffer aBuffer) final;
     public:
         void draw_arrays(gpu_primitive aPrimitive, std::size_t aFirst, std::size_t aCount) final;
-        void draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount) final;
+        void draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount, std::uint32_t aInstances = 1u) final;
         void texture_barrier() final;
         // n.b. a texture can't be a render target and a shader resource at the same time (so subpixel glyphs, which are blended
         // with the render target by the glyph shader, are not rendered; see native_rendering_context::subpixel_format)

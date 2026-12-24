@@ -133,6 +133,10 @@
         <target>Vådabeskjutning: %1%</target>
     </text>
     <text>
+        <source>Paper clips: %1%</source>
+        <target>Gem: %1%</target>
+    </text>
+    <text>
         <source>On</source>
         <target>På</target>
     </text>

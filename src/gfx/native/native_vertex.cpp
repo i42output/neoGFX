@@ -99,7 +99,7 @@ namespace neogfx
         iIndices.reclaim();
     }
 
-    void native_scene_buffer::draw_depth(std::uint32_t aIndexStart, std::uint32_t aIndexCount)
+    void native_scene_buffer::draw_depth(std::uint32_t aIndexStart, std::uint32_t aIndexCount, std::uint32_t aInstances)
     {
         if (aIndexCount == 0u)
             return;
@@ -116,10 +116,11 @@ namespace neogfx
         backend.set_vertex_attribute(12u, iVertices.handle(), 4, gpu_attribute_type::UnsignedShort, false, sizeof(scene_vertex), scene_vertex::offset::joints);
         backend.set_vertex_attribute(13u, iVertices.handle(), 4, gpu_attribute_type::Float, false, sizeof(scene_vertex), scene_vertex::offset::weights);
         backend.set_index_buffer(iIndices.handle());
-        backend.draw_elements(gpu_primitive::Triangles, aIndexStart, aIndexCount);
+        backend.draw_elements(gpu_primitive::Triangles, aIndexStart, aIndexCount, aInstances);
     }
 
-    void native_scene_buffer::draw(i_rendering_context& aContext, i_shader_program& aShaderProgram, optional_mat44 const& aTransformation, std::uint32_t aIndexStart, std::uint32_t aIndexCount)
+    void native_scene_buffer::draw(i_rendering_context& aContext, i_shader_program& aShaderProgram, optional_mat44 const& aTransformation, std::uint32_t aIndexStart, std::uint32_t aIndexCount,
+        std::uint32_t aInstances)
     {
         if (aIndexCount == 0u)
             return;
@@ -165,7 +166,7 @@ namespace neogfx
         if (aShaderProgram.type() == shader_program_type::Standard)
             static_cast<i_standard_vertex_shader&>(aShaderProgram.vertex_shader()).set_transformation_matrix(aTransformation);
         aShaderProgram.instantiate(aContext);
-        graphics_backend().draw_elements(gpu_primitive::Triangles, aIndexStart, aIndexCount);
+        graphics_backend().draw_elements(gpu_primitive::Triangles, aIndexStart, aIndexCount, aInstances);
     }
 
     gpu_buffer native_scene_buffer::vertex_buffer() const

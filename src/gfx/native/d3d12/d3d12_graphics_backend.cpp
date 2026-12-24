@@ -447,7 +447,7 @@ namespace neogfx
             "                    skinned += VertexWeights[i] * (bModelMatrices[first + 1u + VertexJoints[i]] * position);\n"
             "            position = skinned;\n"
             "        }\n"
-            "        position = bModelMatrices[first] * position;\n"
+            "        position = bModelMatrices[first + uint(gl_InstanceIndex)] * position;\n"
             "    }\n"
             "    gl_Position = uViewProjection * vec4(position.xyz / position.w, 1.0);\n"
             "    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n"
@@ -1954,12 +1954,12 @@ namespace neogfx
             command_list()->DrawInstanced(static_cast<UINT>(aCount), 1u, static_cast<UINT>(aFirst), 0u);
     }
 
-    void d3d12_graphics_backend::draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount)
+    void d3d12_graphics_backend::draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount, std::uint32_t aInstances)
     {
-        if (aCount == 0u)
+        if (aCount == 0u || aInstances == 0u)
             return;
         if (prepare_draw(aPrimitive, true))
-            command_list()->DrawIndexedInstanced(static_cast<UINT>(aCount), 1u, static_cast<UINT>(aFirstIndex), 0, 0u);
+            command_list()->DrawIndexedInstanced(static_cast<UINT>(aCount), static_cast<UINT>(aInstances), static_cast<UINT>(aFirstIndex), 0, 0u);
     }
 
     void d3d12_graphics_backend::texture_barrier()
@@ -3213,11 +3213,13 @@ namespace neogfx
             d3d12_image* boundTexture = nullptr;
             std::optional<UINT64> boundSamplers;
             std::optional<shadow_parameters> boundParameters;
+            // (an instanced mesh (see gpu_mesh_range) drawn by a draw call of its own)
             std::optional<std::pair<std::uint32_t, std::uint32_t>> pending;
+            std::uint32_t pendingInstances = 1u;
             auto const draw_pending = [&]()
             {
                 if (pending)
-                    commandList->DrawIndexedInstanced(pending->second - pending->first, 1u, pending->first, 0, 0u);
+                    commandList->DrawIndexedInstanced(pending->second - pending->first, pendingInstances, pending->first, 0, 0u);
                 pending = std::nullopt;
             };
             for (std::size_t meshIndex = 0u; meshIndex < aMeshes.size(); ++meshIndex)
@@ -3241,12 +3243,13 @@ namespace neogfx
                 if (baseTextures[meshIndex] == boundTexture && boundSamplers == samplerTables[meshIndex].ptr && boundParameters &&
                     std::memcmp(&*boundParameters, &parameters, sizeof(parameters)) == 0)
                 {
-                    if (pending && pending->second == mesh->indexStart)
+                    if (pending && pending->second == mesh->indexStart && pendingInstances == 1u && mesh->instances == 1u)
                         pending->second = mesh->indexEnd;
                     else
                     {
                         draw_pending();
                         pending = std::make_pair(mesh->indexStart, mesh->indexEnd);
+                        pendingInstances = mesh->instances;
                     }
                     continue;
                 }
@@ -3263,6 +3266,7 @@ namespace neogfx
                 commandList->SetGraphicsRootDescriptorTable(3u, textureTable);
                 commandList->SetGraphicsRootDescriptorTable(4u, samplerTables[meshIndex]);
                 pending = std::make_pair(mesh->indexStart, mesh->indexEnd);
+                pendingInstances = mesh->instances;
             }
             draw_pending();
         }

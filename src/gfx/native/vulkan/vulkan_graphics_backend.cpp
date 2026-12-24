@@ -307,7 +307,7 @@ namespace neogfx
             "                    skinned += VertexWeights[i] * (bModelMatrices[first + 1u + uint(VertexJoints[i] + 0.5)] * position);\n"
             "            position = skinned;\n"
             "        }\n"
-            "        position = bModelMatrices[first] * position;\n"
+            "        position = bModelMatrices[first + uint(gl_InstanceIndex)] * position;\n"
             "    }\n"
             "    gl_Position = uViewProjection * vec4(position.xyz / position.w, 1.0);\n"
             "    gl_Position.z = (gl_Position.z + gl_Position.w) * 0.5;\n"
@@ -1849,9 +1849,9 @@ namespace neogfx
             vkCmdDraw(commandBuffer, static_cast<std::uint32_t>(aCount), 1u, static_cast<std::uint32_t>(aFirst), 0u);
     }
 
-    void vulkan_graphics_backend::draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount)
+    void vulkan_graphics_backend::draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount, std::uint32_t aInstances)
     {
-        if (aCount == 0u)
+        if (aCount == 0u || aInstances == 0u)
             return;
         if (iVertexArray == nullptr || buffer_of(iVertexArray->indexBuffer) == nullptr)
             throw no_vertex_array();
@@ -1859,7 +1859,7 @@ namespace neogfx
         draw_arrays(aPrimitive, std::numeric_limits<std::size_t>::max(), aCount);
         auto const commandBuffer = command_buffer();
         vkCmdBindIndexBuffer(commandBuffer, buffer_of(iVertexArray->indexBuffer)->buffer, 0u, VK_INDEX_TYPE_UINT32);
-        vkCmdDrawIndexed(commandBuffer, static_cast<std::uint32_t>(aCount), 1u, static_cast<std::uint32_t>(aFirstIndex), 0, 0u);
+        vkCmdDrawIndexed(commandBuffer, static_cast<std::uint32_t>(aCount), aInstances, static_cast<std::uint32_t>(aFirstIndex), 0, 0u);
     }
 
     void vulkan_graphics_backend::texture_barrier()
@@ -3142,11 +3142,13 @@ namespace neogfx
             // with those pushed already are drawn by the draw call alone, one for those whose indices follow on from each other's
             vulkan_image const* pushedTexture = nullptr;
             std::optional<shadow_parameters> pushedParameters;
+            // (an instanced mesh (see gpu_mesh_range) drawn by a draw call of its own)
             std::optional<std::pair<std::uint32_t, std::uint32_t>> pending;
+            std::uint32_t pendingInstances = 1u;
             auto const draw_pending = [&]()
             {
                 if (pending)
-                    vkCmdDrawIndexed(commandBuffer, pending->second - pending->first, 1u, pending->first, 0, 0u);
+                    vkCmdDrawIndexed(commandBuffer, pending->second - pending->first, pendingInstances, pending->first, 0, 0u);
                 pending = std::nullopt;
             };
             for (std::size_t meshIndex = 0u; meshIndex < aMeshes.size(); ++meshIndex)
@@ -3172,12 +3174,13 @@ namespace neogfx
                 }
                 if (baseTexture == pushedTexture && pushedParameters && std::memcmp(&*pushedParameters, &parameters, sizeof(parameters)) == 0)
                 {
-                    if (pending && pending->second == mesh->indexStart)
+                    if (pending && pending->second == mesh->indexStart && pendingInstances == 1u && mesh->instances == 1u)
                         pending->second = mesh->indexEnd;
                     else
                     {
                         draw_pending();
                         pending = std::make_pair(mesh->indexStart, mesh->indexEnd);
+                        pendingInstances = mesh->instances;
                     }
                     continue;
                 }
@@ -3201,6 +3204,7 @@ namespace neogfx
                 iCmdPushDescriptorSet(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS, resources.pipelineLayout, 0u, 3u, writes);
                 vkCmdPushConstants(commandBuffer, resources.pipelineLayout, VK_SHADER_STAGE_VERTEX_BIT | VK_SHADER_STAGE_FRAGMENT_BIT, 0u, sizeof(parameters), &parameters);
                 pending = std::make_pair(mesh->indexStart, mesh->indexEnd);
+                pendingInstances = mesh->instances;
             }
             draw_pending();
         }

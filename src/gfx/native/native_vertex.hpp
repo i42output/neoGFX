@@ -154,10 +154,12 @@ namespace neogfx
         void write(mesh_range const& aMesh, scene_vertex const* aVertices, std::uint32_t const* aIndices);
         bool reclaim(std::uint32_t aVertexStart, std::uint32_t aVertexEnd);
         void reclaim();
-        void draw(i_rendering_context& aContext, i_shader_program& aShaderProgram, optional_mat44 const& aTransformation, std::uint32_t aIndexStart, std::uint32_t aIndexCount);
+        // (aInstances: drawn that many times (GPU instancing: see gpu_mesh_range))
+        void draw(i_rendering_context& aContext, i_shader_program& aShaderProgram, optional_mat44 const& aTransformation, std::uint32_t aIndexStart, std::uint32_t aIndexCount,
+            std::uint32_t aInstances = 1u);
         // with the current (depth only) program, which takes position (location 0), colour (1), texture coordinates (2), model (11),
         // joints (12) and weights (13)
-        void draw_depth(std::uint32_t aIndexStart, std::uint32_t aIndexCount);
+        void draw_depth(std::uint32_t aIndexStart, std::uint32_t aIndexCount, std::uint32_t aInstances = 1u);
         // the vertex and index buffers (see scene_vertex)
         gpu_buffer vertex_buffer() const;
         gpu_buffer index_buffer() const;

@@ -54,6 +54,8 @@ namespace neogfx::file
         // texture coordinate transforms (offset and scale; not rotation): see i_texture_reference::transform
         char const* const sTextureTransformExtension = "KHR_texture_transform";
         char const* const sLightsExtension = "KHR_lights_punctual";
+        // GPU instancing (see i_node::instances)
+        char const* const sInstancingExtension = "EXT_mesh_gpu_instancing";
         // game components on nodes (kept with a node's other extensions; see neogfx/game/scene_components.hpp)
         char const* const sGameExtension = "NEOGFX_game";
         char const* const sLightTypeNames[] = { "directional", "point", "spot" };
@@ -248,8 +250,114 @@ namespace neogfx::file
         // the names of a kept JSON object's members (for extensionsUsed)
         std::vector<std::string> kept_member_names(neolib::i_string const& aJson);
 
+        // the nodes' instances (EXT_mesh_gpu_instancing) as written: each instanced node's TRANSLATION, ROTATION and SCALE accessors
+        // (floats, one after the other), after the graph's, in a buffer view of a buffer (embedded, named sInstancesBuffer) of their
+        // own, after the graph's; n.b. a graph loaded from a file written so has that buffer, its buffer view and its accessors last,
+        // which are left out (being the instances as they were, which are written as they are now)
+        char const* const sInstancesBuffer = "neogfx instances";
+
+        struct instancing_layout
+        {
+            // how many of the graph's buffers, buffer views and accessors are written
+            index buffers = 0u;
+            index bufferViews = 0u;
+            index accessors = 0u;
+            // by node: its first (TRANSLATION) accessor, if it has instances
+            std::vector<std::optional<index>> firstAccessor;
+            // the accessors' byte offsets in the buffer, counts and components
+            std::vector<std::tuple<std::size_t, std::size_t, std::uint32_t>> written;
+            std::vector<std::byte> data;
+        };
+
+        instancing_layout instancing(i_scene_graph const& aGraph)
+        {
+            instancing_layout result{ aGraph.buffer_count(), aGraph.buffer_view_count(), aGraph.accessor_count() };
+            // (the instances as they were left out only if nothing else uses them)
+            if (result.buffers > 0u && aGraph.buffer(result.buffers - 1u).name().has_value() &&
+                aGraph.buffer(result.buffers - 1u).name().value().to_std_string_view() == sInstancesBuffer)
+            {
+                auto const old = result.buffers - 1u;
+                index views = result.bufferViews;
+                while (views > 0u && aGraph.buffer_view(views - 1u).buffer() == old)
+                    --views;
+                index accessors = result.accessors;
+                while (accessors > 0u && aGraph.accessor(accessors - 1u).has_buffer_view() && aGraph.accessor(accessors - 1u).buffer_view() >= views &&
+                    !aGraph.accessor(accessors - 1u).has_sparse())
+                    --accessors;
+                bool unused = true;
+                for (index v = 0u; v < views; ++v)
+                    unused = unused && aGraph.buffer_view(v).buffer() != old;
+                auto const theirs = [&](index aView) { return aView != invalid_index && aView >= views; };
+                for (index a = 0u; a < accessors; ++a)
+                {
+                    auto const& accessor = aGraph.accessor(a);
+                    unused = unused && !(accessor.has_buffer_view() && theirs(accessor.buffer_view())) &&
+                        !(accessor.has_sparse() && (theirs(accessor.sparse().indices_buffer_view()) || theirs(accessor.sparse().values_buffer_view())));
+                }
+                for (index i = 0u; i < aGraph.image_count(); ++i)
+                    unused = unused && !(aGraph.image(i).has_buffer_view() && theirs(aGraph.image(i).buffer_view()));
+                // (and their accessors used by nothing else: meshes, skins or animations)
+                auto const mine = [&](index aAccessor) { return aAccessor != invalid_index && aAccessor >= accessors && aAccessor < result.accessors; };
+                auto const uses_mine = [&](i_attributes const& aAttributes)
+                {
+                    for (std::uint32_t a = 0u; a < static_cast<std::uint32_t>(vertex_attribute::COUNT); ++a)
+                        if (aAttributes.has_attribute(static_cast<vertex_attribute>(a)) && mine(aAttributes.attribute(static_cast<vertex_attribute>(a))))
+                            return true;
+                    return false;
+                };
+                for (index m = 0u; m < aGraph.mesh_count() && unused; ++m)
+                    for (std::uint32_t p = 0u; p < aGraph.mesh(m).primitive_count() && unused; ++p)
+                    {
+                        auto const& primitive = aGraph.mesh(m).primitive(p);
+                        unused = !(primitive.has_indices() && mine(primitive.indices())) && !uses_mine(primitive.attributes());
+                        for (std::uint32_t t = 0u; t < primitive.morph_target_count() && unused; ++t)
+                            unused = !uses_mine(primitive.morph_target(t));
+                    }
+                for (index k = 0u; k < aGraph.skin_count() && unused; ++k)
+                    unused = !(aGraph.skin(k).has_inverse_bind_matrices() && mine(aGraph.skin(k).inverse_bind_matrices()));
+                for (index a = 0u; a < aGraph.animation_count() && unused; ++a)
+                    for (std::uint32_t i = 0u; i < aGraph.animation(a).sampler_count() && unused; ++i)
+                        unused = !mine(aGraph.animation(a).sampler(i).input()) && !mine(aGraph.animation(a).sampler(i).output());
+                if (unused)
+                {
+                    result.buffers = old;
+                    result.bufferViews = views;
+                    result.accessors = accessors;
+                }
+            }
+            result.firstAccessor.resize(aGraph.node_count());
+            auto const write_float = [&](scalar aValue)
+            {
+                auto const value = static_cast<float>(aValue);
+                auto const offset = result.data.size();
+                result.data.resize(offset + sizeof(float));
+                std::memcpy(result.data.data() + offset, &value, sizeof(float));
+            };
+            for (index n = 0u; n < aGraph.node_count(); ++n)
+            {
+                auto const& instances = aGraph.node(n).instances();
+                if (instances.empty())
+                    continue;
+                result.firstAccessor[n] = static_cast<index>(result.accessors + result.written.size());
+                result.written.emplace_back(result.data.size(), instances.size(), 3u);
+                for (auto const& instance : instances)
+                    for (std::uint32_t c = 0u; c < 3u; ++c)
+                        write_float(instance.translation[c]);
+                result.written.emplace_back(result.data.size(), instances.size(), 4u);
+                for (auto const& instance : instances)
+                    for (std::uint32_t c = 0u; c < 4u; ++c)
+                        write_float(instance.rotation[c]);
+                result.written.emplace_back(result.data.size(), instances.size(), 3u);
+                for (auto const& instance : instances)
+                    for (std::uint32_t c = 0u; c < 3u; ++c)
+                        write_float(instance.scale[c]);
+            }
+            return result;
+        }
+
         void write_json(std::ostream& aOutput, i_scene_graph const& aGraph, std::optional<index> const& aBinaryBuffer)
         {
+            auto const instanced = instancing(aGraph);
             json_writer w{ aOutput };
             w.begin_object();
 
@@ -280,7 +388,8 @@ namespace neogfx::file
                 for (auto const& name : kept_member_names(aGraph.node(n).extensions()))
                     if (std::find(nodeExtensions.begin(), nodeExtensions.end(), name) == nodeExtensions.end())
                         nodeExtensions.push_back(name);
-            if (twoD || textureTransforms || lights || !nodeExtensions.empty())
+            bool const instances = !instanced.written.empty();
+            if (twoD || textureTransforms || lights || instances || !nodeExtensions.empty())
             {
                 w.begin_array("extensionsUsed");
                 if (twoD)
@@ -289,6 +398,8 @@ namespace neogfx::file
                     w.value({}, sTextureTransformExtension);
                 if (lights)
                     w.value({}, sLightsExtension);
+                if (instances)
+                    w.value({}, sInstancingExtension);
                 for (auto const& name : nodeExtensions)
                     w.value({}, name);
                 w.end_array();
@@ -385,11 +496,17 @@ namespace neogfx::file
                     }
                     if (!node.weights().empty())
                         w.numbers("weights", node.weights());
-                    if (node.has_light() || !node.extensions().empty())
+                    auto const& firstInstanceAccessor = instanced.firstAccessor[n];
+                    if (node.has_light() || firstInstanceAccessor || !node.extensions().empty())
                     {
                         w.begin_object("extensions");
                         if (node.has_light())
                             w.begin_object(sLightsExtension).value("light", node.light()).end_object();
+                        if (firstInstanceAccessor)
+                            w.begin_object(sInstancingExtension).begin_object("attributes").
+                                value("TRANSLATION", *firstInstanceAccessor).
+                                value("ROTATION", *firstInstanceAccessor + 1u).
+                                value("SCALE", *firstInstanceAccessor + 2u).end_object().end_object();
                         write_kept_members(w, node.extensions());
                         w.end_object();
                     }
@@ -628,10 +745,10 @@ namespace neogfx::file
                 w.end_array();
             }
 
-            if (aGraph.accessor_count() > 0u)
+            if (instanced.accessors > 0u || instances)
             {
                 w.begin_array("accessors");
-                for (index a = 0u; a < aGraph.accessor_count(); ++a)
+                for (index a = 0u; a < instanced.accessors; ++a)
                 {
                     auto const& accessor = aGraph.accessor(a);
                     w.begin_object().name(accessor.name());
@@ -670,13 +787,24 @@ namespace neogfx::file
                     }
                     w.end_object();
                 }
+                for (auto const& [offset, count, components] : instanced.written)
+                {
+                    w.begin_object();
+                    w.value("bufferView", instanced.bufferViews);
+                    if (offset != 0u)
+                        w.value("byteOffset", static_cast<std::uint64_t>(offset));
+                    w.value("componentType", static_cast<std::uint32_t>(accessor_component_type::FLOAT));
+                    w.value("count", static_cast<std::uint64_t>(count));
+                    w.value("type", components == 4u ? "VEC4" : "VEC3");
+                    w.end_object();
+                }
                 w.end_array();
             }
 
-            if (aGraph.buffer_view_count() > 0u)
+            if (instanced.bufferViews > 0u || instances)
             {
                 w.begin_array("bufferViews");
-                for (index v = 0u; v < aGraph.buffer_view_count(); ++v)
+                for (index v = 0u; v < instanced.bufferViews; ++v)
                 {
                     auto const& view = aGraph.buffer_view(v);
                     w.begin_object().name(view.name());
@@ -690,13 +818,15 @@ namespace neogfx::file
                         w.value("target", static_cast<std::uint32_t>(view.target()));
                     w.end_object();
                 }
+                if (instances)
+                    w.begin_object().value("buffer", instanced.buffers).value("byteLength", static_cast<std::uint64_t>(instanced.data.size())).end_object();
                 w.end_array();
             }
 
-            if (aGraph.buffer_count() > 0u)
+            if (instanced.buffers > 0u || instances)
             {
                 w.begin_array("buffers");
-                for (index b = 0u; b < aGraph.buffer_count(); ++b)
+                for (index b = 0u; b < instanced.buffers; ++b)
                 {
                     auto const& buffer = aGraph.buffer(b);
                     w.begin_object().name(buffer.name());
@@ -706,6 +836,9 @@ namespace neogfx::file
                             base64_encode(buffer.data<std::byte>(), buffer.byte_length()));
                     w.end_object();
                 }
+                if (instances)
+                    w.begin_object().value("name", sInstancesBuffer).value("byteLength", static_cast<std::uint64_t>(instanced.data.size())).
+                        value("uri", "data:application/octet-stream;base64," + base64_encode(instanced.data.data(), instanced.data.size())).end_object();
                 w.end_array();
             }
 
@@ -1053,7 +1186,8 @@ namespace neogfx::file
             write_json(aOutput, aGraph, std::nullopt);
             return;
         }
-        bool const hasBinary = aGraph.buffer_count() > 0u;
+        // (n.b. not the instances' buffer of a graph loaded from a file with them, see instancing)
+        bool const hasBinary = instancing(aGraph).buffers > 0u;
         std::ostringstream jsonStream;
         write_json(jsonStream, aGraph, hasBinary ? std::optional<index>{ 0u } : std::nullopt);
         auto json = jsonStream.str();
@@ -1164,6 +1298,10 @@ namespace neogfx::file
             else if (extension == sGameExtension)
             {
                 // (kept on nodes)
+            }
+            else if (extension == sInstancingExtension)
+            {
+                // (read below)
             }
             else
                 iWarnings.push_back("extension '" + extension + "' not supported (kept on nodes, ignored elsewhere)");
@@ -1434,10 +1572,59 @@ namespace neogfx::file
                 json_writer w{ kept };
                 w.begin_object();
                 bool keptAny = false;
+                // (the instancing extension read into the node's instances, if it can be: else kept)
+                auto const read_instances = [&](json_value const& aExtension)
+                {
+                    auto const attributes = member(aExtension, "attributes");
+                    if (!attributes)
+                        return false;
+                    std::optional<std::size_t> count;
+                    std::vector<scalar> values[3];
+                    char const* const names[3] = { "TRANSLATION", "ROTATION", "SCALE" };
+                    std::uint32_t const expected[3] = { 3u, 4u, 3u };
+                    try
+                    {
+                        for (std::uint32_t a = 0u; a < 3u; ++a)
+                        {
+                            auto const accessor = index_of(*attributes, names[a]);
+                            if (accessor == invalid_index)
+                                continue;
+                            if (accessor >= m.accessor_count())
+                                return false;
+                            std::uint32_t components = 0u;
+                            values[a] = read_accessor(m, accessor, components);
+                            if (components != expected[a] || (count && *count != m.accessor(accessor).count()))
+                                return false;
+                            count = m.accessor(accessor).count();
+                        }
+                    }
+                    catch (std::exception const&)
+                    {
+                        return false;
+                    }
+                    if (!count)
+                        return false;
+                    for (std::size_t i = 0u; i < *count; ++i)
+                    {
+                        i_node::trs_transform instance;
+                        if (!values[0].empty())
+                            instance.translation = vec3{ values[0][i * 3u], values[0][i * 3u + 1u], values[0][i * 3u + 2u] };
+                        if (!values[1].empty())
+                            instance.rotation = vec4{ values[1][i * 4u], values[1][i * 4u + 1u], values[1][i * 4u + 2u], values[1][i * 4u + 3u] };
+                        if (!values[2].empty())
+                            instance.scale = vec3{ values[2][i * 3u], values[2][i * 3u + 1u], values[2][i * 3u + 2u] };
+                        newNode.instances().push_back(instance);
+                    }
+                    return true;
+                };
                 for (auto extension : children(*extensions))
                 {
                     if (extension->name().to_std_string_view() == sLightsExtension)
                         newNode.set_light(index_of(*extension, "light"));
+                    else if (extension->name().to_std_string_view() == sInstancingExtension && read_instances(*extension))
+                    {
+                        // (read into the node)
+                    }
                     else
                     {
                         write_value(w, extension->name().to_std_string_view(), *extension);

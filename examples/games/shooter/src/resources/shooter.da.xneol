@@ -133,6 +133,10 @@
         <target>Venskabelig beskydning: %1%</target>
     </text>
     <text>
+        <source>Paper clips: %1%</source>
+        <target>Papirclips: %1%</target>
+    </text>
+    <text>
         <source>On</source>
         <target>Til</target>
     </text>

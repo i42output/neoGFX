@@ -126,14 +126,27 @@ namespace shooter
         }
 
         // the physics world's time step, and its masks (colliders whose masks share a bit don't collide): the soldiers' share one
-        // with each other and with the level (the match keeps them apart and out of it); the rifles' none
+        // with each other and with the level (the match keeps them apart and out of it); each rifle has one of its own (so that rifles
+        // hit each other); the soldiers' feet have every one (so that they hit only what has none: the paper clips, which hit
+        // everything)
         constexpr scalar PhysicsTimeStep = 1.0 / 120.0;
         constexpr std::uint64_t SoldierMask = neogfx::game::scene_graph_canvas::SceneColliderMask | 0x1ull;
-        constexpr std::uint64_t RifleMask = 0x0ull;
+        constexpr std::uint64_t FeetMask = ~0x0ull;
+        constexpr std::uint64_t PaperClipMask = 0x0ull;
+        std::uint64_t rifle_mask(std::size_t aFighter)
+        {
+            // (bits 1 to 62: not the soldiers' (or the ragdolls', bit 0) or the level's)
+            return 0x2ull << (aFighter % 62u);
+        }
         constexpr float RifleMass = 3.5f;       // kg
         constexpr float SoldierRadius = 0.28f;  // (a capsule round the soldier's body: inside the match's box)
         constexpr float SoldierShins = 0.45f;   // (and above its shins: it steps over rifles lying on the ground, rather than pushing
                                                 // them along in front of it)
+        constexpr float FeetRadius = 0.16f;     // (its feet: a capsule up to its shins, kicking paper clips about, from under the floor
+        constexpr float FeetLow = -0.6f;        // (it doesn't hit the level): upright where they lie (and deep, so that the way out of
+                                                // it is to the side), so that it pushes them aside, not down into the floor)
+        constexpr float PaperClipMass = 0.4f;   // kg (light, for its size: kicked a long way)
+        constexpr std::size_t PaperClipCount = 300u;
 
         // the physics engine: one that neoGFX was built with, if any, else its own
         neogfx::game::physics_engine preferred_physics_engine()
@@ -197,8 +210,9 @@ namespace shooter
         }
 
         // the game's settings, from one session to the next (see neogfx::settings: shooter.xml, in the app's settings folder): friendly
-        // fire (off unless chosen); n.b. the language is the app's (see neogfx::i_app::save_language)
+        // fire and the paper clips (each off unless chosen); n.b. the language is the app's (see neogfx::i_app::save_language)
         neolib::string const FriendlyFire{ "game.rules.friendly_fire" };
+        neolib::string const PaperClips{ "game.scenery.paper_clips" };
 
         std::unique_ptr<neogfx::settings> game_settings()
         {
@@ -209,6 +223,8 @@ namespace shooter
             result->register_category(neolib::string{ "game" }, neolib::string{ "Game" });
             result->register_group(neolib::string{ "game.rules" }, neolib::string{ "Rules" });
             result->register_setting<bool>(FriendlyFire, false, neolib::string{ "Friendly fire: %?%" });
+            result->register_group(neolib::string{ "game.scenery" }, neolib::string{ "Scenery" });
+            result->register_setting<bool>(PaperClips, false, neolib::string{ "Paper clips: %?%" });
             return result;
         }
 
@@ -268,10 +284,12 @@ namespace shooter
         if (!ecs().archetype_registered(neogfx::game::ragdoll_joint_archetype()))
             ecs().register_archetype(neogfx::game::ragdoll_joint_archetype());
         iSoldierBodies.assign(iMatch.fighters().size(), neogfx::game::null_entity);
+        iSoldierFeet.assign(iMatch.fighters().size(), neogfx::game::null_entity);
         set_physics_engine(preferred_physics_engine());
         iGameSettings = game_settings();
         iFriendlyFire = iGameSettings->setting(FriendlyFire).value<bool>();
         iMatch.set_friendly_fire(iFriendlyFire);
+        set_paper_clips(iGameSettings->setting(PaperClips).value<bool>());
 
         // mouse look: while the pointer is locked to this view, the mouse's own motion turns the player
         iMouseSink += neogfx::service<neogfx::i_mouse>().moved_relative()([this](neogfx::delta const& aMotion)
@@ -746,6 +764,18 @@ namespace shooter
             if (own || iFlashFor[i] <= 0.0)
                 hide(rig.flash);
         }
+        // the paper clips, where they've been kicked to (their colour's node's instances; a node with none, its colour's clips none or
+        // the clips off, hidden: it would be drawn once, where it is)
+        for (auto node : iPaperClipNodes)
+            if (node != sg::invalid_index && g.node(node).instances().empty())
+                hide(node);
+        for (auto const& clip : iPaperClips)
+        {
+            auto const& body = iPhysics->ecs().component<neogfx::game::rigid_body>().entity_record_no_lock(clip.body);
+            auto const placement = neogfx::game::to_transformation_matrix(body).as<scalar>();
+            g.node(iPaperClipNodes[clip.colour]).instances()[clip.instance] =
+                sg::i_node::trs_transform{ body.position.as<scalar>(), sg::scene_graph_3d::rotation_of(placement), vec3{ clip.scale, clip.scale, clip.scale } };
+        }
         // the camera: in the demo, the chase camera; in a game, the player's eye (and the view rifle in front of it)
         auto const& p = fighters[0];
         bool viewRifle = false;
@@ -862,14 +892,40 @@ namespace shooter
         {
             auto const& f = fighters[i];
             auto& entity = iSoldierBodies[i];
+            auto& feet = iSoldierFeet[i];
             if (!f.alive())
             {
-                if (entity != neogfx::game::null_entity)
-                {
-                    physics.destroy_entity(entity);
-                    entity = neogfx::game::null_entity;
-                }
+                for (auto* e : { &entity, &feet })
+                    if (*e != neogfx::game::null_entity)
+                    {
+                        physics.destroy_entity(*e);
+                        *e = neogfx::game::null_entity;
+                    }
                 continue;
+            }
+            // (and its feet: kinematic too, kicking paper clips; none while the clips are off: there's nothing else for them to kick)
+            if (!iPaperClipsOn)
+            {
+                if (feet != neogfx::game::null_entity)
+                {
+                    physics.destroy_entity(feet);
+                    feet = neogfx::game::null_entity;
+                }
+            }
+            else if (feet == neogfx::game::null_entity)
+            {
+                neogfx::game::box_collider_3d collider{ FeetMask };
+                collider.hull.push_back(neogfx::vec3f{ 0.0f, FeetLow, 0.0f });
+                collider.hull.push_back(neogfx::vec3f{ 0.0f, SoldierShins, 0.0f });
+                collider.shape = neogfx::game::collider_shape::Hull;
+                collider.radius = FeetRadius;
+                feet = physics.create_entity(body_archetype(), neogfx::game::rigid_body{ f.feet.as<float>(), 0.0f }, collider);
+            }
+            if (feet != neogfx::game::null_entity)
+            {
+                auto& body = physics.component<neogfx::game::rigid_body>().entity_record_no_lock(feet);
+                body.position = f.feet.as<float>();
+                body.velocity = f.velocity.as<float>();
             }
             // (kneeling or not: the capsule changed only as it kneels or stands, not as it eases down or up)
             auto const top = static_cast<float>(f.crouch < 0.5 ? match::Height : match::CrouchHeight) - SoldierRadius;
@@ -913,11 +969,116 @@ namespace shooter
         vec3 spinAxis{ axis(iRandom), axis(iRandom), axis(iRandom) };
         spinAxis = spinAxis.magnitude() > 1e-6 ? spinAxis.normalized() : vec3{ 1.0, 0.0, 0.0 };
         body.spin = (spinAxis * (4.0 + 4.0 * unit(iRandom))).as<float>();
-        neogfx::game::box_collider_3d collider{ RifleMask };
+        neogfx::game::box_collider_3d collider{ rifle_mask(aFighter) };
         collider.hull = neogfx::game::hull_of(iCtRigs[aFighter] ? iCtAssets->rifleVertices : iRifleVertices, rifle_centre());
         collider.shape = neogfx::game::collider_shape::Hull;
         collider.radius = 0.0015f;
         iDropped[aFighter] = dropped_rifle{ iPhysics->ecs().create_entity(body_archetype(), body, collider) };
+    }
+
+    void arena_view::scatter_paper_clips()
+    {
+        // oversized paper clips, of any colour, lying flat where they fit (all of one, on level ground: the floor, or on top of
+        // something; not where soldiers spawn, whose feet would come down on them; not on another), at any angle, some bigger than others; drawn
+        // instanced (GPU instancing: see i_node::instances), a node for each colour, each clip one of its instances
+        if (iPaperClipMeshes.empty())
+            iPaperClipMeshes = add_paper_clips(*iGraph);
+        auto const& meshes = iPaperClipMeshes;
+        auto const vertices = sg::mesh_positions(*iGraph, meshes[0]);
+        scalar extent = 0.0;
+        for (auto const& v : vertices)
+            extent = std::max(extent, std::abs(v.x));
+        auto const thickness = std::max_element(vertices.begin(), vertices.end(), [](vec3 const& a, vec3 const& b) { return a.y < b.y; })->y;
+        auto const& bounds = iLevel.bounds();
+        auto const spawns = iLevel.spawn_points();
+        std::uniform_real_distribution<scalar> unit{ 0.0, 1.0 };
+        std::vector<std::vector<sg::i_node::trs_transform>> instances(meshes.size());
+        std::vector<std::pair<vec3, scalar>> placed;  // (where each is, and its reach)
+        for (std::size_t attempt = 0u; attempt < PaperClipCount * 40u && iPaperClips.size() < PaperClipCount; ++attempt)
+        {
+            vec3 const at{ bounds.min.x + (bounds.max.x - bounds.min.x) * unit(iRandom), bounds.max.y + 1.0, bounds.min.z + (bounds.max.z - bounds.min.z) * unit(iRandom) };
+            auto const yaw = 2.0 * std::numbers::pi * unit(iRandom);
+            auto const scale = 0.75 + 0.55 * unit(iRandom);
+            vec3 const along{ std::cos(yaw), 0.0, -std::sin(yaw) };
+            vec3 const across{ -along.z, 0.0, along.x };
+            auto const reach = extent * scale;
+            auto const width = reach * 0.3;
+            if (std::any_of(spawns.begin(), spawns.end(), [&](neogames::scene::spawn_point const& aSpawn)
+                { return std::hypot(aSpawn.position.x - at.x, aSpawn.position.z - at.z) < reach + FeetRadius + 0.5; }))
+                continue;
+            if (std::any_of(placed.begin(), placed.end(), [&](std::pair<vec3, scalar> const& aOther)
+                { return std::hypot(aOther.first.x - at.x, aOther.first.z - at.z) < reach + aOther.second; }))
+                continue;
+            std::optional<scalar> ground;
+            bool fits = true;
+            for (auto const& offset : { vec3{}, along * reach + across * width, along * reach - across * width, along * -reach + across * width, along * -reach - across * width })
+            {
+                auto const hit = iLevel.raycast(at + offset, vec3{ 0.0, -1.0, 0.0 }, bounds.max.y - bounds.min.y + 2.0);
+                if (!hit || hit->normal.y < 0.95 || (ground && std::abs(hit->point.y - *ground) > 0.01))
+                {
+                    fits = false;
+                    break;
+                }
+                ground = hit->point.y;
+            }
+            if (!fits)
+                continue;
+            auto const colour = std::uniform_int_distribution<std::size_t>{ 0u, meshes.size() - 1u }(iRandom);
+            vec3 const position{ at.x, *ground + thickness * scale + 0.002, at.z };
+            auto const rotation = sg::scene_graph_3d::axis_angle(vec3{ 0.0, 1.0, 0.0 }, yaw);
+            neogfx::game::rigid_body body{ position.as<float>(), PaperClipMass };
+            body.angle = sg::scene_graph_3d::euler_angles(rotation).as<float>();
+            neogfx::game::box_collider_3d collider{ PaperClipMask };
+            // (its farthest point 128 ways: the 26 leave its loops' curves and legs out, a clip upended resting on a face of its
+            // hull that cuts through the wire, in the floor)
+            collider.hull = neogfx::game::hull_of(vertices, vec3{}, 128u);
+            for (auto& point : collider.hull)
+                point = point * static_cast<float>(scale);
+            collider.shape = neogfx::game::collider_shape::Hull;
+            collider.radius = 0.0015f;
+            iPaperClips.push_back(paper_clip{ colour, instances[colour].size(), iPhysics->ecs().create_entity(body_archetype(), body, collider), scale });
+            placed.emplace_back(at, reach);
+            instances[colour].push_back(sg::i_node::trs_transform{ position, rotation, vec3{ scale, scale, scale } });
+        }
+        // (a node for each colour, added as it first has clips, kept as they're turned off and on again; one without instances is
+        // hidden (see pose): it would be drawn once, where it is)
+        auto& roots = iGraph->scene(iGraph->active_scene()).nodes();
+        iPaperClipNodes.resize(meshes.size(), sg::invalid_index);
+        for (std::size_t colour = 0u; colour < meshes.size(); ++colour)
+        {
+            if (iPaperClipNodes[colour] == sg::invalid_index)
+            {
+                if (instances[colour].empty())
+                    continue;
+                iPaperClipNodes[colour] = iGraph->add_node("paper clips", sg::i_node::trs_transform{}, sg::invalid_index, meshes[colour]);
+                roots.push_back(iPaperClipNodes[colour]);
+            }
+            auto& nodeInstances = iGraph->node(iPaperClipNodes[colour]).instances();
+            nodeInstances.clear();
+            for (auto const& instance : instances[colour])
+                nodeInstances.push_back(instance);
+        }
+        iGraph->touch();
+    }
+
+    void arena_view::set_paper_clips(bool aOn)
+    {
+        // on: scattered afresh; off: their bodies gone from the physics world, their nodes left without instances (hidden: see pose),
+        // and the soldiers' feet, which kick only them (see place_soldiers)
+        iPaperClipsOn = aOn;
+        if (aOn)
+        {
+            if (iPaperClips.empty())
+                scatter_paper_clips();
+            return;
+        }
+        for (auto const& clip : iPaperClips)
+            iPhysics->ecs().destroy_entity(clip.body);
+        iPaperClips.clear();
+        for (auto node : iPaperClipNodes)
+            if (node != sg::invalid_index)
+                iGraph->node(node).instances().clear();
+        iGraph->touch();
     }
 
     void arena_view::make_dead_body(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld)
@@ -1062,11 +1223,12 @@ namespace shooter
     std::vector<std::string> arena_view::menu_items() const
     {
         // (the first starts or resumes a game, the second shows the settings, the third exits; in the settings, the physics
-        // engine, the language, friendly fire, then back)
+        // engine, the language, friendly fire, the paper clips, then back)
         if (iSettings)
             return { tr("Physics: %1%", { physics_engine_name(iPhysics->engine()) }),
                 tr("Language: %1%", { shown_language(neogfx::service<neogfx::i_app>().language().to_std_string()) }),
-                tr("Friendly fire: %1%", { iFriendlyFire ? tr("On") : tr("Off") }), tr("Back") };
+                tr("Friendly fire: %1%", { iFriendlyFire ? tr("On") : tr("Off") }),
+                tr("Paper clips: %1%", { iPaperClipsOn ? tr("On") : tr("Off") }), tr("Back") };
         if (iScreen == screen::Paused)
             return { tr("Resume Game"), tr("Settings"), tr("Exit") };
         return { tr("New Game"), tr("Settings"), tr("Exit") };
@@ -1142,6 +1304,13 @@ namespace shooter
             iFriendlyFire = !iFriendlyFire;
             iMatch.set_friendly_fire(iFriendlyFire);
             iGameSettings->setting(FriendlyFire).set_value(iFriendlyFire);
+            iGameSettings->apply_changes();
+        }
+        else if (aItem == 3u)
+        {
+            // the paper clips: off or on (at once: scattered afresh, or gone); saved for next time
+            set_paper_clips(!iPaperClipsOn);
+            iGameSettings->setting(PaperClips).set_value(iPaperClipsOn);
             iGameSettings->apply_changes();
         }
     }

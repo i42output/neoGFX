@@ -161,6 +161,9 @@ namespace shooter
 
     // the meshes (and their materials) of soldiers, added to a graph once
     soldier_assets add_soldier_assets(neogfx::scene_graph::scene_graph_3d& aGraph);
+    // oversized paper clips (for comic effect: litter, lying about), lying flat about their middle, their length along x, a mesh for
+    // each colour (bare steel, and vinyl coated), added to a graph once
+    std::vector<neogfx::scene_graph::index> add_paper_clips(neogfx::scene_graph::scene_graph_3d& aGraph);
     // the CT model and its rifle model (glTF files), added to a graph once (out of its scene: their nodes but a template); none if
     // a file is missing or isn't a rigged character (Mixamo's joints) and a rifle
     std::optional<ct_assets> add_ct_assets(neogfx::scene_graph::scene_graph_3d& aGraph, std::string const& aCharacterFile, std::string const& aRifleFile);

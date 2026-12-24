@@ -635,6 +635,12 @@ namespace neogfx
             virtual index light() const = 0;
             virtual neolib::i_vector<scalar> const& weights() const = 0;
             virtual neolib::i_vector<scalar>& weights() = 0;
+            // GPU instancing (glTF EXT_mesh_gpu_instancing): the node's mesh drawn once for each instance (by a single draw call), each
+            // placed by its transformation in the node's space (so that it is drawn at the node's world transformation times the
+            // instance's); none: drawn once, as usual; n.b. a skinned mesh's instances are ignored; they are read as the scene is drawn,
+            // so that changing them (moving instances, adding or removing them) needn't change the graph's revision
+            virtual neolib::i_vector<trs_transform> const& instances() const = 0;
+            virtual neolib::i_vector<trs_transform>& instances() = 0;
             // the node's glTF "extras" and its "extensions" other than those read into the graph (e.g. a game's
             // components), each as the text of a JSON object (empty: none); kept as they are by loading and saving
             virtual neolib::i_string const& extras() const = 0;

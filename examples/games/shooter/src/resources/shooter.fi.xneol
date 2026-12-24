@@ -141,6 +141,10 @@
         <target>Omien tuli: %1%</target>
     </text>
     <text>
+        <source>Paper clips: %1%</source>
+        <target>Paperiliittimet: %1%</target>
+    </text>
+    <text>
         <source>On</source>
         <target>Päällä</target>
     </text>

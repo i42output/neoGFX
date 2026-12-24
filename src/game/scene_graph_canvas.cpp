@@ -1050,13 +1050,35 @@ namespace neogfx::game
                 newEntity.color = sg::base_color(g, primitive);
                 newEntity.doubleSided = twoD || (primitive.has_material() && primitive.material() < g.material_count() &&
                     g.material(primitive.material()).double_sided());
-                for (auto const& v : localMesh.vertices)
+                auto const extend_bounds = [&](vec3 const& aPoint)
                 {
-                    auto const wv = *aWorld * v.as<scalar>();
                     if (!iBounds)
-                        iBounds.emplace(wv, wv);
+                        iBounds.emplace(aPoint, aPoint);
                     else
-                        iBounds = std::make_pair(iBounds->first.min(wv), iBounds->second.max(wv));
+                        iBounds = std::make_pair(iBounds->first.min(aPoint), iBounds->second.max(aPoint));
+                };
+                auto const& instances = g.node(n).instances();
+                if (instances.empty() || g.node(n).has_skin())
+                {
+                    for (auto const& v : localMesh.vertices)
+                        extend_bounds(*aWorld * v.as<scalar>());
+                }
+                else if (!localMesh.vertices.empty())
+                {
+                    // instanced (GPU instancing): its bounds' corners where each instance is (see update_entities)
+                    vec3 low = localMesh.vertices[0].as<scalar>();
+                    vec3 high = low;
+                    for (auto const& v : localMesh.vertices)
+                    {
+                        low = low.min(v.as<scalar>());
+                        high = high.max(v.as<scalar>());
+                    }
+                    for (auto const& instance : instances)
+                    {
+                        auto const placement = *aWorld * sg::i_node::to_matrix(instance);
+                        for (std::uint32_t corner = 0u; corner < 8u; ++corner)
+                            extend_bounds(placement * vec3{ (corner & 1u) ? high.x : low.x, (corner & 2u) ? high.y : low.y, (corner & 4u) ? high.z : low.z });
+                    }
                 }
                 // vertices are cached in model space and transformed (and skinned) on the GPU
                 model_transformation modelTransformation{ aWorld->as<float>() };
@@ -1286,7 +1308,15 @@ namespace neogfx::game
                     model.joints = existing->second;
                 }
                 else
+                {
                     model.matrix = transformation;
+                    // (instanced (GPU instancing): its node's instances, where they are now, in the node's space; n.b. its cached
+                    // vertices are unchanged)
+                    auto const& instances = g.node(e.node).instances();
+                    model.instances.resize(instances.size());
+                    for (std::size_t i = 0u; i < instances.size(); ++i)
+                        model.instances[i] = sg::i_node::to_matrix(instances[i]).as<float>();
+                }
             }
         }
         // the glow entities (2D)

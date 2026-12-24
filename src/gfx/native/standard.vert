@@ -2,7 +2,8 @@ void standard_vertex_shader(inout vec3 coord, inout vec4 color, inout vec3 world
 {
     vec4 position = vec4(coord, 1.0);
     // GPU model transformation (see game::model_transformation): the model table maps an entity id to the
-    // index of its model matrix in the model matrices; any skin joint matrices follow it
+    // index of its model matrix in the model matrices; any skin joint matrices (or, instanced, its other instances'
+    // model matrices) follow it
     if (VertexModel > 0.0)
     {
         uint first = bModelTable[uModelTableBase + uint(VertexModel + 0.5)];
@@ -21,7 +22,8 @@ void standard_vertex_shader(inout vec3 coord, inout vec4 color, inout vec3 world
             position = skinned;
             normal = skinnedNormal;
         }
-        mat4 model = bModelMatrices[first];
+        // (instanced (see game::model_transformation::instances): each instance's model matrix follows the one before it)
+        mat4 model = bModelMatrices[first + uint(gl_InstanceID)];
         position = model * position;
         coord = position.xyz / position.w;
         // a directional light in world space (uSceneLight.xyz towards the light; w is the scene_lighting: 0 unlit,

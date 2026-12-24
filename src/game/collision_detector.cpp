@@ -132,6 +132,7 @@ namespace neogfx::game
         if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
         {
             scoped_component_lock lock{ iBoxColliders, iRigidBodies };
+            iMoved.clear();
             for (auto entity : iBoxColliders.entities())
             {
                 auto const& info = iInfos.entity_record_no_lock(entity);
@@ -159,6 +160,7 @@ namespace neogfx::game
                 changed = changed || collider.currentTransformation != previousTransformation;
                 if (changed)
                 {
+                    iMoved.insert(entity);
                     auto const bounds = collider_aabb(collider, current_transformation(collider));
                     collider.currentAabb = aabbf{ bounds.min.template as<float>(), bounds.max.template as<float>() };
                 }
@@ -205,7 +207,8 @@ namespace neogfx::game
     void collision_detector<ColliderType, BroadphaseTreeType>::update_broadphase()
     {
         scoped_component_lock lock{ iBoxColliders };
-        iBroadphaseTree.full_update();
+        // (changed only where colliders have moved far: see aabb_octree/aabb_quadtree)
+        iBroadphaseTree.dynamic_update();
     }
 
     template<typename ColliderType, typename BroadphaseTreeType>
@@ -217,17 +220,40 @@ namespace neogfx::game
         scoped_component_lock lock{ iBoxColliders, iInfos };
         if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
         {
-            // (their boxes overlap: do their shapes, and by how much?)
+            std::scoped_lock restingLock{ iRestingMutex };
+            // (not moving: resting, or without a rigid body or massless, and not moved)
+            auto const still = [&](entity_id aEntity)
+            {
+                if (iResting.contains(aEntity))
+                    return true;
+                if (iMoved.contains(aEntity))
+                    return false;
+                return !iRigidBodies.has_entity_record_no_lock(aEntity) || iRigidBodies.entity_record_no_lock(aEntity).mass <= 0.0f;
+            };
+            // (each collider's bounds worked out once)
+            iBounds.clear();
+            auto const bounds = [&](entity_id aEntity, box_collider_3d const& aCollider) -> aabb const&
+            {
+                auto existing = iBounds.find(aEntity);
+                if (existing == iBounds.end())
+                    existing = iBounds.emplace(aEntity, collider_aabb(aCollider, current_transformation(aCollider))).first;
+                return existing->second;
+            };
+            // (their boxes overlap: do their shapes, and by how much? (resting entities' pairs looked for from the other side))
+            auto const resting = [&](entity_id aEntity) { return !iResting.empty() && iResting.contains(aEntity); };
             iBroadphaseTree.collisions([&](entity_id e1, entity_id e2)
             {
+                if (!iResting.empty() && (iResting.contains(e1) || iResting.contains(e2)) && still(e1) && still(e2))
+                    return;
                 auto const& first = iBoxColliders.entity_record_no_lock(e1);
                 auto const& second = iBoxColliders.entity_record_no_lock(e2);
-                if (auto const penetration = colliders_penetration(first, current_transformation(first), second, current_transformation(second)))
+                if (auto const penetration = colliders_penetration(first, current_transformation(first), second, current_transformation(second),
+                    bounds(e1, first), bounds(e2, second)))
                 {
                     Collision(e1, e2);
                     Contact(e1, e2, penetration->normal, penetration->depth);
                 }
-            });
+            }, resting);
         }
         else
             iBroadphaseTree.collisions([this](entity_id e1, entity_id e2)
@@ -236,6 +262,23 @@ namespace neogfx::game
             });
 
         iUpdated = false;
+    }
+
+    template<typename ColliderType, typename BroadphaseTreeType>
+    void collision_detector<ColliderType, BroadphaseTreeType>::set_resting(entity_id aEntity, bool aResting)
+    {
+        std::scoped_lock lock{ iRestingMutex };
+        if (aResting)
+            iResting.insert(aEntity);
+        else
+            iResting.erase(aEntity);
+    }
+
+    template<typename ColliderType, typename BroadphaseTreeType>
+    void collision_detector<ColliderType, BroadphaseTreeType>::clear_resting()
+    {
+        std::scoped_lock lock{ iRestingMutex };
+        iResting.clear();
     }
 
     template<typename ColliderType, typename BroadphaseTreeType>

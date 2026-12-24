@@ -197,6 +197,11 @@ namespace neogfx::game
             jobSystem = std::make_unique<JPH::JobSystemThreadPool>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers,
                 std::max(1, static_cast<int>(std::thread::hardware_concurrency()) - 1));
             system.Init(65536u, 0u, 65536u, 10240u, broadPhaseLayers, objectVsBroadPhase, objectPairs);
+            // (how far bodies may sink into each other uncorrected: Jolt's 2 cm (a little of what's thin, like a wire, left in
+            // the floor, at rest) made 2 mm)
+            auto settings = system.GetPhysicsSettings();
+            settings.mPenetrationSlop = 0.002f;
+            system.SetPhysicsSettings(settings);
             system.SetContactListener(this);
         }
         ~engine()

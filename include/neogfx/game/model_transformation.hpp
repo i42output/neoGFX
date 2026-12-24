@@ -40,6 +40,14 @@ namespace neogfx::game
     // vertexJoints/vertexWeights/vertexNormals are indexed as the mesh's vertices; changing them (or the mesh,
     // or the material) requires the entity's render cache to be made dirty as usual. vertexNormals (model space,
     // for lighting) are calculated from the mesh's faces if not supplied.
+    //
+    // GPU instancing: with instances (and not skinned), the mesh (its vertices cached once) is drawn once for each
+    // instance, by a single draw call, each instance placed by its matrix:
+    //
+    //     position = origin * rigid_body * mesh_filter::transformation * matrix * instances[i] * vertex
+    //
+    // with none, it is drawn once, as above. Changing them (or how many there are) doesn't require the render cache
+    // to be made dirty. n.b. an instanced entity's shadow is drawn into every shadow view (its bounds aren't known).
     struct model_transformation
     {
         mat44f matrix = mat44f::identity();
@@ -47,6 +55,18 @@ namespace neogfx::game
         std::vector<vec4f> vertexJoints;
         std::vector<vec4f> vertexWeights;
         std::vector<vec3f> vertexNormals;
+        std::vector<mat44f> instances;
+
+        // is it drawn once for each of its instances?
+        bool instanced() const
+        {
+            return joints.empty() && !instances.empty();
+        }
+        // how many times it is drawn
+        std::uint32_t instance_count() const
+        {
+            return instanced() ? static_cast<std::uint32_t>(instances.size()) : 1u;
+        }
 
         struct meta : i_component_data::meta
         {
@@ -62,7 +82,7 @@ namespace neogfx::game
             }
             static std::uint32_t field_count()
             {
-                return 5;
+                return 6;
             }
             static component_data_field_type field_type(std::uint32_t aFieldIndex)
             {
@@ -77,6 +97,8 @@ namespace neogfx::game
                     return component_data_field_type::Vec4f | component_data_field_type::Array;
                 case 4:
                     return component_data_field_type::Vec3f | component_data_field_type::Array;
+                case 5:
+                    return component_data_field_type::Mat44f | component_data_field_type::Array;
                 default:
                     throw invalid_field_index();
                 }
@@ -89,7 +111,8 @@ namespace neogfx::game
                     "Joints",
                     "Vertex Joints",
                     "Vertex Weights",
-                    "Vertex Normals"
+                    "Vertex Normals",
+                    "Instances"
                 };
                 return sFieldNames[aFieldIndex];
             }

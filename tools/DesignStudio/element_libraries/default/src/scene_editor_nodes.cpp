@@ -557,6 +557,7 @@ namespace neogfx::DesignStudio
         auto& target = iModel->node(copy);
         target.set_extensions(source.extensions());
         target.set_extras(source.extras());
+        target.instances() = source.instances();
         if (source.has_light())
             target.set_light(source.light());
         if (source.has_camera())

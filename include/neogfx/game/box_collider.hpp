@@ -22,6 +22,8 @@
 #include <neogfx/neogfx.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <numbers>
 #include <optional>
 #include <span>
 
@@ -329,6 +331,30 @@ namespace neogfx::game
         return hull;
     }
 
+    // (as above, its farthest point each of aDirections ways, spread evenly (a Fibonacci sphere): more of them, for a shape whose
+    // outline curves or reaches out between the 26 (a loop, a ring, a hook), so that it rests as it looks whichever way up)
+    inline vertices hull_of(std::span<vec3 const> aPoints, vec3 const& aCentre, std::uint32_t aDirections)
+    {
+        vertices hull;
+        auto const golden = std::numbers::pi * (3.0 - std::sqrt(5.0));
+        for (std::uint32_t i = 0u; i < aDirections; ++i)
+        {
+            auto const y = aDirections > 1u ? 1.0 - 2.0 * (i + 0.5) / aDirections : 0.0;
+            auto const r = std::sqrt(std::max(0.0, 1.0 - y * y));
+            vec3 const direction{ std::cos(golden * i) * r, y, std::sin(golden * i) * r };
+            std::optional<vec3> farthest;
+            for (auto const& point : aPoints)
+                if (!farthest || point.dot(direction) > farthest->dot(direction))
+                    farthest = point;
+            if (!farthest)
+                continue;
+            auto const point = (*farthest - aCentre).as<float>();
+            if (std::find(hull.begin(), hull.end(), point) == hull.end())
+                hull.push_back(point);
+        }
+        return hull;
+    }
+
     // a 3D collider's current transformation (none: identity) in double precision
     inline std::optional<mat44> current_transformation(box_collider_3d const& aCollider)
     {
@@ -366,17 +392,38 @@ namespace neogfx::game
         });
     }
 
+    namespace collider_detail
+    {
+        // (see colliders_penetration; the colliders' bounds (as collider_aabb) known, or not)
+        inline std::optional<shape_penetration> penetration(box_collider_3d const& aFirst, std::optional<mat44> const& aFirstTransformation,
+            box_collider_3d const& aSecond, std::optional<mat44> const& aSecondTransformation, aabb const* aFirstBounds, aabb const* aSecondBounds);
+    }
+
     // If two 3D colliders' shapes overlap, how much (see shape_penetration: the first moved along normal by depth separates
     // them)? (a Triangles collider: its triangle most overlapping)
     inline std::optional<shape_penetration> colliders_penetration(box_collider_3d const& aFirst, std::optional<mat44> const& aFirstTransformation,
         box_collider_3d const& aSecond, std::optional<mat44> const& aSecondTransformation)
     {
-        using namespace collider_detail;
+        return collider_detail::penetration(aFirst, aFirstTransformation, aSecond, aSecondTransformation, nullptr, nullptr);
+    }
+
+    // (as above, their bounds (as collider_aabb gives them) known: they aren't worked out again)
+    inline std::optional<shape_penetration> colliders_penetration(box_collider_3d const& aFirst, std::optional<mat44> const& aFirstTransformation,
+        box_collider_3d const& aSecond, std::optional<mat44> const& aSecondTransformation, aabb const& aFirstBounds, aabb const& aSecondBounds)
+    {
+        return collider_detail::penetration(aFirst, aFirstTransformation, aSecond, aSecondTransformation, &aFirstBounds, &aSecondBounds);
+    }
+
+    inline std::optional<shape_penetration> collider_detail::penetration(box_collider_3d const& aFirst, std::optional<mat44> const& aFirstTransformation,
+        box_collider_3d const& aSecond, std::optional<mat44> const& aSecondTransformation, aabb const* aFirstBounds, aabb const* aSecondBounds)
+    {
         std::optional<shape_penetration> result;
-        auto const secondBounds = support_aabb(aSecond, aSecondTransformation, 0u, aSecond.hull.size());
+        auto const secondBounds = aSecondBounds ? *aSecondBounds : support_aabb(aSecond, aSecondTransformation, 0u, aSecond.hull.size());
         any_part(aFirst, [&](std::size_t aFirstStart, std::size_t aFirstCount)
         {
-            auto const firstBounds = support_aabb(aFirst, aFirstTransformation, aFirstStart, aFirstCount);
+            // (a Triangles collider's part: a triangle, its bounds its own)
+            auto const firstBounds = aFirstBounds && aFirst.shape != collider_shape::Triangles ? *aFirstBounds :
+                support_aabb(aFirst, aFirstTransformation, aFirstStart, aFirstCount);
             if (!intersects(firstBounds, secondBounds))
                 return false;
             any_part(aSecond, [&](std::size_t aSecondStart, std::size_t aSecondCount)

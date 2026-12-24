@@ -261,7 +261,7 @@ namespace neogfx
         void set_index_buffer(gpu_buffer aBuffer) final;
     public:
         void draw_arrays(gpu_primitive aPrimitive, std::size_t aFirst, std::size_t aCount) final;
-        void draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount) final;
+        void draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount, std::uint32_t aInstances = 1u) final;
         void texture_barrier() final;
         bool has_texture_barrier() const final { return true; }
     public:

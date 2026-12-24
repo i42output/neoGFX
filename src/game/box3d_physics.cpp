@@ -128,7 +128,12 @@ namespace neogfx::game
                     std::vector<b3Vec3> points;
                     for (auto const& p : aShape.points)
                         points.push_back(to_box3d(p));
-                    auto* const hull = points.size() >= 4u ? b3CreateHull(points.data(), static_cast<int>(points.size()), static_cast<int>(points.size())) : nullptr;
+                    // (simplified by Box3D, if need be, to fit its limits (128 vertices, faces and edges): to begin with, to 44 vertices
+                    // (a hull of v vertices has as many as 3v - 6 edges), then halved until it does)
+                    b3HullData* hull = nullptr;
+                    if (points.size() >= 4u)
+                        for (int vertices = std::min(static_cast<int>(points.size()), 44); hull == nullptr && vertices >= 4; vertices /= 2)
+                            hull = b3CreateHull(points.data(), static_cast<int>(points.size()), vertices);
                     if (hull == nullptr)
                     {
                         // (too few points, or flat: a small sphere at their middle)

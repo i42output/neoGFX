@@ -145,6 +145,10 @@
         <target>友军伤害：%1%</target>
     </text>
     <text>
+        <source>Paper clips: %1%</source>
+        <target>回形针：%1%</target>
+    </text>
+    <text>
         <source>On</source>
         <target>开</target>
     </text>

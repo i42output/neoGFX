@@ -75,13 +75,16 @@ namespace neogfx
     template <>
     struct gpu_attribute_type_of<std::uint16_t> { static constexpr gpu_attribute_type type = gpu_attribute_type::UnsignedShort; };
 
-    // a scene mesh's vertices and indices in a scene buffer (see native_scene_buffer)
+    // a scene mesh's vertices and indices in a scene buffer (see native_scene_buffer), and how many instances of it are drawn
+    // (GPU instancing: see game::model_transformation::instances; each instance's model matrix follows the one before it in the
+    // model matrices, so that the vertex shaders' gl_InstanceID picks it)
     struct gpu_mesh_range
     {
         std::uint32_t vertexStart;
         std::uint32_t vertexEnd;
         std::uint32_t indexStart;
         std::uint32_t indexEnd;
+        std::uint32_t instances = 1u;
     };
 
     // a scene mesh's alpha test (glTF alpha mode MASK) when drawn into the shadow maps: its base colour texture, that
@@ -177,7 +180,8 @@ namespace neogfx
         // drawing (with the active shader program, the bound vertex array and the current state)
     public:
         virtual void draw_arrays(gpu_primitive aPrimitive, std::size_t aFirst, std::size_t aCount) = 0;
-        virtual void draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount) = 0;
+        // (aInstances: drawn that many times (GPU instancing), gl_InstanceID counting them from 0)
+        virtual void draw_elements(gpu_primitive aPrimitive, std::size_t aFirstIndex, std::size_t aCount, std::uint32_t aInstances = 1u) = 0;
         // make what has been drawn so far visible to what is drawn next (glTextureBarrier)
         virtual void texture_barrier() = 0;
         // whether texture_barrier() can do that (if not, nothing may sample the render target it is drawing to)
@@ -221,8 +225,8 @@ namespace neogfx
         virtual bool scene_shadows_available(i_standard_shader_program& aProgram) = 0;
         // depth only, into the shadow map atlas (see scene_shadow_atlas), which is then bound to reserved_texture_unit::PbrShadow:
         // the first aDirectionalViews of the cascade views (the others unused) and any point lights' views; each view draws the
-        // meshes that can cast shadows into it (aCasters: a flag for each view's meshes, view by view); n.b. the state is
-        // unchanged
+        // meshes that can cast shadows into it (aCasters: a flag for each view's meshes, view by view), each mesh's instances
+        // (see gpu_mesh_range) drawn; n.b. the state is unchanged
         virtual void draw_scene_shadow_maps(i_standard_shader_program& aProgram, native_scene_buffer& aSceneBuffer,
             std::vector<mat44> const& aViews, std::uint32_t aDirectionalViews,
             std::vector<std::optional<gpu_mesh_range>> const& aMeshes, std::vector<std::optional<scene_shadow_alpha_test>> const& aAlphaTests,

@@ -20,6 +20,10 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <mutex>
+#include <unordered_map>
+#include <unordered_set>
+
 #include <neogfx/core/event.hpp>
 #include <neogfx/game/system.hpp>
 #include <neogfx/game/aabb_quadtree.hpp>
@@ -73,6 +77,11 @@ namespace neogfx::game
         ~collision_detector();
     public:
         std::optional<entity_id> entity_at(const vec3& aPoint) const;
+        // (3D) resting entities (see simple_physics: bodies asleep): their pairs with each other, and with what isn't moving (what
+        // has no rigid body, or a massless one, and hasn't moved since the update before), aren't tested (there being nothing new
+        // to find: no Collision or Contact for them)
+        void set_resting(entity_id aEntity, bool aResting);
+        void clear_resting();
     public:
         bool apply() override;
     public:
@@ -94,6 +103,10 @@ namespace neogfx::game
         neolib::ecs::component<box_collider_type>& iBoxColliders;
         broadphase_tree_type iBroadphaseTree;
         std::atomic<bool> iUpdated;
+        std::mutex iRestingMutex;
+        std::unordered_set<entity_id> iResting;
+        std::unordered_set<entity_id> iMoved;   // (3D: those whose colliders moved in the last update)
+        std::unordered_map<entity_id, aabb> iBounds;    // (3D: as found in a detection, each collider's once)
     };
 
     class collision_detector_3d : public collision_detector<box_collider_3d, aabb_octree<box_collider_3d>>

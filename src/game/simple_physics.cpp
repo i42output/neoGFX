@@ -23,6 +23,7 @@
 #include <limits>
 #include <numbers>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <neogfx/core/async_thread.hpp>
 #include <neogfx/game/ecs.hpp>
@@ -683,6 +684,142 @@ namespace neogfx::game
         }
     };
 
+    // (3D) sleeping: a free body (with mass and a collider, not jointed, not accelerating itself) that has rested on something,
+    // barely moving (slower than SleepSpeed, turning slower than SleepSpin; touching it this step or the last, and as fast as a
+    // step's fall more, for one resting on something touches it only every other step), for SleepTime is put to sleep: it isn't moved (nor
+    // falls), its pairs with what isn't moving aren't tested (see collision_detector::set_resting), and what touches it finds it
+    // immovable. It's woken by something touching it that moves faster than WakeSpeed, or pushes into it more than WakeDepth;
+    // by the game changing its rigid body; and (all of them are) by colliders being added or removed (what one rested on may be
+    // gone). n.b. not with universal gravitation, or without collision response.
+    template <typename ColliderType>
+    struct simple_physics<ColliderType>::sleeping
+    {
+        static constexpr float SleepSpeed = 0.05f;  // metres per second
+        static constexpr float SleepSpin = 0.05f;   // radians per second
+        static constexpr float SleepTime = 0.5f;    // seconds
+        static constexpr float WakeSpeed = 0.1f;    // metres per second
+        static constexpr float WakeDepth = 0.01f;   // metres
+
+        std::unordered_map<entity_id, float> resting;           // (awake: how long it has been at rest)
+        std::unordered_map<entity_id, rigid_body> asleep;       // (asleep: its rigid body as it was left)
+        std::unordered_set<entity_id> touched;
+        std::unordered_set<entity_id> touchedBefore;    // (the step before's)
+        std::size_t colliders = 0u;
+
+        bool is_asleep(entity_id aEntity) const
+        {
+            return asleep.contains(aEntity);
+        }
+        bool enabled(simple_physics const& aPhysics) const
+        {
+            return aPhysics.iResponse.has_value() && !(aPhysics.universal_gravitation_enabled() && aPhysics.iPhysicalConstants.gravitationalConstant != 0.0);
+        }
+        void wake(simple_physics& aPhysics, entity_id aEntity)
+        {
+            if (asleep.erase(aEntity) != 0u)
+                aPhysics.iCollisionDetector.set_resting(aEntity, false);
+            resting.erase(aEntity);
+        }
+        void wake_all(simple_physics& aPhysics)
+        {
+            for (auto const& s : asleep)
+                aPhysics.iCollisionDetector.set_resting(s.first, false);
+            asleep.clear();
+            resting.clear();
+        }
+        // (before a step: those the game has changed, or that are gone or jointed, woken; all of them if colliders came or went)
+        void check(simple_physics& aPhysics)
+        {
+            if (!enabled(aPhysics))
+            {
+                wake_all(aPhysics);
+                return;
+            }
+            auto const count = aPhysics.iColliders.component_data().size();
+            if (count != colliders)
+            {
+                colliders = count;
+                wake_all(aPhysics);
+                return;
+            }
+            for (auto s = asleep.begin(); s != asleep.end();)
+            {
+                auto const entity = s->first;
+                bool wakes = !aPhysics.iRigidBodies.has_entity_record_no_lock(entity) || aPhysics.iInfos.entity_record_no_lock(entity).destroyed ||
+                    aPhysics.iJointed->index.contains(entity);
+                if (!wakes)
+                {
+                    auto const& now = aPhysics.iRigidBodies.entity_record_no_lock(entity);
+                    auto const& left = s->second;
+                    wakes = now.position != left.position || now.velocity != left.velocity || now.acceleration != left.acceleration ||
+                        now.angle != left.angle || now.spin != left.spin || now.mass != left.mass;
+                }
+                if (wakes)
+                {
+                    aPhysics.iCollisionDetector.set_resting(entity, false);
+                    s = asleep.erase(s);
+                }
+                else
+                    ++s;
+            }
+        }
+        // (after detection, before the response: those touched by something moving, or pushed into, woken)
+        void wake_touched(simple_physics& aPhysics, std::vector<contact> const& aContacts)
+        {
+            if (asleep.empty())
+                return;
+            auto const speed = [&](entity_id aEntity)
+            {
+                return aPhysics.iRigidBodies.has_entity_record_no_lock(aEntity) ? aPhysics.iRigidBodies.entity_record_no_lock(aEntity).velocity.magnitude() : 0.0f;
+            };
+            for (auto const& c : aContacts)
+            {
+                if (is_asleep(c.first) && (c.depth > WakeDepth || (!is_asleep(c.second) && speed(c.second) > WakeSpeed)))
+                    wake(aPhysics, c.first);
+                if (is_asleep(c.second) && (c.depth > WakeDepth || (!is_asleep(c.first) && speed(c.first) > WakeSpeed)))
+                    wake(aPhysics, c.second);
+            }
+        }
+        // (after the response: those at rest on something for long enough put to sleep)
+        void update(simple_physics& aPhysics, std::vector<contact> const& aContacts, float aElapsed)
+        {
+            if (!enabled(aPhysics))
+                return;
+            touchedBefore.swap(touched);
+            touched.clear();
+            for (auto const& c : aContacts)
+            {
+                touched.insert(c.first);
+                touched.insert(c.second);
+            }
+            auto const fall = (aPhysics.iPhysicalConstants.uniformGravity ? aPhysics.iPhysicalConstants.uniformGravity->magnitude() : 0.0f) * aElapsed;
+            for (auto& rigidBody : aPhysics.iRigidBodies.component_data())
+            {
+                auto const entity = aPhysics.iRigidBodies.entity(rigidBody);
+                if (is_asleep(entity))
+                    continue;
+                bool const candidate = rigidBody.mass > 0.0f && (touched.contains(entity) || touchedBefore.contains(entity)) &&
+                    !aPhysics.iInfos.entity_record_no_lock(entity).destroyed && aPhysics.iColliders.has_entity_record_no_lock(entity) &&
+                    !aPhysics.iJointed->index.contains(entity) && rigidBody.acceleration == vec3f{} &&
+                    rigidBody.velocity.magnitude() < SleepSpeed + fall && rigidBody.spin.magnitude() < SleepSpin;
+                if (!candidate)
+                {
+                    resting.erase(entity);
+                    continue;
+                }
+                auto& time = resting[entity];
+                time += aElapsed;
+                if (time < SleepTime)
+                    continue;
+                resting.erase(entity);
+                rigidBody.velocity = vec3f{};
+                rigidBody.spin = vec3f{};
+                asleep[entity] = rigidBody;
+                aPhysics.iCollisionDetector.set_resting(entity, true);
+            }
+        }
+    };
+
     template <typename ColliderType>
     simple_physics<ColliderType>::simple_physics(i_ecs& aEcs) :
         system<rigid_body, ColliderType>{ aEcs },
@@ -694,7 +831,8 @@ namespace neogfx::game
         iInfos{ aEcs.component<entity_info>() },
         iRigidBodies{ aEcs.component<rigid_body>() },
         iColliders{ aEcs.component<collider_type>() },
-        iJointed{ std::make_unique<jointed>() }
+        iJointed{ std::make_unique<jointed>() },
+        iSleeping{ std::make_unique<sleeping>() }
     {
         iSink += iCollisionDetector.Contact([this](entity_id aFirst, entity_id aSecond, vec3 const& aNormal, scalar aDepth)
         {
@@ -709,6 +847,10 @@ namespace neogfx::game
     template <typename ColliderType>
     simple_physics<ColliderType>::~simple_physics()
     {
+        // (nothing left resting for the collision detector: see sleeping)
+        if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+            if (!iSleeping->asleep.empty())
+                iCollisionDetector.clear_resting();
     }
 
     template <typename ColliderType>
@@ -771,7 +913,10 @@ namespace neogfx::game
             iGameWorld.ApplyingPhysics(previousTime);
             this->start_update(2);
             if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+            {
                 gather_jointed();
+                iSleeping->check(*this);
+            }
             bool useUniversalGravitation = (universal_gravitation_enabled() && iPhysicalConstants.gravitationalConstant != 0.0);
             if (useUniversalGravitation)
                 iRigidBodies.sort([](const rigid_body& lhs, const rigid_body& rhs) { return lhs.mass > rhs.mass; });
@@ -808,6 +953,9 @@ namespace neogfx::game
                         jointedBody->acceleration = totalForce / rigidBody1.mass + rotation_matrix(rigidBody1.angle) * rigidBody1.acceleration;
                         continue;
                     }
+                    // (asleep: not moved, see sleeping)
+                    if (iSleeping->is_asleep(entity1))
+                        continue;
                 }
                 // GCSE-level physics (Newtonian) going on here... :)
                 // v = u + at
@@ -843,7 +991,11 @@ namespace neogfx::game
                         std::scoped_lock lock2{ iContactsMutex };
                         contacts.swap(iContacts);
                     }
+                    if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+                        iSleeping->wake_touched(*this, contacts);
                     respond(contacts);
+                    if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+                        iSleeping->update(*this, contacts, elapsedTime);
                 }
                 iTime.apply();
             }
@@ -924,7 +1076,8 @@ namespace neogfx::game
                         if (!iRigidBodies.has_entity_record_no_lock(aEntity) || iInfos.entity_record_no_lock(aEntity).destroyed)
                             return {};
                         auto const& rigidBody = iRigidBodies.entity_record_no_lock(aEntity);
-                        if (rigidBody.mass <= 0.0f)
+                        // (asleep: immovable, see sleeping)
+                        if (rigidBody.mass <= 0.0f || iSleeping->is_asleep(aEntity))
                             return {};
                         joint_solver::body b;
                         b.entity = aEntity;
@@ -977,9 +1130,16 @@ namespace neogfx::game
             };
             auto* const first = body(c.first);
             auto* const second = body(c.second);
-            // (inverse masses: an immovable body's zero)
-            float const w1 = first && first->mass > 0.0f ? 1.0f / first->mass : 0.0f;
-            float const w2 = second && second->mass > 0.0f ? 1.0f / second->mass : 0.0f;
+            // (inverse masses: an immovable body's zero (as is one asleep: see sleeping))
+            bool asleep1 = false;
+            bool asleep2 = false;
+            if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+            {
+                asleep1 = iSleeping->is_asleep(c.first);
+                asleep2 = iSleeping->is_asleep(c.second);
+            }
+            float const w1 = first && first->mass > 0.0f && !asleep1 ? 1.0f / first->mass : 0.0f;
+            float const w2 = second && second->mass > 0.0f && !asleep2 ? 1.0f / second->mass : 0.0f;
             if (w1 + w2 <= 0.0f)
                 continue;
             // apart
