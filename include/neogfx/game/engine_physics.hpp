@@ -402,6 +402,8 @@ namespace neogfx::game
         virtual void simulate(float aTimeStep, std::vector<engine_contact>& aContacts) = 0;
         // position, orientation, velocity and angular velocity
         virtual void get_body_state(engine_body& aBody) const = 0;
+        // (asleep in the engine (not moving, its velocities zero): not read back while the game's rigid body is as last read)
+        virtual bool body_asleep(entity_id aEntity) const { (void)aEntity; return false; }
         // (the derived engine destroying its world: the bodies (and joints) it had are forgotten)
         void forget_bodies();
     private:

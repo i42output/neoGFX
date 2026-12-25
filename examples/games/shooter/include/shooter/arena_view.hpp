@@ -25,6 +25,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <optional>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <neogfx/gfx/scene_graph.hpp>
@@ -32,6 +33,10 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <neogfx/gfx/text/font.hpp>
 #include <neogfx/game/scene_graph_canvas.hpp>
 #include <neogfx/game/physics_world.hpp>
+#include <neogfx/game/box_collider.hpp>
+#include <neogfx/audio/i_audio_device.hpp>
+#include <neogfx/audio/i_audio_clip.hpp>
+#include <neogfx/audio/i_audio_sample.hpp>
 #include <neogfx/gui/widget/timer.hpp>
 
 #include <game_scene/level.hpp>
@@ -96,7 +101,8 @@ namespace shooter
             Paused      // (the pause menu)
         };
     private:
-        // (the CT team's model and its rifle (assets/ct.glb, rifle.glb, beside aLevel), if there are: else cyborgs, as the other team)
+        // (the CT team's model and its rifle (assets/ct.glb, rifle.glb, beside aLevel), and the cyborgs' (assets/cyborg.glb, holding
+        // the CTs' rifle), if there are: a team without its model made of a soldier's parts (see add_soldier))
         void build_scene(std::string const& aLevel);
         void start_game();
         void pause_game();
@@ -120,10 +126,17 @@ namespace shooter
         // a soldier's rifle falling from its hands as it dies (see dropped_rifle), and taken away as it respawns
         void drop_rifle(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld);
         void remove_rifle(std::size_t aFighter);
-        // litter: oversized paper clips lying about, bodies in the physics world (kicked about by the soldiers' feet); as many as
-        // chosen (see the settings: none, 250, 500 or 1000), scattered afresh as the number is chosen, gone if none
+        // litter: oversized paper clips lying about (kicked about by the soldiers' feet); as many as chosen (see the settings: none,
+        // 250, 500, 1000 or 10,000), scattered afresh as the number is chosen, gone if none; bodies in the physics world only while
+        // disturbed (see update_paper_clips): woken (a body made, where it lies) as something that could move it comes near, and
+        // rested (its body gone) once it's still, with nothing near
         void scatter_paper_clips();
         void set_paper_clips(std::size_t aCount);
+        void update_paper_clips(scalar aDelta);
+        // a round fired from aFrom (its report: see iRifleSound), the player's own (aOwn) as loud as it gets
+        void play_shot(vec3 const& aFrom, bool aOwn);
+        void wake_paper_clip(std::size_t aClip);
+        void rest_paper_clip(std::size_t aClip);
         // a fighter's ragdoll, as it dies (pushed away from whoever killed it), and gone as it respawns
         void make_dead_body(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld);
         void remove_dead_body(std::size_t aFighter);
@@ -149,7 +162,9 @@ namespace shooter
         soldier_assets iSoldierAssets;
         std::vector<soldier_rig> iRigs;             // (by fighter)
         std::optional<ct_assets> iCtAssets;         // (the CT team's model, if there is one: see add_ct_assets)
-        std::vector<std::optional<ct_rig>> iCtRigs; // (by fighter: the CT team's)
+        std::optional<ct_assets> iCyborgAssets;     // (the cyborg team's)
+        std::vector<ct_assets const*> iCharacterAssets; // (by fighter: its team's model, if there is one)
+        std::vector<std::optional<ct_rig>> iCtRigs; // (by fighter: its model's rig, if its team has a model)
         std::vector<ct_gait> iGaits;                // (by fighter: how their legs are turned; the CT team's, where they are in their clips)
         std::vector<neogfx::scene_graph::index> iDroppedCtRifles;   // (by fighter: the CT team's dropped rifles' models)
         neogfx::scene_graph::index iViewCtRifle = neogfx::scene_graph::invalid_index;
@@ -191,10 +206,32 @@ namespace shooter
         {
             std::size_t colour;     // (its colour's node: see iPaperClipNodes)
             std::size_t instance;   // (which of that node's instances it is)
-            neogfx::game::entity_id body;
-            scalar scale;
+            std::size_t size;       // (its size: its scale, and its hull, see iPaperClipHulls)
+            neogfx::game::entity_id body = neogfx::game::null_entity;   // (while it's awake)
+            vec3 position;          // (where it lies (awake: where it lay as it woke))
+            neogfx::vec4 rotation;
+            vec3 checked;           // (awake: where it was, and its angle, when those lying on it were last thought of)
+            neogfx::vec3f checkedAngle;
+            scalar still = 0.0;     // (awake: how long it's been still, in seconds; and where it was, and its angle, a frame ago)
+            vec3 previous;
+            neogfx::vec3f previousAngle;
+            std::int64_t cell = 0;  // (where it lies: see iPaperClipGrid)
+            std::vector<std::size_t> supports;      // (the clips it lies on)
+            std::vector<std::size_t> dependents;    // (the clips lying on it)
         };
         std::vector<paper_clip> iPaperClips;
+        std::unordered_map<std::int64_t, std::vector<std::size_t>> iPaperClipGrid;  // (the clips, by where they lie, in squares)
+        std::vector<std::size_t> iAwakePaperClips;
+        std::vector<neogfx::game::vertices> iPaperClipHulls;    // (by size: a clip's collider's hull)
+        scalar iPaperClipExtent = 0.0;          // (half a clip's length, at scale 1)
+        scalar iPaperClipThickness = 0.0;       // (half its thickness)
+        scalar iPaperClipRestIn = 0.0;          // (until those still are thought of: see update_paper_clips)
+        // the rifle's report (assets/rifle.wav: a single shot), on the app's audio (none if there's no device, or no file): each
+        // round fired, by anyone, played once, quieter the further it is from the camera (a few at once at most: the oldest cut short)
+        neogfx::i_audio_device* iAudio = nullptr;
+        neogfx::ref_ptr<neogfx::i_audio_clip> iRifleClip;
+        neogfx::ref_ptr<neogfx::i_audio_sample> iRifleSound;
+        std::vector<neogfx::audio_playback_id> iRifleVoices;
         std::vector<neogfx::scene_graph::index> iPaperClipMeshes;  // (by colour: added once, as they're first scattered)
         std::vector<neogfx::scene_graph::index> iPaperClipNodes;   // (by colour: drawn instanced, a clip for each instance)
         neolib::sink iPhysicsSink;

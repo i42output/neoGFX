@@ -94,8 +94,9 @@ namespace shooter
         scalar fallen = 0.0;    // 0 alive .. 1 lying dead (fallen backwards)
     };
 
-    // A counter-terrorist (CT): a model made elsewhere (e.g. Meshy), a glTF skinned mesh on a Mixamo skeleton (in its own units,
-    // its feet at its origin, facing +z), holding a rifle model of its own (its barrel along x). A CT soldier is a soldier (see
+    // A character model (a counter-terrorist (CT), or a cyborg): a model made elsewhere (e.g. Meshy), a glTF skinned mesh on a Mixamo
+    // skeleton (in its own units, its feet at its origin, facing +z), holding a rifle model of its own (its barrel along x). A CT
+    // (or cyborg) soldier is a soldier (see
     // add_soldier) whose body and rifle are hidden: its skeleton is posed to follow the soldier's (see pose_ct), its rifle laid
     // over the soldier's (scaled so that its butt and muzzle are the soldier's rifle's), its hands on its rifle's grips.
     struct ct_assets
@@ -107,6 +108,11 @@ namespace shooter
             neogfx::scene_graph::i_node::trs_transform bind;
             neogfx::vec4 bindRotation;                  // in a soldier's space (see soldier_rig): metres, facing -z
             vec3 bindPosition;
+            // a finger's (alive, its hands on its rifle): how far it bends at this joint (radians) round a grip, on which hand (0:
+            // left, 1: right), and its next joint (the way it points; itself, its last joint)
+            scalar grip = 0.0;
+            std::size_t hand = 0u;
+            std::size_t next = ~std::size_t{};
         };
         // the joints it is posed by (Mixamo's)
         enum role : std::size_t
@@ -122,6 +128,8 @@ namespace shooter
         std::vector<joint> joints;                      // (the skin's, in its order)
         std::vector<std::size_t> order;                 // (the joints, parents first)
         std::array<std::size_t, RoleCount> role;
+        // each hand's (left, right) first joints of its index, middle and little fingers (its palm's way; none if it has no fingers)
+        std::array<std::array<std::size_t, 3u>, 2u> palm = { { { ~std::size_t{}, ~std::size_t{}, ~std::size_t{} }, { ~std::size_t{}, ~std::size_t{}, ~std::size_t{} } } };
         neogfx::scene_graph::index body;                // the skinned mesh
         neogfx::scene_graph::index inverseBindMatrices;
         neogfx::scene_graph::index rifle;               // the rifle mesh
@@ -164,9 +172,11 @@ namespace shooter
     // oversized paper clips (for comic effect: litter, lying about), lying flat about their middle, their length along x, a mesh for
     // each colour (bare steel, and vinyl coated), added to a graph once
     std::vector<neogfx::scene_graph::index> add_paper_clips(neogfx::scene_graph::scene_graph_3d& aGraph);
-    // the CT model and its rifle model (glTF files), added to a graph once (out of its scene: their nodes but a template); none if
-    // a file is missing or isn't a rigged character (Mixamo's joints) and a rifle
-    std::optional<ct_assets> add_ct_assets(neogfx::scene_graph::scene_graph_3d& aGraph, std::string const& aCharacterFile, std::string const& aRifleFile);
+    // a character model (a CT's, or a cyborg's) and its rifle model (glTF files), added to a graph once (out of its scene: their
+    // nodes but a template); none if a file is missing or isn't a rigged character (Mixamo's joints) and a rifle; its rifle
+    // another's (aRifleOf: the rifle model not loaded again), if given
+    std::optional<ct_assets> add_ct_assets(neogfx::scene_graph::scene_graph_3d& aGraph, std::string const& aCharacterFile, std::string const& aRifleFile,
+        ct_assets const* aRifleOf = nullptr);
     // a soldier's CT: its skeleton and body (under the soldier's root) and rifle (on the soldier's rifle)
     ct_rig add_ct(neogfx::scene_graph::scene_graph_3d& aGraph, ct_assets const& aAssets, soldier_rig const& aSoldier, std::string const& aName);
     // a CT's gait, a moment on (its legs turned first: see neogames::scene::turn_legs): on its feet, its cycle turning as fast as

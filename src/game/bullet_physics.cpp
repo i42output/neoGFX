@@ -311,6 +311,12 @@ namespace neogfx::game
         }
     }
 
+    bool bullet_physics_3d::body_asleep(entity_id aEntity) const
+    {
+        auto const b = iEngine->bodies.find(aEntity);
+        return b != iEngine->bodies.end() && b->second->rigidBody->getActivationState() == ISLAND_SLEEPING;
+    }
+
     namespace
     {
         // a joint's spring (on each axis it turns about: a stiffness and damping its bodies' inertia gives the spring's hertz

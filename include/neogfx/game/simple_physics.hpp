@@ -91,11 +91,12 @@ namespace neogfx::game
             vec3f normal;
             float depth;
         };
-        void respond(std::vector<contact> const& aContacts);
+        void respond(std::vector<contact> const& aContacts, float aElapsed);
         void gather_jointed();
         void write_back_jointed();
         struct jointed;     // (3D: the bodies joints join, and the joints: see simple_physics.cpp)
         struct sleeping;    // (3D: bodies at rest, asleep: see simple_physics.cpp)
+        struct contacts;    // (3D: where pairs touched the step before, and how hard: see simple_physics.cpp)
     public:
         struct meta
         {
@@ -146,6 +147,7 @@ namespace neogfx::game
         std::vector<contact> iContacts;
         std::unique_ptr<jointed> iJointed;
         std::unique_ptr<sleeping> iSleeping;
+        std::unique_ptr<contacts> iContactCache;
         neolib::sink iSink;
     };
 

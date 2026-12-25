@@ -697,6 +697,40 @@ namespace neogfx::game
     // was); and (all of them are) by a collider without a
     // rigid body being added (one, still, put where one sleeps: their pair isn't tested; one with a rigid body wakes those it
     // touches, as it moves). n.b. not with universal gravitation, or without collision response.
+    // (3D) Where pairs touched, from one step to the next (as each one's own points: see respond), and how hard they pushed
+    // there: reused while they barely move against each other (no new points worked out), and their pushes the next step's
+    // starting point (warm starting: resting things push much as they did)
+    template <typename ColliderType>
+    struct simple_physics<ColliderType>::contacts
+    {
+        static constexpr float Moved = 0.001f;      // metres: further, and its points are worked out again
+        struct key
+        {
+            entity_id first;
+            entity_id second;
+            bool operator==(key const&) const = default;
+        };
+        struct key_hash
+        {
+            std::size_t operator()(key const& aKey) const
+            {
+                return std::hash<entity_id>{}(aKey.first) * 0x9e3779b97f4a7c15ull ^ std::hash<entity_id>{}(aKey.second);
+            }
+        };
+        struct pair
+        {
+            std::uint64_t response = 0u;                    // (when they last touched)
+            std::array<void const*, 2u> shapes = {};        // (their colliders' points: the same colliders?)
+            std::array<std::size_t, 2u> sizes = {};
+            std::uint32_t count = 0u;
+            std::array<vec3f, 4u> firstLocal;               // (the points, in each one's space)
+            std::array<vec3f, 4u> secondLocal;
+            std::array<vec3f, 4u> impulse = {};             // (what pushed at each: along the normal, and each way across it)
+        };
+        std::unordered_map<key, pair, key_hash> pairs;
+        std::uint64_t response = 0u;
+    };
+
     template <typename ColliderType>
     struct simple_physics<ColliderType>::sleeping
     {
@@ -910,7 +944,8 @@ namespace neogfx::game
         iRigidBodies{ aEcs.component<rigid_body>() },
         iColliders{ aEcs.component<collider_type>() },
         iJointed{ std::make_unique<jointed>() },
-        iSleeping{ std::make_unique<sleeping>() }
+        iSleeping{ std::make_unique<sleeping>() },
+        iContactCache{ std::make_unique<contacts>() }
     {
         iSink += iCollisionDetector.Contact([this](entity_id aFirst, entity_id aSecond, vec3 const& aNormal, scalar aDepth)
         {
@@ -1044,7 +1079,16 @@ namespace neogfx::game
                 rigidBody1.velocity = v0 + ((rigidBody1.mass == 0.0f ? vec3f{} : totalForce / rigidBody1.mass) + 
                     (rotation_matrix(rigidBody1.angle) * rigidBody1.acceleration)).scale(vec3f{ elapsedTime, elapsedTime, elapsedTime });
                 rigidBody1.position = rigidBody1.position + vec3f{ 1.0f, 1.0f, 1.0f }.scale(elapsedTime * (v0 + rigidBody1.velocity) / 2.0f);
-                rigidBody1.angle = (rigidBody1.angle + rigidBody1.spin * elapsedTime) % (2.0f * boost::math::constants::pi<float>());
+                if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+                {
+                    // (turned by its spin (an angular velocity, in the world), as a rotation: its angles (about z, then y, then x) don't
+                    // add up as a rotation's do, but for one about a single axis)
+                    if (rigidBody1.spin != vec3f{})
+                        rigidBody1.angle = engine_physics_detail::quaternion_to_euler(joint_solver::turned(engine_physics_detail::euler_to_quaternion(rigidBody1.angle),
+                            rigidBody1.spin * elapsedTime));
+                }
+                else
+                    rigidBody1.angle = (rigidBody1.angle + rigidBody1.spin * elapsedTime) % (2.0f * boost::math::constants::pi<float>());
                 if (p0 != rigidBody1.position || a0 != rigidBody1.angle)
                     set_render_cache_dirty_no_lock(this->ecs(), entity1);
             }
@@ -1071,7 +1115,7 @@ namespace neogfx::game
                     }
                     if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
                         iSleeping->wake_touched(*this, contacts);
-                    respond(contacts);
+                    respond(contacts, elapsedTime);
                     if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
                         iSleeping->update(*this, contacts, elapsedTime);
                 }
@@ -1132,11 +1176,360 @@ namespace neogfx::game
     }
 
     template <typename ColliderType>
-    void simple_physics<ColliderType>::respond(std::vector<contact> const& aContacts)
+    void simple_physics<ColliderType>::respond(std::vector<contact> const& aContacts, float aElapsed)
     {
         // (overlaps this small are left: resting bodies don't jitter)
         constexpr float Slop = 0.0005f;
+        // (then, for those not jointed, their speeds into each other stopped again, a few times over: one on another, on another,
+        // on the floor, each brought to rest by the one under it, not left falling (and never asleep) as the one under it is stopped)
+        constexpr int VelocityIterations = 6;
+        struct pair
+        {
+            rigid_body* first;
+            rigid_body* second;
+            vec3f normal;
+            float w1;
+            float w2;
+        };
+        thread_local std::vector<pair> pairs;
+        pairs.clear();
+        // (3D: what touches, where (each body: its collider's points as it is placed, and how hard it is to turn), and the points
+        // where they touch: their speeds into each other there stopped, a few times over (sequential impulses, accumulated: never
+        // pulling them together), turning them: so a body on another's edge, its centre of mass over nothing, tips off it)
+        struct solid
+        {
+            rigid_body* body = nullptr;
+            float inverseMass = 0.0f;
+            joint_solver::tensor inverseInertia{};
+            vec3f centre;
+            box_collider_3d const* collider = nullptr;
+            mat44 placement = mat44::identity();
+            // (its collider's points as it is placed (in worldPoints, below): found once, when first needed)
+            std::size_t worldBegin = 0u;
+            std::size_t worldCount = 0u;
+            bool placed = false;
+        };
+        struct touch_point
+        {
+            solid* a;
+            solid* b;
+            vec3f ra;
+            vec3f rb;
+            vec3f normal;
+            float target;       // (its speed apart along the normal, after: bouncing back)
+            vec3f impulse;      // (what pushes: along the normal, and along each way across it (see solve))
+            vec3f* kept;        // (that, kept for the next step: see contacts)
+        };
+        if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+            ++iContactCache->response;
+        thread_local std::unordered_map<entity_id, solid> solids;
+        thread_local std::vector<touch_point> touchPoints;
+        thread_local std::vector<vec3f> worldPoints;
+        solids.clear();
+        touchPoints.clear();
+        worldPoints.clear();
         bool touchedJointed = false;
+        // (a point placed by a placement; a placement's inverse (affine: its linear part by its adjugate))
+        auto const placed = [](mat44 const& aM, vec3f const& aPoint)
+        {
+            return vec3f{ static_cast<float>(aM[0][0] * aPoint.x + aM[1][0] * aPoint.y + aM[2][0] * aPoint.z + aM[3][0]),
+                static_cast<float>(aM[0][1] * aPoint.x + aM[1][1] * aPoint.y + aM[2][1] * aPoint.z + aM[3][1]),
+                static_cast<float>(aM[0][2] * aPoint.x + aM[1][2] * aPoint.y + aM[2][2] * aPoint.z + aM[3][2]) };
+        };
+        auto const local_of = [](mat44 const& aM)
+        {
+            auto const a = aM[0][0], b = aM[1][0], c = aM[2][0];
+            auto const d = aM[0][1], e = aM[1][1], f = aM[2][1];
+            auto const g = aM[0][2], h = aM[1][2], i = aM[2][2];
+            auto const determinant = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
+            mat44 result = mat44::identity();
+            if (determinant == 0.0)
+                return result;
+            auto const k = 1.0 / determinant;
+            result[0][0] = (e * i - f * h) * k; result[1][0] = (c * h - b * i) * k; result[2][0] = (b * f - c * e) * k;
+            result[0][1] = (f * g - d * i) * k; result[1][1] = (a * i - c * g) * k; result[2][1] = (c * d - a * f) * k;
+            result[0][2] = (d * h - e * g) * k; result[1][2] = (b * g - a * h) * k; result[2][2] = (a * e - b * d) * k;
+            for (int row = 0; row < 3; ++row)
+                result[3][row] = -(result[0][row] * aM[3][0] + result[1][row] * aM[3][1] + result[2][row] * aM[3][2]);
+            return result;
+        };
+        // (generic: made only for 3D, where called)
+        auto const solid_of = [&](auto aEntity, auto* aBody, float aInverseMass) -> solid*
+        {
+            auto [existing, made] = solids.try_emplace(aEntity);
+            auto& result = existing->second;
+            if (!made)
+                return &result;
+            result.body = aBody;
+            result.inverseMass = aInverseMass;
+            if (!iColliders.has_entity_record_no_lock(aEntity))
+            {
+                result.centre = aBody ? aBody->position : vec3f{};
+                return &result;
+            }
+            auto const& collider = iColliders.entity_record_no_lock(aEntity);
+            result.collider = &collider;
+            if (collider.currentTransformation)
+                result.placement = *collider.currentTransformation;
+            else if (collider.transformation)
+                result.placement = collider.transformation->template as<scalar>();
+            auto const& m = result.placement;
+            auto const local = collider.untransformedAabb ? *collider.untransformedAabb : to_aabb(collider.hull);
+            auto const rounding = collider.radius;
+            result.centre = aBody ? aBody->position : vec3f{ static_cast<float>(m[3][0]), static_cast<float>(m[3][1]), static_cast<float>(m[3][2]) };
+            if (aBody && aInverseMass > 0.0f)
+            {
+                // (as a solid box of its mass, its collider's; no moment less than a quarter of its greatest (see joint_solver::
+                // inverse_inertia), turned as it is)
+                auto const e = (local.max - local.min) + vec3f{ 2.0f * rounding, 2.0f * rounding, 2.0f * rounding };
+                vec3f moments = vec3f{ e.y * e.y + e.z * e.z, e.x * e.x + e.z * e.z, e.x * e.x + e.y * e.y } * (aBody->mass / 12.0f);
+                auto const greatest = std::max({ moments.x, moments.y, moments.z });
+                for (int i = 0; i < 3; ++i)
+                    moments[i] = std::max({ moments[i], 0.25f * greatest, 1e-9f });
+                auto const r = engine_physics_detail::to_rotation_matrix(engine_physics_detail::euler_to_quaternion(aBody->angle));
+                for (int i = 0; i < 3; ++i)
+                    for (int j = 0; j < 3; ++j)
+                    {
+                        float sum = 0.0f;
+                        for (int k = 0; k < 3; ++k)
+                            sum += r[k][i] * r[k][j] / moments[k];
+                        result.inverseInertia[i * 3 + j] = sum;
+                    }
+            }
+            return &result;
+        };
+        // (a body's points facing the other (aFacing: the way to the other), as far that way as any, give or take aTolerance (its
+        // rounding added); and how far that way they reach)
+        auto const facing = [&](solid& aSolid, vec3f const& aFacing, float aTolerance, std::vector<vec3f>& aPoints) -> float
+        {
+            if (aSolid.collider == nullptr || aSolid.collider->shape == collider_shape::Triangles || aSolid.collider->hull.empty())
+                return -std::numeric_limits<float>::infinity();
+            auto const& collider = *aSolid.collider;
+            if (!aSolid.placed)
+            {
+                // (placed once: a body touches several others)
+                aSolid.placed = true;
+                aSolid.worldBegin = worldPoints.size();
+                mat44f const m = aSolid.placement.template as<float>();
+                auto const place = [&](vec3f const& aPoint)
+                {
+                    worldPoints.push_back(vec3f{ m[0][0] * aPoint.x + m[1][0] * aPoint.y + m[2][0] * aPoint.z + m[3][0],
+                        m[0][1] * aPoint.x + m[1][1] * aPoint.y + m[2][1] * aPoint.z + m[3][1],
+                        m[0][2] * aPoint.x + m[1][2] * aPoint.y + m[2][2] * aPoint.z + m[3][2] });
+                };
+                if (collider.shape == collider_shape::Box)
+                {
+                    auto const box = collider.untransformedAabb ? *collider.untransformedAabb : to_aabb(collider.hull);
+                    for (int corner = 0; corner < 8; ++corner)
+                        place(vec3f{ (corner & 1) ? box.max.x : box.min.x, (corner & 2) ? box.max.y : box.min.y, (corner & 4) ? box.max.z : box.min.z });
+                }
+                else
+                    for (auto const& point : collider.hull)
+                        place(point.template as<float>());
+                aSolid.worldCount = worldPoints.size() - aSolid.worldBegin;
+            }
+            auto const* const first = worldPoints.data() + aSolid.worldBegin;
+            auto const* const last = first + aSolid.worldCount;
+            float extreme = -std::numeric_limits<float>::infinity();
+            for (auto const* w = first; w != last; ++w)
+                extreme = std::max(extreme, w->dot(aFacing));
+            for (auto const* w = first; w != last; ++w)
+                if (w->dot(aFacing) >= extreme - aTolerance)
+                    aPoints.push_back(*w);
+            return extreme + collider.radius;
+        };
+        // (2D, across the normal: a convex hull, anticlockwise (monotone chain); and one clipped by another (Sutherland-Hodgman))
+        using flat = vec2f;
+        auto const convex = [](std::vector<flat>& aPoints)
+        {
+            std::sort(aPoints.begin(), aPoints.end(), [](flat const& a, flat const& b) { return a.x < b.x || (a.x == b.x && a.y < b.y); });
+            if (aPoints.size() < 3u)
+                return;
+            auto const turn = [](flat const& o, flat const& a, flat const& b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
+            std::vector<flat> hull(2u * aPoints.size());
+            std::size_t k = 0u;
+            for (std::size_t i = 0u; i < aPoints.size(); ++i)
+            {
+                while (k >= 2u && turn(hull[k - 2u], hull[k - 1u], aPoints[i]) <= 1e-12f)
+                    --k;
+                hull[k++] = aPoints[i];
+            }
+            for (std::size_t i = aPoints.size() - 1u, lower = k + 1u; i > 0u; --i)
+            {
+                while (k >= lower && turn(hull[k - 2u], hull[k - 1u], aPoints[i - 1u]) <= 1e-12f)
+                    --k;
+                hull[k++] = aPoints[i - 1u];
+            }
+            hull.resize(k > 1u ? k - 1u : k);
+            aPoints.swap(hull);
+        };
+        auto const add_contact_points = [&](contact const& aContact, auto* aFirst, auto* aSecond, float aW1, float aW2)
+        {
+            auto* const a = solid_of(aContact.first, aFirst, aW1);
+            auto* const b = solid_of(aContact.second, aSecond, aW2);
+            auto const& n = aContact.normal;
+            auto const t1 = (std::abs(n.x) < 0.9f ? vec3f{ 1.0f, 0.0f, 0.0f } : vec3f{ 0.0f, 1.0f, 0.0f }).cross(n).normalized();
+            auto const t2 = n.cross(t1);
+            // (as they touched the step before, if they're the same and have barely moved against each other: its points, and
+            // what pushed there (to start from: see the solve, below); see contacts)
+            auto& kept = iContactCache->pairs[typename contacts::key{ aContact.first, aContact.second }];
+            std::array<void const*, 2u> const shapes = { a->collider ? a->collider->hull.data() : nullptr, b->collider ? b->collider->hull.data() : nullptr };
+            std::array<std::size_t, 2u> const sizes = { a->collider ? a->collider->hull.size() : 0u, b->collider ? b->collider->hull.size() : 0u };
+            thread_local std::vector<vec3f> points;
+            points.clear();
+            bool reused = kept.response + 1u == iContactCache->response && kept.shapes == shapes && kept.sizes == sizes && kept.count > 0u;
+            for (std::uint32_t k = 0u; reused && k < kept.count; ++k)
+            {
+                auto const onFirst = placed(a->placement, kept.firstLocal[k]);
+                auto const onSecond = placed(b->placement, kept.secondLocal[k]);
+                if ((onFirst - onSecond).magnitude() > contacts::Moved)
+                    reused = false;
+                else
+                    points.push_back((onFirst + onSecond) / 2.0f);
+            }
+            std::array<vec3f, 4u> impulses = {};
+            if (reused)
+                impulses = kept.impulse;
+            else
+            {
+                points.clear();
+                // (each one's points facing the other (the first's against the normal), seen along the normal: where they touch, the
+                // overlap of their outlines (two wires crossing: where they cross), halfway between them)
+                thread_local std::vector<vec3f> pointsA;
+                thread_local std::vector<vec3f> pointsB;
+                pointsA.clear();
+                pointsB.clear();
+                auto const tolerance = 0.003f + std::max(aContact.depth, 0.0f);
+                auto const reachA = facing(*a, n * -1.0f, tolerance, pointsA);
+                auto const reachB = facing(*b, n, tolerance, pointsB);
+                thread_local std::vector<flat> outlineA;
+                thread_local std::vector<flat> outlineB;
+                thread_local std::vector<flat> overlap;
+                outlineA.clear();
+                outlineB.clear();
+                for (auto const& p : pointsA)
+                    outlineA.push_back(flat{ p.dot(t1), p.dot(t2) });
+                for (auto const& p : pointsB)
+                    outlineB.push_back(flat{ p.dot(t1), p.dot(t2) });
+                convex(outlineA);
+                convex(outlineB);
+                overlap.clear();
+                if (outlineA.empty() || outlineB.empty())
+                    overlap = outlineA.empty() ? outlineB : outlineA;
+                else if (outlineA.size() < 3u || outlineB.size() < 3u)
+                {
+                    // (a point or an edge: its points nearest the other's outline's middle; or, both edges, where they cross)
+                    auto const& thin = outlineA.size() <= outlineB.size() ? outlineA : outlineB;
+                    auto const& other = outlineA.size() <= outlineB.size() ? outlineB : outlineA;
+                    if (thin.size() == 2u && other.size() == 2u)
+                    {
+                        auto const d1 = thin[1] - thin[0];
+                        auto const d2 = other[1] - other[0];
+                        auto const denominator = d1.x * d2.y - d1.y * d2.x;
+                        if (std::abs(denominator) > 1e-9f)
+                        {
+                            auto const w = other[0] - thin[0];
+                            auto const s = std::clamp((w.x * d2.y - w.y * d2.x) / denominator, 0.0f, 1.0f);
+                            overlap.push_back(thin[0] + d1 * s);
+                        }
+                        else
+                            overlap = thin;
+                    }
+                    else
+                        overlap = thin;
+                }
+                else
+                {
+                    overlap = outlineA;
+                    thread_local std::vector<flat> input;
+                    for (std::size_t edge = 0u; edge < outlineB.size() && !overlap.empty(); ++edge)
+                    {
+                        auto const& p = outlineB[edge];
+                        auto const& q = outlineB[(edge + 1u) % outlineB.size()];
+                        auto const side = [&](flat const& r) { return (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x); };
+                        input.swap(overlap);
+                        overlap.clear();
+                        for (std::size_t i = 0u; i < input.size(); ++i)
+                        {
+                            auto const& current = input[i];
+                            auto const& next = input[(i + 1u) % input.size()];
+                            auto const sc = side(current);
+                            auto const sn = side(next);
+                            if (sc >= 0.0f)
+                                overlap.push_back(current);
+                            if ((sc >= 0.0f) != (sn >= 0.0f))
+                                overlap.push_back(current + (next - current) * (sc / (sc - sn)));
+                        }
+                    }
+                    // (not overlapping (a touch at an edge's end): the nearer outline's points)
+                    if (overlap.empty())
+                        overlap = outlineA.size() <= outlineB.size() ? outlineA : outlineB;
+                }
+                if (overlap.empty())
+                    overlap.push_back(flat{ a->centre.dot(t1), a->centre.dot(t2) });
+                // (at most four: those furthest out across the normal, either way, two ways)
+                if (overlap.size() > 4u)
+                {
+                    std::array<std::size_t, 4u> pick{};
+                    std::array<float, 4u> best{ std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+                        std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity() };
+                    for (std::size_t i = 0u; i < overlap.size(); ++i)
+                    {
+                        if (overlap[i].x < best[0]) { best[0] = overlap[i].x; pick[0] = i; }
+                        if (overlap[i].x > best[1]) { best[1] = overlap[i].x; pick[1] = i; }
+                        if (overlap[i].y < best[2]) { best[2] = overlap[i].y; pick[2] = i; }
+                        if (overlap[i].y > best[3]) { best[3] = overlap[i].y; pick[3] = i; }
+                    }
+                    std::sort(pick.begin(), pick.end());
+                    thread_local std::vector<flat> four;
+                    four.clear();
+                    for (std::size_t k = 0u; k < pick.size(); ++k)
+                        if (k == 0u || pick[k] != pick[k - 1u])
+                            four.push_back(overlap[pick[k]]);
+                    overlap.swap(four);
+                }
+                // (halfway between them along the normal: the first's furthest towards the second (-reachA along it), the second's
+                // furthest towards the first)
+                auto const along = std::isfinite(reachA) && std::isfinite(reachB) ? (reachB - reachA) / 2.0f :
+                    std::isfinite(reachA) ? -reachA : std::isfinite(reachB) ? reachB : a->centre.dot(n);
+                for (auto const& o : overlap)
+                    points.push_back(t1 * o.x + t2 * o.y + n * along);
+                // (what pushed where they touched before, at the nearest of its points now (within 2 cm))
+                auto const inverse = local_of(a->placement);
+                for (std::size_t k = 0u; k < points.size() && k < 4u && kept.response + 1u == iContactCache->response && kept.shapes == shapes; ++k)
+                {
+                    auto const local = placed(inverse, points[k]);
+                    float nearest = 0.02f;
+                    for (std::uint32_t j = 0u; j < kept.count; ++j)
+                        if (auto const d = (kept.firstLocal[j] - local).magnitude(); d < nearest)
+                        {
+                            nearest = d;
+                            impulses[k] = kept.impulse[j];
+                        }
+                }
+                kept.count = static_cast<std::uint32_t>(std::min<std::size_t>(points.size(), 4u));
+                auto const inverseSecond = local_of(b->placement);
+                for (std::uint32_t k = 0u; k < kept.count; ++k)
+                {
+                    kept.firstLocal[k] = placed(inverse, points[k]);
+                    kept.secondLocal[k] = placed(inverseSecond, points[k]);
+                }
+                kept.shapes = shapes;
+                kept.sizes = sizes;
+            }
+            kept.response = iContactCache->response;
+            kept.impulse.fill(vec3f{});
+            auto const velocity_at = [](solid const& aSolid, vec3f const& aR) { return aSolid.body ? aSolid.body->velocity + aSolid.body->spin.cross(aR) : vec3f{}; };
+            for (std::size_t index = 0u; index < points.size() && index < 4u; ++index)
+            {
+                auto const& point = points[index];
+                touch_point t{ a, b, point - a->centre, point - b->centre, aContact.normal, 0.0f, impulses[index], &kept.impulse[index] };
+                // (bouncing back only if hitting it hard: else resting things jitter)
+                auto const into = (velocity_at(*a, t.ra) - velocity_at(*b, t.rb)).dot(t.normal);
+                t.target = into < -1.0f ? -iResponse->restitution * into : 0.0f;
+                touchPoints.push_back(t);
+            }
+        };
         if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
             iJointed->touched.clear();
         for (auto const& c : aContacts)
@@ -1220,6 +1613,28 @@ namespace neogfx::game
             float const w2 = second && second->mass > 0.0f && !asleep2 ? 1.0f / second->mass : 0.0f;
             if (w1 + w2 <= 0.0f)
                 continue;
+            pairs.push_back(pair{ first, second, c.normal, w1, w2 });
+            if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+            {
+                // (3D: moved apart (below) and where they touch found (up to four points): their speeds there into each other stopped,
+                // and along each other slowed, turning them (see solve_contacts))
+                // (moved only part of the way apart each step (moving it all the way lifts a body touching at a corner whole, and
+                // it's off what it rests on the next step, and rocks))
+                constexpr float Correction = 0.4f;
+                auto const correction3d = Correction * std::max(c.depth - Slop, 0.0f) / (w1 + w2);
+                if (first && w1 > 0.0f && correction3d > 0.0f)
+                {
+                    first->position = first->position + c.normal * (correction3d * w1);
+                    set_render_cache_dirty_no_lock(this->ecs(), c.first);
+                }
+                if (second && w2 > 0.0f && correction3d > 0.0f)
+                {
+                    second->position = second->position - c.normal * (correction3d * w2);
+                    set_render_cache_dirty_no_lock(this->ecs(), c.second);
+                }
+                add_contact_points(c, first, second, w1, w2);
+                continue;
+            }
             // apart
             auto const correction = std::max(c.depth - Slop, 0.0f) / (w1 + w2);
             if (first && w1 > 0.0f && correction > 0.0f)
@@ -1250,6 +1665,266 @@ namespace neogfx::game
             if (second && w2 > 0.0f)
                 second->velocity = second->velocity - impulse * w2;
         }
+        if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+        {
+            // (3D: where they touch, their speeds into each other stopped (each touch's push accumulated: never pulling them together)
+            // and along each other slowed (no more than the friction of the push), a few times over, turning them)
+            // the bodies' speeds, as solved (copied, then written back), and each touch's three ways (along its normal, and two
+            // across it) with what doesn't change as they're solved worked out once: how hard each body is to move that way there
+            struct motion
+            {
+                vec3f v;
+                vec3f w;
+                float inverseMass;
+                rigid_body* body;
+            };
+            struct row
+            {
+                vec3f way;
+                vec3f turnA;        // (a's ra x way, and its inverse inertia's turn of it: b's likewise)
+                vec3f spinA;
+                vec3f turnB;
+                vec3f spinB;
+                float mass;         // (1 / how hard to move that way, both)
+            };
+            struct solving
+            {
+                std::uint32_t a;    // (motions; none: not moving)
+                std::uint32_t b;
+                std::array<row, 3u> rows;
+                float target;
+                vec3f impulse;
+                vec3f* kept;
+                std::uint32_t group = 0u;   // (its island)
+            };
+            constexpr std::uint32_t Still = ~std::uint32_t{};
+            thread_local std::vector<motion> motions;
+            thread_local std::vector<std::uint32_t> island;     // (each motion's: union-find)
+            thread_local std::vector<solving> touches;
+            motions.clear();
+            touches.clear();
+            thread_local std::unordered_map<solid const*, std::uint32_t> motionOf;
+            motionOf.clear();
+            // (a body that doesn't move by what it touches (massless: e.g. moved by the game) has a motion all the same: its speed, which
+            // what touches it is stopped against)
+            auto const motion_of = [&](solid* aSolid) -> std::uint32_t
+            {
+                if (aSolid->body == nullptr)
+                    return Still;
+                auto [existing, added] = motionOf.try_emplace(aSolid, static_cast<std::uint32_t>(motions.size()));
+                if (added)
+                    motions.push_back(motion{ aSolid->body->velocity, aSolid->body->spin, aSolid->inverseMass, aSolid->body });
+                return existing->second;
+            };
+            for (auto const& t : touchPoints)
+            {
+                solving s{ motion_of(t.a), motion_of(t.b), {}, t.target, t.impulse, t.kept };
+                auto const movesA = s.a != Still && motions[s.a].inverseMass > 0.0f;
+                auto const movesB = s.b != Still && motions[s.b].inverseMass > 0.0f;
+                if (!movesA && !movesB)
+                    continue;
+                auto const& n = t.normal;
+                auto const t1 = (std::abs(n.x) < 0.9f ? vec3f{ 1.0f, 0.0f, 0.0f } : vec3f{ 0.0f, 1.0f, 0.0f }).cross(n).normalized();
+                auto const t2 = n.cross(t1);
+                std::array<vec3f, 3u> const ways = { n, t1, t2 };
+                bool ok = true;
+                for (std::uint32_t r = 0u; r < 3u; ++r)
+                {
+                    auto& row = s.rows[r];
+                    row.way = ways[r];
+                    row.turnA = t.ra.cross(row.way);
+                    row.turnB = t.rb.cross(row.way);
+                    row.spinA = movesA ? joint_solver::times(t.a->inverseInertia, row.turnA) : vec3f{};
+                    row.spinB = movesB ? joint_solver::times(t.b->inverseInertia, row.turnB) : vec3f{};
+                    auto const k = (movesA ? t.a->inverseMass + row.turnA.dot(row.spinA) : 0.0f) +
+                        (movesB ? t.b->inverseMass + row.turnB.dot(row.spinB) : 0.0f);
+                    if (k <= 0.0f)
+                    {
+                        ok = false;
+                        break;
+                    }
+                    row.mass = 1.0f / k;
+                }
+                if (ok)
+                    touches.push_back(s);
+                else
+                    *t.kept = vec3f{};
+            }
+            // (islands: bodies touching, or touching what touches them (not through what doesn't move), solved apart, each until
+            // it agrees: most are at rest, agreeing at once)
+            island.resize(motions.size());
+            for (std::uint32_t m = 0u; m < motions.size(); ++m)
+                island[m] = m;
+            auto const root = [&](std::uint32_t m)
+            {
+                while (island[m] != m)
+                    m = island[m] = island[island[m]];
+                return m;
+            };
+            auto const moves = [&](std::uint32_t m) { return m != Still && motions[m].inverseMass > 0.0f; };
+            for (auto const& t : touches)
+                if (moves(t.a) && moves(t.b))
+                {
+                    auto const ra = root(t.a);
+                    auto const rb = root(t.b);
+                    if (ra != rb)
+                        island[std::max(ra, rb)] = std::min(ra, rb);
+                }
+            for (auto& t : touches)
+                t.group = root(moves(t.a) ? t.a : t.b);
+            std::sort(touches.begin(), touches.end(), [](solving const& l, solving const& r) { return l.group < r.group; });
+            // (islands solved on the physics threads (see physics_parallel): named, so they see this thread's)
+            auto* const bodies = motions.data();
+            auto* const solved = touches.data();
+            auto const speed_along = [bodies](solving const& t, row const& r)
+            {
+                float result = 0.0f;
+                if (t.a != Still)
+                    result += bodies[t.a].v.dot(r.way) + bodies[t.a].w.dot(r.turnA);
+                if (t.b != Still)
+                    result -= bodies[t.b].v.dot(r.way) + bodies[t.b].w.dot(r.turnB);
+                return result;
+            };
+            auto const push = [bodies](solving const& t, row const& r, float aImpulse)
+            {
+                if (t.a != Still)
+                {
+                    bodies[t.a].v = bodies[t.a].v + r.way * (aImpulse * bodies[t.a].inverseMass);
+                    bodies[t.a].w = bodies[t.a].w + r.spinA * aImpulse;
+                }
+                if (t.b != Still)
+                {
+                    bodies[t.b].v = bodies[t.b].v - r.way * (aImpulse * bodies[t.b].inverseMass);
+                    bodies[t.b].w = bodies[t.b].w - r.spinB * aImpulse;
+                }
+            };
+            // (more times over than in 2D: points spread over a body, turning it, take more to agree; starting from what pushed
+            // the step before, there (warm started), and stopping once no push changes a speed by more than a tenth of a millimetre
+            // a second; friction: what pushes across it no more than the friction of what pushes along it, either way)
+            constexpr int VelocityIterations3D = 10;
+            constexpr float Converged = 1e-3f;
+            auto const friction = iResponse->friction;
+            auto const solve_island = [&](std::size_t first, std::size_t last)
+            {
+                for (auto i = first; i < last; ++i)
+                    for (std::uint32_t r = 0u; r < 3u; ++r)
+                        if (solved[i].impulse[r] != 0.0f)
+                            push(solved[i], solved[i].rows[r], solved[i].impulse[r]);
+                for (int iteration = 0; iteration < VelocityIterations3D; ++iteration)
+                {
+                    float change = 0.0f;
+                    for (auto i = first; i < last; ++i)
+                    {
+                        auto& t = solved[i];
+                        auto const previous = t.impulse;
+                        // (along the normal: never pulling)
+                        t.impulse[0] = std::max(previous[0] + (t.target - speed_along(t, t.rows[0])) * t.rows[0].mass, 0.0f);
+                        push(t, t.rows[0], t.impulse[0] - previous[0]);
+                        // (across it)
+                        t.impulse[1] = previous[1] - speed_along(t, t.rows[1]) * t.rows[1].mass;
+                        t.impulse[2] = previous[2] - speed_along(t, t.rows[2]) * t.rows[2].mass;
+                        auto const across = std::sqrt(t.impulse[1] * t.impulse[1] + t.impulse[2] * t.impulse[2]);
+                        auto const most = friction * t.impulse[0];
+                        if (across > most)
+                        {
+                            auto const scale = across > 0.0f ? most / across : 0.0f;
+                            t.impulse[1] *= scale;
+                            t.impulse[2] *= scale;
+                        }
+                        push(t, t.rows[1], t.impulse[1] - previous[1]);
+                        push(t, t.rows[2], t.impulse[2] - previous[2]);
+                        for (std::uint32_t r = 0u; r < 3u; ++r)
+                            change = std::max(change, std::abs(t.impulse[r] - previous[r]) / t.rows[r].mass);
+                    }
+                    if (change < Converged)
+                        break;
+                }
+            };
+            // (the islands, the biggest first, each to the part least busy so far)
+            thread_local std::vector<std::pair<std::size_t, std::size_t>> islandsHere;
+            auto& islands = islandsHere;
+            islands.clear();
+            for (std::size_t first = 0u; first < touches.size();)
+            {
+                auto last = first + 1u;
+                while (last < touches.size() && touches[last].group == touches[first].group)
+                    ++last;
+                islands.emplace_back(first, last);
+                first = last;
+            }
+            // (in parts of at least 256 touches)
+            auto const parts = std::min({ physics_parallelism(), islands.size(), (touches.size() + 255u) / 256u });
+            if (parts <= 1u)
+                for (auto const& range : islands)
+                    solve_island(range.first, range.second);
+            else
+            {
+                std::sort(islands.begin(), islands.end(), [](auto const& l, auto const& r) { return l.second - l.first > r.second - r.first; });
+                thread_local std::vector<std::vector<std::size_t>> partsHere;
+                auto& work = partsHere;
+                work.resize(parts);
+                for (auto& w : work)
+                    w.clear();
+                std::vector<std::size_t> load(parts, 0u);
+                for (std::size_t i = 0u; i < islands.size(); ++i)
+                {
+                    auto const least = static_cast<std::size_t>(std::distance(load.begin(), std::min_element(load.begin(), load.end())));
+                    work[least].push_back(i);
+                    load[least] += islands[i].second - islands[i].first;
+                }
+                auto const* const islandList = islands.data();
+                auto const* const workList = work.data();
+                physics_parallel(parts, [&, islandList, workList](std::size_t aPart)
+                {
+                    for (auto i : workList[aPart])
+                        solve_island(islandList[i].first, islandList[i].second);
+                });
+            }
+            for (auto const& m : motions)
+                if (m.inverseMass > 0.0f)
+                {
+                    m.body->velocity = m.v;
+                    m.body->spin = m.w;
+                }
+            for (auto const& t : touches)
+                *t.kept = t.impulse;
+            // (pairs not touching this step forgotten)
+            std::erase_if(iContactCache->pairs, [&](auto const& aPair) { return aPair.second.response != iContactCache->response; });
+            // (turning slowly on what it touches: brought to rest, not left rocking)
+            constexpr float RestingSpin = 1.0f;     // radians per second
+            constexpr float RestingDamping = 8.0f;  // per second
+            for (auto& [entity, solid] : solids)
+                if (solid.inverseMass > 0.0f && solid.body->spin.magnitude() < RestingSpin && solid.body->velocity.magnitude() < 0.3f)
+                    solid.body->spin = solid.body->spin * (1.0f - std::min(RestingDamping * aElapsed, 1.0f));
+        }
+        // (2D: no bounce after the first: those still moving into each other stopped, and slowed along each other)
+        else if (pairs.size() > 1u)
+            for (int iteration = 1; iteration < VelocityIterations; ++iteration)
+            {
+                bool any = false;
+                for (auto const& p : pairs)
+                {
+                    auto const v1 = p.first ? p.first->velocity : vec3f{};
+                    auto const v2 = p.second ? p.second->velocity : vec3f{};
+                    auto const relative = v1 - v2;
+                    auto const into = relative.dot(p.normal);
+                    if (into >= -1e-5f)
+                        continue;
+                    any = true;
+                    auto const j = -into / (p.w1 + p.w2);
+                    auto impulse = p.normal * j;
+                    auto const along = relative - p.normal * into;
+                    auto const alongSpeed = along.magnitude();
+                    if (alongSpeed > 1e-6f)
+                        impulse = impulse - along * (std::min(iResponse->friction * j, alongSpeed / (p.w1 + p.w2)) / alongSpeed);
+                    if (p.first && p.w1 > 0.0f)
+                        p.first->velocity = p.first->velocity + impulse * p.w1;
+                    if (p.second && p.w2 > 0.0f)
+                        p.second->velocity = p.second->velocity - impulse * p.w2;
+                }
+                if (!any)
+                    break;
+            }
         if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
             if (touchedJointed)
                 write_back_jointed();

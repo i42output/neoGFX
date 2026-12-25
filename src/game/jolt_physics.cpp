@@ -19,10 +19,13 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <cstring>
+
 #include <mutex>
 #include <set>
 #include <thread>
 #include <unordered_map>
+#include <vector>
 
 #include <Jolt/Jolt.h>
 #include <Jolt/RegisterTypes.h>
@@ -177,6 +180,16 @@ namespace neogfx::game
             engine_body_type type;
         };
         std::unordered_map<entity_id, body> bodies;
+        // (convex shapes made, by their points' bytes: bodies with the same hull (a paper clip's, of one size) share one, not made
+        // (a hull built, slowly) for each; those no body uses dropped once there are many)
+        struct convex
+        {
+            std::vector<vec3f> points;
+            float radius;
+            JPH::RefConst<JPH::Shape> shape;
+        };
+        std::unordered_map<std::uint64_t, std::vector<convex>> convexShapes;
+        std::size_t convexCount = 0u;
         std::unordered_map<entity_id, JPH::Ref<JPH::TwoBodyConstraint>> joints;
         std::mutex contactsMutex;
         std::vector<engine_contact>* contacts = nullptr;
@@ -193,10 +206,12 @@ namespace neogfx::game
                     JPH::RegisterTypes();
                 }
             }
-            tempAllocator = std::make_unique<JPH::TempAllocatorImpl>(16u * 1024u * 1024u);
+            // (room for many bodies at rest touching one another (10,000 paper clips): over Jolt's limits, contacts are dropped, and
+            // what they held up falls through; its contact constraints are made in its temporary memory each step)
+            tempAllocator = std::make_unique<JPH::TempAllocatorImpl>(64u * 1024u * 1024u);
             jobSystem = std::make_unique<JPH::JobSystemThreadPool>(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers,
                 std::max(1, static_cast<int>(std::thread::hardware_concurrency()) - 1));
-            system.Init(65536u, 0u, 65536u, 10240u, broadPhaseLayers, objectVsBroadPhase, objectPairs);
+            system.Init(65536u, 0u, 262144u, 65536u, broadPhaseLayers, objectVsBroadPhase, objectPairs);
             // (how far bodies may sink into each other uncorrected: Jolt's 2 cm (a little of what's thin, like a wire, left in
             // the floor, at rest) made 2 mm)
             auto settings = system.GetPhysicsSettings();
@@ -216,6 +231,7 @@ namespace neogfx::game
                 bodyInterface.DestroyBody(b.id);
             }
             bodies.clear();
+            convexShapes.clear();
             jobSystem.reset();
             tempAllocator.reset();
             std::scoped_lock lock{ sJoltMutex };
@@ -285,7 +301,42 @@ namespace neogfx::game
 
     void jolt_physics_3d::create_body(engine_body const& aBody)
     {
-        auto const shape = to_jolt(aBody.shape);
+        JPH::RefConst<JPH::Shape> shape;
+        if (aBody.shape.type == engine_shape::kind::Convex)
+        {
+            // (FNV-1a, of its points' bytes)
+            std::uint64_t hash = 14695981039346656037ull;
+            auto const* const bytes = reinterpret_cast<unsigned char const*>(aBody.shape.points.data());
+            for (std::size_t i = 0u; i < aBody.shape.points.size() * sizeof(vec3f); ++i)
+                hash = (hash ^ bytes[i]) * 1099511628211ull;
+            auto& same = iEngine->convexShapes[hash];
+            for (auto const& c : same)
+                if (c.radius == aBody.shape.radius && c.points.size() == aBody.shape.points.size() &&
+                    std::memcmp(c.points.data(), aBody.shape.points.data(), c.points.size() * sizeof(vec3f)) == 0)
+                {
+                    shape = c.shape;
+                    break;
+                }
+            if (shape == nullptr)
+            {
+                shape = to_jolt(aBody.shape);
+                if (shape == nullptr)
+                    return;
+                if (iEngine->convexCount >= 256u)
+                {
+                    for (auto& [h, list] : iEngine->convexShapes)
+                        std::erase_if(list, [](engine::convex const& c) { return c.shape->GetRefCount() == 1u; });
+                    std::erase_if(iEngine->convexShapes, [](auto const& entry) { return entry.second.empty(); });
+                    iEngine->convexCount = 0u;
+                    for (auto const& [h, list] : iEngine->convexShapes)
+                        iEngine->convexCount += list.size();
+                }
+                iEngine->convexShapes[hash].push_back(engine::convex{ aBody.shape.points, aBody.shape.radius, shape });
+                ++iEngine->convexCount;
+            }
+        }
+        else
+            shape = to_jolt(aBody.shape);
         if (shape == nullptr)
             return;
         auto const motion = aBody.type == engine_body_type::Dynamic ? JPH::EMotionType::Dynamic :
@@ -356,14 +407,23 @@ namespace neogfx::game
         auto const b = iEngine->bodies.find(aBody.entity);
         if (b == iEngine->bodies.end())
             return;
-        auto const& bodyInterface = iEngine->system.GetBodyInterface();
-        JPH::RVec3 position;
-        JPH::Quat rotation;
-        bodyInterface.GetPositionAndRotation(b->second.id, position, rotation);
+        // (between steps, from the one thread that steps it: no locking; one lock for all four, not one each)
+        JPH::BodyLockRead lock{ iEngine->system.GetBodyLockInterfaceNoLock(), b->second.id };
+        if (!lock.Succeeded())
+            return;
+        auto const& body = lock.GetBody();
+        auto const position = body.GetPosition();
+        auto const rotation = body.GetRotation();
         aBody.position = vec3f{ static_cast<float>(position.GetX()), static_cast<float>(position.GetY()), static_cast<float>(position.GetZ()) };
         aBody.orientation = vec4f{ rotation.GetX(), rotation.GetY(), rotation.GetZ(), rotation.GetW() };
-        aBody.velocity = from_jolt(bodyInterface.GetLinearVelocity(b->second.id));
-        aBody.angularVelocity = from_jolt(bodyInterface.GetAngularVelocity(b->second.id));
+        aBody.velocity = from_jolt(body.GetLinearVelocity());
+        aBody.angularVelocity = from_jolt(body.GetAngularVelocity());
+    }
+
+    bool jolt_physics_3d::body_asleep(entity_id aEntity) const
+    {
+        auto const b = iEngine->bodies.find(aEntity);
+        return b != iEngine->bodies.end() && !iEngine->system.GetBodyInterfaceNoLock().IsActive(b->second.id);
     }
 
     namespace

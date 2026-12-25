@@ -27,7 +27,7 @@
 
 namespace neogfx::game
 {
-    // NVIDIA PhysX (BSD-3; https://github.com/NVIDIA-Omniverse/PhysX) as the physics of an ECS: see engine_physics. (Built when
+    // NVIDIA PhysX (Apache 2.0; https://github.com/NVIDIA-Omniverse/PhysX) as the physics of an ECS: see engine_physics. (Built when
     // NEOGFX_PHYSICS_PHYSX is on: defines NEOGFX_PHYSICS_PHYSX.) Its rigid bodies are simulated on an NVIDIA GPU (CUDA) when PhysX
     // was built with GPU support and one is present (see gpu()), else on the CPU (its threads: the hardware's, less one). PhysX
     // has no cylinder: a cylinder collider is a 16-sided prism.

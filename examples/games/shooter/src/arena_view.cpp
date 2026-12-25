@@ -27,10 +27,14 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <utility>
 #include <numbers>
 #include <sstream>
+#include <unordered_map>
+#include <unordered_set>
 
 #include <neogfx/app/i_app.hpp>
 #include <neogfx/app/i18n.hpp>
 #include <neogfx/app/settings.hpp>
+#include <neogfx/audio/i_audio.hpp>
+#include <neogfx/audio/audio_clip.hpp>
 #include <neogfx/hid/i_keyboard.hpp>
 #include <neogfx/hid/i_mouse.hpp>
 #include <neogfx/gfx/i_graphics_context.hpp>
@@ -146,7 +150,85 @@ namespace shooter
         constexpr float FeetLow = -0.6f;        // (it doesn't hit the level): upright where they lie (and deep, so that the way out of
                                                 // it is to the side), so that it pushes them aside, not down into the floor)
         constexpr float PaperClipMass = 0.4f;   // kg (light, for its size: kicked a long way)
-        constexpr std::array<std::uint32_t, 4u> PaperClipCounts{ 0u, 250u, 500u, 1000u };     // (to choose from: see the settings)
+        // the rifle's report (see play_shot): its sample rate, how much of it is played (it's all but silent after: under -40 dB),
+        // and how many at once at most
+        constexpr neogfx::audio_sample_rate RifleSoundRate = 48000u;
+        constexpr double RifleSoundLength = 0.8;    // s
+        constexpr std::size_t RifleVoices = 32u;
+        constexpr std::array<std::uint32_t, 5u> PaperClipCounts{ 0u, 250u, 500u, 1000u, 10000u };  // (to choose from: see the settings)
+        // its sizes (a few: bodies of one size share their engine's shape, not made for each)
+        constexpr std::array<scalar, 6u> PaperClipScales{ 0.75, 0.86, 0.97, 1.08, 1.19, 1.30 };
+        // the clips, by where they lie: in squares (wider than the longest clip is long), so that those near a point are found
+        // without looking at all of them
+        constexpr scalar PaperClipSquare = 1.2;    // m
+        scalar max_clip_reach(scalar aExtent)
+        {
+            return aExtent * PaperClipScales.back();
+        }
+        std::int64_t paper_clip_square(scalar aCoordinate)
+        {
+            return static_cast<std::int64_t>(std::floor(aCoordinate / PaperClipSquare));
+        }
+        std::int64_t paper_clip_cell_of(std::int64_t aX, std::int64_t aZ)
+        {
+            return (aX << 32) ^ (aZ & 0xFFFFFFFFll);
+        }
+        std::int64_t paper_clip_cell(vec3 const& aPosition)
+        {
+            return paper_clip_cell_of(paper_clip_square(aPosition.x), paper_clip_square(aPosition.z));
+        }
+        // (those in the squares within aDistance of aAt (across the ground): aAction for each)
+        template <typename Grid, typename Action>
+        void near_paper_clips(Grid const& aGrid, vec3 const& aAt, scalar aDistance, Action aAction)
+        {
+            for (auto x = paper_clip_square(aAt.x - aDistance); x <= paper_clip_square(aAt.x + aDistance); ++x)
+                for (auto z = paper_clip_square(aAt.z - aDistance); z <= paper_clip_square(aAt.z + aDistance); ++z)
+                    if (auto const cell = aGrid.find(paper_clip_cell_of(x, z)); cell != aGrid.end())
+                        for (auto const clip : cell->second)
+                            aAction(clip);
+        }
+        // a clip's footprint, as it lies: a rectangle across the ground, its length along the clip's (as much of it as lies flat),
+        // its width its loops' (with the wire's thickness)
+        struct clip_footprint
+        {
+            vec3 centre;
+            vec3 along;         // (a unit vector, across the ground)
+            scalar length;      // (half its length)
+            scalar width;       // (half its width)
+        };
+        clip_footprint footprint(auto const& aClip, scalar aExtent)
+        {
+            auto along = sg::scene_graph_3d::rotate(aClip.rotation, vec3{ 1.0, 0.0, 0.0 });
+            along.y = 0.0;
+            auto const flat = along.magnitude();
+            auto const reach = aExtent * PaperClipScales[aClip.size];
+            if (flat < 1e-3)
+                return clip_footprint{ aClip.position, vec3{ 1.0, 0.0, 0.0 }, reach * 0.3, reach * 0.3 };
+            return clip_footprint{ aClip.position, along / flat, std::max(reach * flat, reach * 0.3), reach * 0.3 };
+        }
+        // (whether two footprints overlap: none of their sides' directions separates them)
+        bool overlap(clip_footprint const& aFirst, clip_footprint const& aSecond)
+        {
+            auto const project = [](clip_footprint const& aFootprint, vec3 const& aAxis)
+            {
+                vec3 const across{ -aFootprint.along.z, 0.0, aFootprint.along.x };
+                return aFootprint.length * std::abs(aFootprint.along.x * aAxis.x + aFootprint.along.z * aAxis.z) +
+                    aFootprint.width * std::abs(across.x * aAxis.x + across.z * aAxis.z);
+            };
+            auto const apart = aSecond.centre - aFirst.centre;
+            for (auto const* footprint : { &aFirst, &aSecond })
+                for (auto const& axis : { footprint->along, vec3{ -footprint->along.z, 0.0, footprint->along.x } })
+                    if (std::abs(apart.x * axis.x + apart.z * axis.z) > project(aFirst, axis) + project(aSecond, axis))
+                        return false;
+            return true;
+        }
+        // (whether one clip lies on another: it's higher, and its underside within 2 cm of the other's top)
+        bool lies_on(auto const& aUpper, auto const& aLower, scalar aThickness)
+        {
+            auto const upper = aThickness * PaperClipScales[aUpper.size];
+            auto const lower = aThickness * PaperClipScales[aLower.size];
+            return aUpper.position.y > aLower.position.y && (aUpper.position.y - upper) - (aLower.position.y + lower) < 0.02;
+        }
 
         // the physics engine: one that neoGFX was built with, if any, else its own
         neogfx::game::physics_engine preferred_physics_engine()
@@ -225,7 +307,7 @@ namespace shooter
             result->register_group(neolib::string{ "game.rules" }, neolib::string{ "Rules" });
             result->register_setting<bool>(FriendlyFire, false, neolib::string{ "Friendly fire: %?%" });
             result->register_group(neolib::string{ "game.scenery" }, neolib::string{ "Scenery" });
-            result->register_setting<std::uint32_t>(PaperClips, 0u, neolib::string{ "Paper clips: %?%" });
+            result->register_setting<std::uint32_t>(PaperClips, 0u, neolib::string{ "Paperclips: %?%" });
             return result;
         }
 
@@ -336,6 +418,13 @@ namespace shooter
     {
         set_mouse_look(false);
         iFrameTimer.reset();
+        // (its sound stopped (and its device gone) before the sound it plays is)
+        if (iAudio != nullptr)
+        {
+            iAudio->stop();
+            neogfx::service<neogfx::i_audio>().destroy_device(*iAudio);
+            iAudio = nullptr;
+        }
     }
 
     bool arena_view::mouse_look() const
@@ -366,9 +455,9 @@ namespace shooter
 
     void arena_view::build_scene(std::string const& aLevel)
     {
-        // the level as it was made (in Design Studio), a rigged soldier for each fighter (the player's team (red) CTs, if there is
-        // their model, the other team (blue) cyborgs, in red), the player's own rifle and hands (first person), and bullet holes (to
-        // be placed where rounds strike)
+        // the level as it was made (in Design Studio), a rigged soldier for each fighter (the player's team (red) CTs, the other team
+        // (blue) cyborgs, each its team's model, if there is one), the player's own rifle and hands (first person), and bullet holes
+        // (to be placed where rounds strike)
         iGraph = std::make_shared<sg::scene_graph_3d>(sg::scene_graph_model{ iLevel.model() });
         auto& g = *iGraph;
         if (g.active_scene() == sg::invalid_index)
@@ -376,6 +465,25 @@ namespace shooter
         iSoldierAssets = add_soldier_assets(g);
         auto const assets = std::filesystem::path{ aLevel }.parent_path();
         iCtAssets = add_ct_assets(g, (assets / "ct.glb").string(), (assets / "rifle.glb").string());
+        iCyborgAssets = add_ct_assets(g, (assets / "cyborg.glb").string(), (assets / "rifle.glb").string(), iCtAssets ? &*iCtAssets : nullptr);
+        // (the rifle's report: none if there's no audio device, or no file)
+        if (iAudio == nullptr)
+            try
+            {
+                auto& audio = neogfx::service<neogfx::i_audio>();
+                iRifleClip = neogfx::make_ref<neogfx::audio_clip>(neogfx::string{ (assets / "rifle.wav").string() }, RifleSoundRate);
+                iRifleSound = audio.create_audio_sample(*iRifleClip);
+                iAudio = &audio.create_playback_device(neogfx::audio_data_format{ neogfx::audio_sample_format::F32, 2u, RifleSoundRate });
+                // (not the default (quieter the more are playing): a firefight as loud as a shot, or louder)
+                iAudio->set_master_gain(0.5f);
+                iAudio->start();
+            }
+            catch (...)
+            {
+                iAudio = nullptr;
+                iRifleSound = {};
+                iRifleClip = {};
+            }
         auto& roots = g.scene(g.active_scene()).nodes();
         for (auto const& f : iMatch.fighters())
         {
@@ -383,10 +491,13 @@ namespace shooter
             roots.push_back(iRigs.back().root);
             iCtRigs.push_back(std::nullopt);
             iGaits.emplace_back();
-            if (iCtAssets && f.team == "red")
-                iCtRigs.back() = add_ct(g, *iCtAssets, iRigs.back(), f.name);
-            // (its ragdoll's skeleton, for when it dies: a CT's (a human's), else a soldier's (a cyborg's))
-            iSkeletons.push_back(iCtRigs.back() ? ct_skeleton(*iCtAssets, *iCtRigs.back()) : soldier_skeleton(iRigs.back()));
+            // (its team's model: the CTs' (red), or the cyborgs' (blue))
+            auto const& model = f.team == "red" ? iCtAssets : iCyborgAssets;
+            iCharacterAssets.push_back(model ? &*model : nullptr);
+            if (model)
+                iCtRigs.back() = add_ct(g, *model, iRigs.back(), f.name);
+            // (its ragdoll's skeleton, for when it dies: its model's, else a soldier's)
+            iSkeletons.push_back(iCtRigs.back() ? ct_skeleton(*model, *iCtRigs.back()) : soldier_skeleton(iRigs.back()));
             iDeadBodies.push_back(std::nullopt);
             iStride.push_back(0.0);
             iAirborne.push_back(0.0);
@@ -414,8 +525,9 @@ namespace shooter
         {
             iDroppedRifles.push_back(g.add_node(f.name + " dropped rifle", vec3{}, identity, one, sg::invalid_index, iSoldierAssets.rifle));
             roots.push_back(iDroppedRifles.back());
-            iDroppedCtRifles.push_back(iCtRigs[iDroppedCtRifles.size()] ?
-                g.add_node(f.name + " dropped CT rifle", iCtAssets->rifleTransform, iDroppedRifles.back(), iCtAssets->rifle) : sg::invalid_index);
+            auto const* const model = iCharacterAssets[iDroppedCtRifles.size()];
+            iDroppedCtRifles.push_back(model != nullptr ?
+                g.add_node(f.name + " dropped CT rifle", model->rifleTransform, iDroppedRifles.back(), model->rifle) : sg::invalid_index);
         }
         iBulletHoles.make(g, iSoldierAssets.bulletHole, 64u, "bullet hole", g.active_scene());
         g.touch();
@@ -518,7 +630,7 @@ namespace shooter
             // (its hips and steps turned to the way it is going; a CT, its clips' cycle)
             neogames::scene::turn_legs(iGaits[i], speed, ahead, sideways, f.alive() && f.grounded, delta);
             if (iCtRigs[i])
-                advance_ct(*iCtAssets, iGaits[i], speed, f.alive() && f.grounded, delta);
+                advance_ct(*iCharacterAssets[i], iGaits[i], speed, f.alive() && f.grounded, delta);
             ease(iAirborne[i], f.alive() && !f.grounded, 6.0);
             ease(iSprint[i], f.alive() && f.sprinting, 5.0);
             iFlashFor[i] = std::max(iFlashFor[i] - delta, 0.0);
@@ -527,6 +639,9 @@ namespace shooter
                 iFlashFor[i] = 0.045;
                 if (i == 0u)
                     iViewKick = std::min(iViewKick + 0.6, 1.0);
+                // (its report, a round at a time: the player's own in a game as loud as it gets)
+                for (int round = 0; round < std::min(iLastAmmo[i] - f.ammo, 3); ++round)
+                    play_shot(f.feet + vec3{ 0.0, match::Height * 0.8, 0.0 }, i == 0u && iScreen != screen::MainMenu);
             }
             iLastAmmo[i] = f.ammo;
         }
@@ -560,6 +675,7 @@ namespace shooter
                 animate_ragdoll(iPhysics->ecs(), iDeadBodies[i]->ragdoll, cyborg(i), delta, bursts);
         for (auto const& burst : bursts)
             throw_sparks(burst.point, vec3{ 0.0, 1.0, 0.0 }, burst.count);
+        update_paper_clips(delta);
         iPhysics->advance(delta);
         // (sparks: flying, falling and dying away)
         iSparks.advance(delta);
@@ -725,11 +841,11 @@ namespace shooter
                 pose_soldier_ragdoll(g, rig, dead->origin, ragdoll_bones(iPhysics->ecs(), dead->ragdoll));
             if (ct)
             {
-                // (a CT: its model posed as the soldier is, the soldier's own body and rifle not drawn)
+                // (a CT or a cyborg: its model posed as the soldier is, the soldier's own body and rifle not drawn)
                 if (dead)
-                    pose_ct_ragdoll(g, *iCtAssets, *ct, rig, dead->origin, ragdoll_bones(iPhysics->ecs(), dead->ragdoll));
+                    pose_ct_ragdoll(g, *iCharacterAssets[i], *ct, rig, dead->origin, ragdoll_bones(iPhysics->ecs(), dead->ragdoll));
                 else
-                    pose_ct(g, *iCtAssets, *ct, rig, f.alive(), pose, iGaits[i]);
+                    pose_ct(g, *iCharacterAssets[i], *ct, rig, f.alive(), pose, iGaits[i]);
                 hide(rig.body);
                 hide(rig.rifle);
             }
@@ -772,12 +888,15 @@ namespace shooter
         for (auto node : iPaperClipNodes)
             if (node != sg::invalid_index && g.node(node).instances().empty())
                 hide(node);
-        for (auto const& clip : iPaperClips)
+        // (only those awake move: the others lie as they are)
+        for (auto const index : iAwakePaperClips)
         {
+            auto const& clip = iPaperClips[index];
             auto const& body = iPhysics->ecs().component<neogfx::game::rigid_body>().entity_record_no_lock(clip.body);
             auto const placement = neogfx::game::to_transformation_matrix(body).as<scalar>();
+            auto const scale = PaperClipScales[clip.size];
             g.node(iPaperClipNodes[clip.colour]).instances()[clip.instance] =
-                sg::i_node::trs_transform{ body.position.as<scalar>(), sg::scene_graph_3d::rotation_of(placement), vec3{ clip.scale, clip.scale, clip.scale } };
+                sg::i_node::trs_transform{ body.position.as<scalar>(), sg::scene_graph_3d::rotation_of(placement), vec3{ scale, scale, scale } };
         }
         // the camera: in the demo, the chase camera; in a game, the player's eye (and the view rifle in front of it)
         auto const& p = fighters[0];
@@ -850,7 +969,7 @@ namespace shooter
         auto const pull = wall ? std::clamp(1.2 - wall->distance, 0.0, 0.55) : 0.0;
         auto const stride = aPlayer.grounded ? std::min(std::hypot(aPlayer.velocity.x, aPlayer.velocity.z) / 4.3, 1.5) * (1.0 - 0.8 * aim) : 0.0;
         vec3 const hip{ 0.13, -0.175, 0.08 };
-        vec3 const sights{ 0.0, -(iCtRigs[0] ? iCtAssets->sightHeight : soldier_assets::SightHeight), 0.07 };
+        vec3 const sights{ 0.0, -(iCtRigs[0] ? iCharacterAssets[0]->sightHeight : soldier_assets::SightHeight), 0.07 };
         auto const offset = hip + (sights - hip) * aim
             + vec3{ std::sin(iBobPhase) * 0.006 * stride + iSwayYaw * 0.1 * steady,
                 std::cos(2.0 * iBobPhase) * 0.004 * stride - iSwayPitch * 0.06 * steady - 0.08 * reload,
@@ -973,7 +1092,7 @@ namespace shooter
         spinAxis = spinAxis.magnitude() > 1e-6 ? spinAxis.normalized() : vec3{ 1.0, 0.0, 0.0 };
         body.spin = (spinAxis * (4.0 + 4.0 * unit(iRandom))).as<float>();
         neogfx::game::box_collider_3d collider{ rifle_mask(aFighter) };
-        collider.hull = neogfx::game::hull_of(iCtRigs[aFighter] ? iCtAssets->rifleVertices : iRifleVertices, rifle_centre());
+        collider.hull = neogfx::game::hull_of(iCtRigs[aFighter] ? iCharacterAssets[aFighter]->rifleVertices : iRifleVertices, rifle_centre());
         collider.shape = neogfx::game::collider_shape::Hull;
         collider.radius = 0.0015f;
         iDropped[aFighter] = dropped_rifle{ iPhysics->ecs().create_entity(body_archetype(), body, collider) };
@@ -981,39 +1100,56 @@ namespace shooter
 
     void arena_view::scatter_paper_clips()
     {
-        // oversized paper clips, of any colour, lying flat where they fit (all of one, on level ground: the floor, or on top of
-        // something; not where soldiers spawn, whose feet would come down on them; not on another), at any angle, some bigger than others; drawn
-        // instanced (GPU instancing: see i_node::instances), a node for each colour, each clip one of its instances
+        // oversized paper clips, of any colour and one of a few sizes, lying flat where they fit (on level ground: the floor, or on
+        // top of something; not where soldiers spawn, whose feet would come down on them), at any angle; not on another, unless
+        // there are more than the floor holds lying flat (over 1000): then on those they'd overlap, flat, on the highest (three deep
+        // at most); drawn
+        // instanced (GPU instancing: see i_node::instances), a node for each colour, each clip one of its instances; none with a
+        // body until disturbed (see update_paper_clips)
         if (iPaperClipMeshes.empty())
             iPaperClipMeshes = add_paper_clips(*iGraph);
         auto const& meshes = iPaperClipMeshes;
         auto const vertices = sg::mesh_positions(*iGraph, meshes[0]);
-        scalar extent = 0.0;
+        iPaperClipExtent = 0.0;
         for (auto const& v : vertices)
-            extent = std::max(extent, std::abs(v.x));
-        auto const thickness = std::max_element(vertices.begin(), vertices.end(), [](vec3 const& a, vec3 const& b) { return a.y < b.y; })->y;
+            iPaperClipExtent = std::max(iPaperClipExtent, std::abs(v.x));
+        iPaperClipThickness = std::max_element(vertices.begin(), vertices.end(), [](vec3 const& a, vec3 const& b) { return a.y < b.y; })->y;
+        // (its farthest point 128 ways: the 26 leave its loops' curves and legs out, a clip upended resting on a face of its hull
+        // that cuts through the wire, in the floor; one for each size)
+        auto const hull = neogfx::game::hull_of(vertices, vec3{}, 128u);
+        iPaperClipHulls.clear();
+        for (auto const scale : PaperClipScales)
+        {
+            iPaperClipHulls.push_back(hull);
+            for (auto& point : iPaperClipHulls.back())
+                point = point * static_cast<float>(scale);
+        }
         auto const& bounds = iLevel.bounds();
         auto const spawns = iLevel.spawn_points();
+        bool const stack = iPaperClipCount > 1000u;
         std::uniform_real_distribution<scalar> unit{ 0.0, 1.0 };
         std::vector<std::vector<sg::i_node::trs_transform>> instances(meshes.size());
-        std::vector<std::pair<vec3, scalar>> placed;  // (where each is, and its reach)
-        // (its farthest point 128 ways: the 26 leave its loops' curves and legs out, a clip upended resting on a face of its hull
-        // that cuts through the wire, in the floor; the same for every clip, but for its scale)
-        auto const hull = neogfx::game::hull_of(vertices, vec3{}, 128u);
         for (std::size_t attempt = 0u; attempt < iPaperClipCount * 40u && iPaperClips.size() < iPaperClipCount; ++attempt)
         {
             vec3 const at{ bounds.min.x + (bounds.max.x - bounds.min.x) * unit(iRandom), bounds.max.y + 1.0, bounds.min.z + (bounds.max.z - bounds.min.z) * unit(iRandom) };
             auto const yaw = 2.0 * std::numbers::pi * unit(iRandom);
-            auto const scale = 0.75 + 0.55 * unit(iRandom);
+            auto const size = std::uniform_int_distribution<std::size_t>{ 0u, PaperClipScales.size() - 1u }(iRandom);
+            auto const scale = PaperClipScales[size];
             vec3 const along{ std::cos(yaw), 0.0, -std::sin(yaw) };
             vec3 const across{ -along.z, 0.0, along.x };
-            auto const reach = extent * scale;
+            auto const reach = iPaperClipExtent * scale;
             auto const width = reach * 0.3;
             if (std::any_of(spawns.begin(), spawns.end(), [&](neogames::scene::spawn_point const& aSpawn)
                 { return std::hypot(aSpawn.position.x - at.x, aSpawn.position.z - at.z) < reach + FeetRadius + 0.5; }))
                 continue;
-            if (std::any_of(placed.begin(), placed.end(), [&](std::pair<vec3, scalar> const& aOther)
-                { return std::hypot(aOther.first.x - at.x, aOther.first.z - at.z) < reach + aOther.second; }))
+            clip_footprint const mine{ at, along, reach, width };
+            std::vector<std::size_t> under;
+            near_paper_clips(iPaperClipGrid, at, reach + max_clip_reach(iPaperClipExtent), [&](std::size_t aOther)
+            {
+                if (overlap(mine, footprint(iPaperClips[aOther], iPaperClipExtent)))
+                    under.push_back(aOther);
+            });
+            if (!under.empty() && !stack)
                 continue;
             std::optional<scalar> ground;
             bool fits = true;
@@ -1029,20 +1165,32 @@ namespace shooter
             }
             if (!fits)
                 continue;
+            // (flat, on the floor or the highest it overlaps (on the same ground: not on one on top of something beside it); lying
+            // on those it touches)
+            std::erase_if(under, [&](std::size_t aOther) { return std::abs(iPaperClips[aOther].position.y - *ground) > 0.5; });
+            auto const half = iPaperClipThickness * scale;
+            auto height = *ground + half + 0.002;
+            for (auto const other : under)
+                height = std::max(height, iPaperClips[other].position.y + iPaperClipThickness * PaperClipScales[iPaperClips[other].size] + half + 0.002);
+            // (three deep at most: deeper, they'd lie in heaps (none quite at rest, as they lie flat on those they overlap), and
+            // one disturbed would disturb more and more of them)
+            if (height - *ground > 6.0 * iPaperClipThickness * PaperClipScales.back())
+                continue;
             auto const colour = std::uniform_int_distribution<std::size_t>{ 0u, meshes.size() - 1u }(iRandom);
-            vec3 const position{ at.x, *ground + thickness * scale + 0.002, at.z };
-            auto const rotation = sg::scene_graph_3d::axis_angle(vec3{ 0.0, 1.0, 0.0 }, yaw);
-            neogfx::game::rigid_body body{ position.as<float>(), PaperClipMass };
-            body.angle = sg::scene_graph_3d::euler_angles(rotation).as<float>();
-            neogfx::game::box_collider_3d collider{ PaperClipMask };
-            collider.hull = hull;
-            for (auto& point : collider.hull)
-                point = point * static_cast<float>(scale);
-            collider.shape = neogfx::game::collider_shape::Hull;
-            collider.radius = 0.0015f;
-            iPaperClips.push_back(paper_clip{ colour, instances[colour].size(), iPhysics->ecs().create_entity(body_archetype(), body, collider), scale });
-            placed.emplace_back(at, reach);
-            instances[colour].push_back(sg::i_node::trs_transform{ position, rotation, vec3{ scale, scale, scale } });
+            auto const index = iPaperClips.size();
+            paper_clip clip{ colour, instances[colour].size(), size };
+            clip.position = vec3{ at.x, height, at.z };
+            clip.rotation = sg::scene_graph_3d::axis_angle(vec3{ 0.0, 1.0, 0.0 }, yaw);
+            clip.cell = paper_clip_cell(clip.position);
+            for (auto const other : under)
+                if (lies_on(clip, iPaperClips[other], iPaperClipThickness))
+                {
+                    clip.supports.push_back(other);
+                    iPaperClips[other].dependents.push_back(index);
+                }
+            iPaperClipGrid[clip.cell].push_back(index);
+            instances[colour].push_back(sg::i_node::trs_transform{ clip.position, clip.rotation, vec3{ scale, scale, scale } });
+            iPaperClips.push_back(std::move(clip));
         }
         // (a node for each colour, added as it first has clips, kept as they're turned off and on again; one without instances is
         // hidden (see pose): it would be drawn once, where it is)
@@ -1067,13 +1215,16 @@ namespace shooter
 
     void arena_view::set_paper_clips(std::size_t aCount)
     {
-        // those there gone: their bodies from the physics world, their nodes left without instances (hidden: see pose); then as
-        // many as chosen scattered afresh; none: the soldiers' feet gone too, which kick only them (see place_soldiers)
+        // those there gone: the bodies of those awake from the physics world, their nodes left without instances (hidden: see
+        // pose); then as many as chosen scattered afresh; none: the soldiers' feet gone too, which kick only them (see place_soldiers)
         if (aCount == iPaperClipCount && (aCount == 0u || !iPaperClips.empty()))
             return;
         for (auto const& clip : iPaperClips)
-            iPhysics->ecs().destroy_entity(clip.body);
+            if (clip.body != neogfx::game::null_entity)
+                iPhysics->ecs().destroy_entity(clip.body);
         iPaperClips.clear();
+        iPaperClipGrid.clear();
+        iAwakePaperClips.clear();
         for (auto node : iPaperClipNodes)
             if (node != sg::invalid_index)
                 iGraph->node(node).instances().clear();
@@ -1081,6 +1232,239 @@ namespace shooter
         if (aCount != 0u)
             scatter_paper_clips();
         iGraph->touch();
+    }
+
+    void arena_view::wake_paper_clip(std::size_t aClip)
+    {
+        // a body made for it, where it lies; and for what it lies on (with no bodies, it would fall through them), and what they
+        // lie on, and so on down
+        std::vector<std::size_t> waking{ aClip };
+        while (!waking.empty())
+        {
+            auto const index = waking.back();
+            waking.pop_back();
+            auto& clip = iPaperClips[index];
+            if (clip.body != neogfx::game::null_entity)
+                continue;
+            neogfx::game::rigid_body body{ clip.position.as<float>(), PaperClipMass };
+            body.angle = sg::scene_graph_3d::euler_angles(clip.rotation).as<float>();
+            neogfx::game::box_collider_3d collider{ PaperClipMask };
+            collider.hull = iPaperClipHulls[clip.size];
+            collider.shape = neogfx::game::collider_shape::Hull;
+            collider.radius = 0.0015f;
+            clip.body = iPhysics->ecs().create_entity(body_archetype(), body, collider);
+            clip.checked = clip.position;
+            clip.checkedAngle = body.angle;
+            clip.still = 0.0;
+            clip.previous = clip.position;
+            clip.previousAngle = body.angle;
+            iAwakePaperClips.push_back(index);
+            waking.insert(waking.end(), clip.supports.begin(), clip.supports.end());
+        }
+    }
+
+    void arena_view::rest_paper_clip(std::size_t aClip)
+    {
+        // its body gone, it lies where its body was: its square, and what it lies on, as it lies now
+        auto& clip = iPaperClips[aClip];
+        auto& physics = iPhysics->ecs();
+        auto const& body = physics.component<neogfx::game::rigid_body>().entity_record_no_lock(clip.body);
+        clip.position = body.position.as<scalar>();
+        clip.rotation = sg::scene_graph_3d::rotation_of(neogfx::game::to_transformation_matrix(body).as<scalar>());
+        physics.destroy_entity(clip.body);
+        clip.body = neogfx::game::null_entity;
+        auto const scale = PaperClipScales[clip.size];
+        iGraph->node(iPaperClipNodes[clip.colour]).instances()[clip.instance] = sg::i_node::trs_transform{ clip.position, clip.rotation, vec3{ scale, scale, scale } };
+        if (auto const cell = paper_clip_cell(clip.position); cell != clip.cell)
+        {
+            std::erase(iPaperClipGrid[clip.cell], aClip);
+            clip.cell = cell;
+            iPaperClipGrid[cell].push_back(aClip);
+        }
+        for (auto const other : clip.supports)
+            std::erase(iPaperClips[other].dependents, aClip);
+        clip.supports.clear();
+        auto const mine = footprint(clip, iPaperClipExtent);
+        // (by its hull, as it lies (tilted, its middle is higher than if it lay flat): its lowest point, and others' highest)
+        auto const extreme = [&](paper_clip const& aClip, bool aHighest)
+        {
+            auto const placement = sg::i_node::to_matrix(sg::i_node::trs_transform{ aClip.position, aClip.rotation, vec3{ 1.0, 1.0, 1.0 } });
+            auto result = aHighest ? -std::numeric_limits<scalar>::infinity() : std::numeric_limits<scalar>::infinity();
+            for (auto const& point : iPaperClipHulls[aClip.size])
+            {
+                auto const y = (placement * point.as<scalar>()).y;
+                result = aHighest ? std::max(result, y) : std::min(result, y);
+            }
+            return result;
+        };
+        auto const lowest = extreme(clip, false);
+        near_paper_clips(iPaperClipGrid, clip.position, iPaperClipExtent * PaperClipScales[clip.size] + max_clip_reach(iPaperClipExtent), [&](std::size_t aOther)
+        {
+            if (aOther == aClip)
+                return;
+            auto& other = iPaperClips[aOther];
+            // (awake: where its body is now)
+            paper_clip where{ other.colour, other.instance, other.size };
+            where.position = other.position;
+            where.rotation = other.rotation;
+            if (other.body != neogfx::game::null_entity)
+            {
+                auto const& otherBody = physics.component<neogfx::game::rigid_body>().entity_record_no_lock(other.body);
+                where.position = otherBody.position.as<scalar>();
+                where.rotation = sg::scene_graph_3d::from_euler_angles(otherBody.angle.as<scalar>());
+            }
+            if (where.position.y < clip.position.y && overlap(mine, footprint(where, iPaperClipExtent)) && lowest < extreme(where, true) + 0.02)
+            {
+                clip.supports.push_back(aOther);
+                other.dependents.push_back(aClip);
+            }
+        });
+    }
+
+    void arena_view::update_paper_clips(scalar aDelta)
+    {
+        // (before the physics world is stepped) the paper clips near anything that could move them woken: the living soldiers (from
+        // their feet to their heads, and where they'll be in a moment), rifles dropped, and the dead's bones; those lying on one that
+        // has moved woken (before they're left in the air); and (four times a second) those still for half a second, with nothing near
+        // (further than to wake them: not woken again at once) and none still awake lying on them, rested
+        if (iPaperClips.empty())
+            return;
+        auto& physics = iPhysics->ecs();
+        auto& bodies = physics.component<neogfx::game::rigid_body>();
+        // (what could move them: each an upright segment (a point, if it has no height) and how far from it it reaches)
+        struct disturber
+        {
+            vec3 at;
+            scalar height;
+            scalar reach;
+            scalar distance(vec3 const& aPoint) const
+            {
+                auto const across = std::hypot(aPoint.x - at.x, aPoint.z - at.z);
+                auto const up = aPoint.y < at.y ? at.y - aPoint.y : aPoint.y > at.y + height ? aPoint.y - (at.y + height) : 0.0;
+                return std::hypot(across, up) - reach;
+            }
+        };
+        std::vector<disturber> disturbers;
+        auto const add = [&](neogfx::game::entity_id aEntity, scalar aHeight, scalar aReach)
+        {
+            if (aEntity == neogfx::game::null_entity || !bodies.has_entity_record_no_lock(aEntity))
+                return;
+            auto const& body = bodies.entity_record_no_lock(aEntity);
+            disturbers.push_back(disturber{ body.position.as<scalar>(), aHeight, aReach });
+        };
+        // (a soldier: from under its feet to its head, and where it'll be in a tenth of a second)
+        for (auto const feet : iSoldierFeet)
+            if (feet != neogfx::game::null_entity && bodies.has_entity_record_no_lock(feet))
+            {
+                auto const& body = bodies.entity_record_no_lock(feet);
+                auto const at = body.position.as<scalar>() + vec3{ 0.0, FeetLow, 0.0 };
+                for (auto const ahead : { 0.0, 0.1 })
+                    disturbers.push_back(disturber{ at + body.velocity.as<scalar>() * ahead, match::Height - FeetLow, SoldierRadius + 0.1 });
+            }
+        for (auto const& dropped : iDropped)
+            if (dropped)
+                add(dropped->body, 0.0, 0.8);
+        for (auto const& dead : iDeadBodies)
+            if (dead)
+                for (auto const bone : dead->ragdoll.physics.bodies)
+                    add(bone, 0.0, 0.4);
+        auto const maxReach = max_clip_reach(iPaperClipExtent);
+        for (auto const& d : disturbers)
+            near_paper_clips(iPaperClipGrid, d.at, d.reach + maxReach, [&](std::size_t aClip)
+            {
+                auto const& clip = iPaperClips[aClip];
+                if (clip.body == neogfx::game::null_entity && d.distance(clip.position) < iPaperClipExtent * PaperClipScales[clip.size])
+                    wake_paper_clip(aClip);
+            });
+        for (std::size_t k = 0u; k < iAwakePaperClips.size(); ++k)
+        {
+            auto& clip = iPaperClips[iAwakePaperClips[k]];
+            auto const& body = bodies.entity_record_no_lock(clip.body);
+            // (moved more than it would settling: left as they lay, they'd be in the air, or in it)
+            if ((body.position.as<scalar>() - clip.checked).magnitude() > 0.03 || (body.angle - clip.checkedAngle).magnitude() > 0.15f)
+            {
+                clip.checked = body.position.as<scalar>();
+                clip.checkedAngle = body.angle;
+                auto const dependents = clip.dependents;
+                for (auto const other : dependents)
+                    wake_paper_clip(other);
+            }
+            // (still: barely moved since a frame ago (by where it is, not its velocity: an engine's may have one at rest, held up by
+            // others, still falling, each step, as it holds it up))
+            auto const position = body.position.as<scalar>();
+            clip.still = (position - clip.previous).magnitude() < 0.15 * aDelta && (body.angle - clip.previousAngle).magnitude() < 0.3f * static_cast<float>(aDelta) ?
+                clip.still + aDelta : 0.0;
+            clip.previous = position;
+            clip.previousAngle = body.angle;
+        }
+        iPaperClipRestIn -= aDelta;
+        if (iPaperClipRestIn > 0.0)
+            return;
+        iPaperClipRestIn = 0.25;
+        // (where those awake are now, and which squares they're in)
+        std::unordered_map<std::size_t, paper_clip> where;
+        std::unordered_map<std::int64_t, std::vector<std::size_t>> awake;
+        for (auto const index : iAwakePaperClips)
+        {
+            auto const& clip = iPaperClips[index];
+            auto const& body = bodies.entity_record_no_lock(clip.body);
+            paper_clip now{ clip.colour, clip.instance, clip.size };
+            now.position = body.position.as<scalar>();
+            now.rotation = sg::scene_graph_3d::from_euler_angles(body.angle.as<scalar>());
+            awake[paper_clip_cell(now.position)].push_back(index);
+            where.emplace(index, std::move(now));
+        }
+        std::vector<std::size_t> resting;
+        std::unordered_set<std::size_t> staying;
+        for (auto const index : iAwakePaperClips)
+        {
+            auto const& clip = iPaperClips[index];
+            auto const& now = where.at(index);
+            auto const reach = iPaperClipExtent * PaperClipScales[clip.size];
+            if (clip.still >= 0.5 && std::none_of(disturbers.begin(), disturbers.end(),
+                [&](disturber const& d) { return d.distance(now.position) < reach + 0.25; }))
+                resting.push_back(index);
+            else
+                staying.insert(index);
+        }
+        std::vector<std::size_t> rested;
+        for (auto const index : resting)
+        {
+            auto const& lying = where.at(index);
+            auto const mine = footprint(lying, iPaperClipExtent);
+            bool held = false;
+            near_paper_clips(awake, lying.position, iPaperClipExtent * PaperClipScales[lying.size] + maxReach, [&](std::size_t aOther)
+            {
+                if (!held && aOther != index && staying.contains(aOther))
+                {
+                    auto const& other = where.at(aOther);
+                    held = overlap(mine, footprint(other, iPaperClipExtent)) && lies_on(other, lying, iPaperClipThickness);
+                }
+            });
+            if (held)
+                staying.insert(index);
+            else
+                rested.push_back(index);
+        }
+        for (auto const index : rested)
+            rest_paper_clip(index);
+        std::erase_if(iAwakePaperClips, [&](std::size_t aClip) { return !staying.contains(aClip); });
+    }
+
+    void arena_view::play_shot(vec3 const& aFrom, bool aOwn)
+    {
+        if (iAudio == nullptr || iRifleSound == nullptr)
+            return;
+        // (quieter the further away: full at the camera, half at 10 m, a quarter at 30 m; its tail (it's all but silent after
+        // RifleSoundLength) not played)
+        auto const distance = aOwn ? 0.0 : (aFrom - iEye).magnitude();
+        auto const gain = static_cast<float>(1.0 / (1.0 + distance / 10.0));
+        if (iRifleVoices.size() >= RifleVoices)
+        {
+            iAudio->stop(iRifleVoices.front());
+            iRifleVoices.erase(iRifleVoices.begin());
+        }
+        iRifleVoices.push_back(iAudio->play(*iRifleSound, 0ULL, std::chrono::duration<double>{ RifleSoundLength }, gain));
     }
 
     void arena_view::make_dead_body(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld)
@@ -1128,7 +1512,8 @@ namespace shooter
 
     bool arena_view::cyborg(std::size_t aFighter) const
     {
-        return aFighter < iCtRigs.size() && !iCtRigs[aFighter];
+        // (the blue team's: cyborgs, whatever they're drawn as)
+        return aFighter < iMatch.fighters().size() && iMatch.fighters()[aFighter].team == "blue";
     }
 
     void arena_view::remove_rifle(std::size_t aFighter)
@@ -1230,7 +1615,7 @@ namespace shooter
             return { tr("Physics: %1%", { physics_engine_name(iPhysics->engine()) }),
                 tr("Language: %1%", { shown_language(neogfx::service<neogfx::i_app>().language().to_std_string()) }),
                 tr("Friendly fire: %1%", { iFriendlyFire ? tr("On") : tr("Off") }),
-                tr("Paper clips: %1%", { iPaperClipCount == 0u ? tr("None") : std::to_string(iPaperClipCount) }), tr("Back") };
+                tr("Paperclips: %1%", { iPaperClipCount == 0u ? tr("None") : std::to_string(iPaperClipCount) }), tr("Back") };
         if (iScreen == screen::Paused)
             return { tr("Resume Game"), tr("Settings"), tr("Exit") };
         return { tr("New Game"), tr("Settings"), tr("Exit") };
@@ -1310,7 +1695,7 @@ namespace shooter
         }
         else if (aItem == 3u)
         {
-            // how many paper clips: none, 250, 500 or 1000 (at once: scattered afresh, or gone); saved for next time
+            // how many paper clips: none, 250, 500, 1000 or 10,000 (at once: scattered afresh, or gone); saved for next time
             auto const current = static_cast<std::size_t>(std::distance(PaperClipCounts.begin(), std::find(PaperClipCounts.begin(), PaperClipCounts.end(),
                 static_cast<std::uint32_t>(iPaperClipCount))));
             auto const next = PaperClipCounts[current < PaperClipCounts.size() ? step(current, PaperClipCounts.size()) : 0u];

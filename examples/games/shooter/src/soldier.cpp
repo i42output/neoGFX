@@ -29,6 +29,7 @@ along with this program.  If not, see <http://www.gnu.org/licenses/>.
 #include <functional>
 #include <map>
 #include <numbers>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -855,21 +856,25 @@ namespace shooter
         }
     }
 
-    std::optional<ct_assets> add_ct_assets(sg::scene_graph_3d& aGraph, std::string const& aCharacterFile, std::string const& aRifleFile)
+    std::optional<ct_assets> add_ct_assets(sg::scene_graph_3d& aGraph, std::string const& aCharacterFile, std::string const& aRifleFile,
+        ct_assets const* aRifleOf)
     {
         std::error_code ec;
-        if (!std::filesystem::exists(aCharacterFile, ec) || !std::filesystem::exists(aRifleFile, ec))
+        if (!std::filesystem::exists(aCharacterFile, ec) || (aRifleOf == nullptr && !std::filesystem::exists(aRifleFile, ec)))
             return {};
         ct_assets assets;
         try
         {
             // (each model under a node of its own, in no scene: a template, not drawn)
-            auto const characterTemplate = aGraph.add_node("CT model", vec3{}, Identity, One);
+            auto const name = std::filesystem::path{ aCharacterFile }.stem().string();
+            auto const characterTemplate = aGraph.add_node(name + " model", vec3{}, Identity, One);
             auto const firstAnimation = aGraph.animation_count();
             aGraph.append(neogfx::file::gltf{ aCharacterFile }.model(), characterTemplate);
             auto const lastAnimation = aGraph.animation_count();
-            auto const rifleTemplate = aGraph.add_node("CT rifle model", vec3{}, Identity, One);
-            aGraph.append(neogfx::file::gltf{ aRifleFile }.model(), rifleTemplate);
+            // (the rifle another's (one already loaded: not loaded again), or its own)
+            auto const rifleTemplate = aRifleOf != nullptr ? sg::invalid_index : aGraph.add_node(name + " rifle model", vec3{}, Identity, One);
+            if (aRifleOf == nullptr)
+                aGraph.append(neogfx::file::gltf{ aRifleFile }.model(), rifleTemplate);
             // (a template's nodes, and their parents)
             std::map<sg::index, sg::index> parents;
             std::vector<sg::index> nodes;
@@ -948,6 +953,51 @@ namespace shooter
                 if (assets.role[r] == NoParent)
                     return {};
             }
+            // its fingers (Mixamo's: e.g. LeftHandIndex1 to 3, from the knuckle), and how far each bends round a grip (a model
+            // made with its fingers straight holds its rifle in its fingers' bind pose: open handed)
+            {
+                char const* const Side[2] = { "LeftHand", "RightHand" };
+                char const* const Finger[5] = { "Thumb", "Index", "Middle", "Ring", "Pinky" };
+                scalar const Bend[5][3] =
+                {
+                    { 0.0, 0.35, 0.35 },        // (the thumb: round the grip, a little)
+                    { 0.85, 1.20, 0.75 },
+                    { 0.90, 1.25, 0.75 },
+                    { 0.95, 1.25, 0.75 },
+                    { 1.00, 1.20, 0.70 }
+                };
+                auto const named = [&](std::string const& aName) -> std::size_t
+                {
+                    for (std::size_t j = 0u; j < assets.joints.size(); ++j)
+                    {
+                        auto const& name = aGraph.node(assets.joints[j].node).name();
+                        if (!name.has_value())
+                            continue;
+                        auto const full = name.value().to_std_string();
+                        auto const colon = full.rfind(':');
+                        if ((colon == std::string::npos ? full : full.substr(colon + 1u)) == aName)
+                            return j;
+                    }
+                    return NoParent;
+                };
+                for (std::size_t side = 0u; side < 2u; ++side)
+                {
+                    for (std::size_t f = 0u; f < 5u; ++f)
+                        for (std::size_t k = 0u; k < 3u; ++k)
+                        {
+                            auto const j = named(std::string{ Side[side] } + Finger[f] + std::to_string(k + 1u));
+                            auto const next = named(std::string{ Side[side] } + Finger[f] + std::to_string(k + 2u));
+                            if (j == NoParent)
+                                continue;
+                            // (its last joint has no next, as a rule: it points on the way it was pointed to)
+                            assets.joints[j].grip = Bend[f][k];
+                            assets.joints[j].hand = side;
+                            assets.joints[j].next = next != NoParent && assets.joints[next].parent == j ? next : j;
+                        }
+                    assets.palm[side] = { named(std::string{ Side[side] } + "Index1"), named(std::string{ Side[side] } + "Middle1"),
+                        named(std::string{ Side[side] } + "Pinky1") };
+                }
+            }
             // the skeleton's parent (its units: e.g. centimetres scaled to metres), turned to face -z (as a soldier does), and so
             // the joints' bind pose in a soldier's space
             auto const& armature = aGraph.node(parents.at(skinJoints[root])).trs();
@@ -982,74 +1032,84 @@ namespace shooter
                 clip = read_clip(aGraph, assets, a);
             }
 
-            // the rifle: its mesh, and its vertices (as its model places them)
-            nodes.clear();
-            parents.clear();
-            walk(rifleTemplate);
-            auto const rifle = std::find_if(nodes.begin(), nodes.end(), [&](sg::index aNode) { return aGraph.node(aNode).has_mesh() && !aGraph.node(aNode).has_skin(); });
-            if (rifle == nodes.end())
-                return {};
-            assets.rifle = aGraph.node(*rifle).mesh();
-            std::vector<placement> chain;
-            for (auto node = *rifle; node != rifleTemplate; node = parents.at(node))
-                chain.push_back(placement{ aGraph.node(node).trs().translation, aGraph.node(node).trs().rotation });
-            auto vertices = sg::mesh_positions(aGraph, assets.rifle);
-            for (auto& vertex : vertices)
-                for (auto const& link : chain)
-                    vertex = link.position + sg3d::rotate(link.rotation, vertex);
-            if (vertices.empty())
-                return {};
-            // its barrel along its longer horizontal axis, y up; its muzzle the end that is the slimmer (its stock's is the deeper):
-            // scaled and turned so that its muzzle and butt are a soldier's rifle's (see soldier_assets)
-            vec3 low = vertices[0];
-            vec3 high = vertices[0];
-            for (auto const& v : vertices)
-                for (std::size_t a = 0u; a < 3u; ++a)
-                {
-                    low[a] = std::min(low[a], v[a]);
-                    high[a] = std::max(high[a], v[a]);
-                }
-            std::size_t const along = (high.x - low.x) >= (high.z - low.z) ? 0u : 2u;
-            auto const length = high[along] - low[along];
-            auto const end = [&](bool aLow)
+            if (aRifleOf != nullptr)
             {
-                // (an end's slice: its extent up and across, and its middle)
-                vec3 from{ 1e9, 1e9, 1e9 };
-                vec3 to{ -1e9, -1e9, -1e9 };
-                for (auto const& v : vertices)
-                    if (aLow ? v[along] <= low[along] + 0.03 * length : v[along] >= high[along] - 0.03 * length)
-                        for (std::size_t a = 0u; a < 3u; ++a)
-                        {
-                            from[a] = std::min(from[a], v[a]);
-                            to[a] = std::max(to[a], v[a]);
-                        }
-                return std::pair{ to.y - from.y, (from + to) / 2.0 };
-            };
-            auto const [lowDepth, lowMiddle] = end(true);
-            auto const [highDepth, highMiddle] = end(false);
-            bool const muzzleLow = lowDepth <= highDepth;
-            auto muzzle = muzzleLow ? lowMiddle : highMiddle;
-            muzzle[along] = muzzleLow ? low[along] : high[along];
-            vec3 towardsMuzzle{};
-            towardsMuzzle[along] = muzzleLow ? -1.0 : 1.0;
-            auto const scale = std::abs(soldier_assets::MuzzleZ) / length;
-            auto const turn = sg3d::align(towardsMuzzle, vec3{ 0.0, 1.0, 0.0 }, vec3{ 0.0, 0.0, -1.0 }, vec3{ 0.0, 1.0, 0.0 });
-            vec3 const gameMuzzle{ 0.0, soldier_assets::MuzzleY, soldier_assets::MuzzleZ };
-            auto const translation = gameMuzzle - sg3d::rotate(turn, muzzle * scale);
-            // (the transformation of the rifle's mesh: its nodes' (in its model), then this)
-            placement ofMesh{ vec3{}, Identity };
-            for (auto const& link : chain)
-                ofMesh = placement{ link.position + sg3d::rotate(link.rotation, ofMesh.position), sg3d::multiply(link.rotation, ofMesh.rotation) };
-            assets.rifleTransform = sg::i_node::trs_transform{ translation + sg3d::rotate(turn, ofMesh.position * scale), sg3d::multiply(turn, ofMesh.rotation),
-                vec3{ scale, scale, scale } };
-            scalar top = -1e9;
-            for (auto const& v : vertices)
-            {
-                assets.rifleVertices.push_back(translation + sg3d::rotate(turn, v * scale));
-                top = std::max(top, assets.rifleVertices.back().y);
+                assets.rifle = aRifleOf->rifle;
+                assets.rifleTransform = aRifleOf->rifleTransform;
+                assets.rifleVertices = aRifleOf->rifleVertices;
+                assets.sightHeight = aRifleOf->sightHeight;
             }
-            // (its sight line: just over its top (e.g. over an optic's housing))
-            assets.sightHeight = top + 0.012;
+            else
+            {
+                // the rifle: its mesh, and its vertices (as its model places them)
+                nodes.clear();
+                parents.clear();
+                walk(rifleTemplate);
+                auto const rifle = std::find_if(nodes.begin(), nodes.end(), [&](sg::index aNode) { return aGraph.node(aNode).has_mesh() && !aGraph.node(aNode).has_skin(); });
+                if (rifle == nodes.end())
+                    return {};
+                assets.rifle = aGraph.node(*rifle).mesh();
+                std::vector<placement> chain;
+                for (auto node = *rifle; node != rifleTemplate; node = parents.at(node))
+                    chain.push_back(placement{ aGraph.node(node).trs().translation, aGraph.node(node).trs().rotation });
+                auto vertices = sg::mesh_positions(aGraph, assets.rifle);
+                for (auto& vertex : vertices)
+                    for (auto const& link : chain)
+                        vertex = link.position + sg3d::rotate(link.rotation, vertex);
+                if (vertices.empty())
+                    return {};
+                // its barrel along its longer horizontal axis, y up; its muzzle the end that is the slimmer (its stock's is the deeper):
+                // scaled and turned so that its muzzle and butt are a soldier's rifle's (see soldier_assets)
+                vec3 low = vertices[0];
+                vec3 high = vertices[0];
+                for (auto const& v : vertices)
+                    for (std::size_t a = 0u; a < 3u; ++a)
+                    {
+                        low[a] = std::min(low[a], v[a]);
+                        high[a] = std::max(high[a], v[a]);
+                    }
+                std::size_t const along = (high.x - low.x) >= (high.z - low.z) ? 0u : 2u;
+                auto const length = high[along] - low[along];
+                auto const end = [&](bool aLow)
+                {
+                    // (an end's slice: its extent up and across, and its middle)
+                    vec3 from{ 1e9, 1e9, 1e9 };
+                    vec3 to{ -1e9, -1e9, -1e9 };
+                    for (auto const& v : vertices)
+                        if (aLow ? v[along] <= low[along] + 0.03 * length : v[along] >= high[along] - 0.03 * length)
+                            for (std::size_t a = 0u; a < 3u; ++a)
+                            {
+                                from[a] = std::min(from[a], v[a]);
+                                to[a] = std::max(to[a], v[a]);
+                            }
+                    return std::pair{ to.y - from.y, (from + to) / 2.0 };
+                };
+                auto const [lowDepth, lowMiddle] = end(true);
+                auto const [highDepth, highMiddle] = end(false);
+                bool const muzzleLow = lowDepth <= highDepth;
+                auto muzzle = muzzleLow ? lowMiddle : highMiddle;
+                muzzle[along] = muzzleLow ? low[along] : high[along];
+                vec3 towardsMuzzle{};
+                towardsMuzzle[along] = muzzleLow ? -1.0 : 1.0;
+                auto const scale = std::abs(soldier_assets::MuzzleZ) / length;
+                auto const turn = sg3d::align(towardsMuzzle, vec3{ 0.0, 1.0, 0.0 }, vec3{ 0.0, 0.0, -1.0 }, vec3{ 0.0, 1.0, 0.0 });
+                vec3 const gameMuzzle{ 0.0, soldier_assets::MuzzleY, soldier_assets::MuzzleZ };
+                auto const translation = gameMuzzle - sg3d::rotate(turn, muzzle * scale);
+                // (the transformation of the rifle's mesh: its nodes' (in its model), then this)
+                placement ofMesh{ vec3{}, Identity };
+                for (auto const& link : chain)
+                    ofMesh = placement{ link.position + sg3d::rotate(link.rotation, ofMesh.position), sg3d::multiply(link.rotation, ofMesh.rotation) };
+                assets.rifleTransform = sg::i_node::trs_transform{ translation + sg3d::rotate(turn, ofMesh.position * scale), sg3d::multiply(turn, ofMesh.rotation),
+                    vec3{ scale, scale, scale } };
+                scalar top = -1e9;
+                for (auto const& v : vertices)
+                {
+                    assets.rifleVertices.push_back(translation + sg3d::rotate(turn, v * scale));
+                    top = std::max(top, assets.rifleVertices.back().y);
+                }
+                // (its sight line: just over its top (e.g. over an optic's housing))
+                assets.sightHeight = top + 0.012;
+            }
         }
         catch (std::exception const&)
         {
@@ -1183,6 +1243,22 @@ namespace shooter
         // its hands' targets: alive, its rifle's grips (the left as far forward as it reaches); dead, the soldier's hands
         auto const& rifle = soldier[JointCount];
         auto const onRifle = [&](vec3 const& aPoint) { return rifle.position + sg3d::rotate(rifle.rotation, aPoint); };
+        // (how far forward on its rifle its left hand reaches: see WristLFurthest)
+        scalar leftReach = WristLNearest;
+        // a hand's way (turned so): the way its fingers point, and the way its palm faces (anatomically, from its fingers and its
+        // thumb's side: turned one way on the left hand, the other on the right); none, if it has no fingers
+        auto const hand_way = [&](std::size_t aSide, vec4 const& aRotation) -> std::optional<std::pair<vec3, vec3>>
+        {
+            auto const& palm = aAssets.palm[aSide];
+            if (palm[0] == NoParent || palm[1] == NoParent || palm[2] == NoParent)
+                return {};
+            auto const forward = sg3d::rotate(aRotation, local(palm[1]));
+            auto const across = sg3d::rotate(aRotation, local(palm[0]) - local(palm[2]));
+            auto const facing = forward.cross(across) * (aSide == 0u ? 1.0 : -1.0);
+            if (forward.magnitude() <= 1e-9 || facing.magnitude() <= 1e-9)
+                return {};
+            return std::make_pair(forward / forward.magnitude(), facing / facing.magnitude());
+        };
         auto const ankle = [&](std::size_t aFoot, std::size_t aSoldierFoot)
         {
             // (its ankle is higher than the soldier's: as far above the soldier's, in the foot's own up)
@@ -1225,6 +1301,7 @@ namespace shooter
                     for (scalar z = WristLFurthest; z <= WristLNearest + 1e-9; z += 0.02)
                     {
                         target = onRifle(wrist_l(z));
+                        leftReach = z;
                         if ((target - position[j]).magnitude() <= span)
                             break;
                     }
@@ -1242,6 +1319,50 @@ namespace shooter
                 rotation[j] = *reached[j];
             if (lower[j])
                 rotation[j] = sg3d::nlerp(rotation[j], clipRotation[j], clipped);
+            // its hands, holding its rifle: turned to hold its grips (the right's palm against its pistol grip, its fingers round the
+            // front; the left's under its handguard, its fingers round the right side), and its fingers bent towards their palms,
+            // as far as they bend round a grip (as their bind pose bends them, or more)
+            if (aAlive && (j == role[ct_assets::HandL] || j == role[ct_assets::HandR]))
+            {
+                auto const side = j == role[ct_assets::HandL] ? 0u : 1u;
+                if (auto const way = hand_way(side, rotation[j]))
+                {
+                    // (in its rifle's space: x to the soldier's right, y up, -z forward; the left, reaching only as far as its
+                    // magazine (a short arm), holding it there: from the left, its fingers round its front)
+                    auto const turn = [&](vec3 const& aForward, vec3 const& aPalm)
+                    {
+                        return sg3d::normalized(sg3d::multiply(sg3d::align(way->first, way->second,
+                            sg3d::rotate(rifle.rotation, aForward), sg3d::rotate(rifle.rotation, aPalm)), rotation[j]));
+                    };
+                    if (side == 1u)
+                        rotation[j] = turn(vec3{ -0.3, -0.45, -0.85 }, vec3{ -1.0, 0.0, 0.0 });
+                    else
+                    {
+                        auto const under = turn(vec3{ 0.55, 0.15, -0.8 }, vec3{ 0.35, 0.94, 0.0 });
+                        auto const magazine = turn(vec3{ 0.25, -0.35, -0.9 }, vec3{ 1.0, 0.0, 0.0 });
+                        auto const forward = std::clamp((leftReach - WristLNearest) / (WristLFurthest - WristLNearest), 0.0, 1.0);
+                        rotation[j] = sg3d::nlerp(magazine, under, forward);
+                    }
+                }
+            }
+            if (aAlive && joint.grip > 0.0 && joint.next != NoParent)
+            {
+                auto const hand = role[joint.hand == 0u ? ct_assets::HandL : ct_assets::HandR];
+                if (auto const way = hand_way(joint.hand, rotation[hand]))
+                {
+                    auto const facing = way->second;
+                    auto const along = sg3d::rotate(rotation[j], local(joint.next));    // (its last: local(j), the way it was pointed to)
+                    auto const into = sg3d::rotate(parentRotation, local(j));
+                    auto const axis = along.cross(facing);
+                    if (axis.magnitude() > 1e-9 && along.magnitude() > 1e-9 && into.magnitude() > 1e-9)
+                    {
+                        auto const unitAxis = axis / axis.magnitude();
+                        auto const bent = std::atan2(into.cross(along).dot(unitAxis), into.dot(along));
+                        if (joint.grip > bent)
+                            rotation[j] = sg3d::normalized(sg3d::multiply(sg::scene_graph_3d::axis_angle(unitAxis, joint.grip - bent), rotation[j]));
+                    }
+                }
+            }
             // (its local transformation: its bind pose's but turned (and, its hips, moved))
             auto transform = joint.bind;
             transform.rotation = sg3d::normalized(sg3d::multiply(sg3d::conjugate(parentRotation), rotation[j]));

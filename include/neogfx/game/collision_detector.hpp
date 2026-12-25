@@ -20,6 +20,8 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <array>
+#include <functional>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -32,8 +34,20 @@
 #include <neogfx/game/rigid_body.hpp>
 #include <neogfx/game/box_collider.hpp>
 
+namespace neolib
+{
+    class thread_pool;
+}
+
 namespace neogfx::game
 {
+    // physics' worker threads (one each for the machine's cores: see neolib::thread_pool), and work split among them: aWork(i)
+    // for each i up to aCount, at once (the calling thread doing one), returning when all are done
+    neolib::thread_pool& physics_thread_pool();
+    void physics_parallel(std::size_t aCount, std::function<void(std::size_t)> const& aWork);
+    // (how many parts to split work into: the machine's cores)
+    std::size_t physics_parallelism();
+
     enum class collision_detection_cycle : std::uint32_t
     {
         None                = 0x00000000,
@@ -97,6 +111,15 @@ namespace neogfx::game
         void update();
         void update_broadphase();
         void detect_collisions();
+        struct cached_pair;
+        // (a pair's last result, if it holds (see cached_pair): none, if it must be worked out again)
+        std::optional<std::optional<shape_penetration>> reused_penetration(cached_pair& aCached,
+            box_collider_3d const& aFirst, std::optional<mat44> const& aFirstTransformation,
+            box_collider_3d const& aSecond, std::optional<mat44> const& aSecondTransformation) const;
+        // (worked out, and kept: thread safe, for different pairs)
+        static std::optional<shape_penetration> new_penetration(cached_pair& aCached,
+            box_collider_3d const& aFirst, std::optional<mat44> const& aFirstTransformation, aabb const& aFirstBounds,
+            box_collider_3d const& aSecond, std::optional<mat44> const& aSecondTransformation, aabb const& aSecondBounds);
     private:
         neolib::ecs::component<neolib::ecs::entity_info>& iInfos;
         neolib::ecs::component<rigid_body>& iRigidBodies;
@@ -107,6 +130,33 @@ namespace neogfx::game
         std::unordered_set<entity_id> iResting;
         std::unordered_set<entity_id> iMoved;   // (3D: those whose colliders moved in the last update)
         std::unordered_map<entity_id, aabb> iBounds;    // (3D: as found in a detection, each collider's once)
+        // (3D) A pair's last result (touching, and how much, or not), kept while they keep testing: reused, not worked out again,
+        // while neither has moved more than a millimetre against the other where their boxes overlap (bodies resting on each
+        // other, barely moving: their shapes and so their results are as they were)
+        struct pair_key
+        {
+            entity_id first;
+            entity_id second;
+            bool operator==(pair_key const&) const = default;
+        };
+        struct pair_key_hash
+        {
+            std::size_t operator()(pair_key const& aKey) const
+            {
+                return std::hash<entity_id>{}(aKey.first) * 0x9e3779b97f4a7c15ull ^ std::hash<entity_id>{}(aKey.second);
+            }
+        };
+        struct cached_pair
+        {
+            std::uint64_t detection = 0u;                   // (when last tested)
+            std::array<void const*, 2u> shapes = {};        // (each collider's points, to see that they're the same colliders)
+            std::array<std::size_t, 2u> sizes = {};
+            std::array<vec3, 4u> firstPoints;               // (where their boxes overlapped: its centre, and three points across it,
+            std::array<vec3, 4u> secondPoints;              // in each one's own space)
+            std::optional<shape_penetration> result;
+        };
+        std::unordered_map<pair_key, cached_pair, pair_key_hash> iPairs;
+        std::uint64_t iDetection = 0u;
     };
 
     class collision_detector_3d : public collision_detector<box_collider_3d, aabb_octree<box_collider_3d>>

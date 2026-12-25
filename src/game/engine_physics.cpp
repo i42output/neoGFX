@@ -448,9 +448,13 @@ namespace neogfx::game
         {
             if (known.body.type == engine_body_type::Static || !iRigidBodies.has_entity_record_no_lock(entity))
                 continue;
+            auto& rigidBody = iRigidBodies.entity_record_no_lock(entity);
+            // (asleep, and its rigid body as last read back (still, where the engine has it): nothing to read)
+            if (known.angle && *known.angle == rigidBody.angle && rigidBody.position == known.body.position && rigidBody.velocity == vec3f{} &&
+                rigidBody.spin == vec3f{} && body_asleep(entity))
+                continue;
             auto const orientation = known.body.orientation;
             get_body_state(known.body);
-            auto& rigidBody = iRigidBodies.entity_record_no_lock(entity);
             if (known.body.orientation == known.reported && known.angle && *known.angle == rigidBody.angle)
             {
                 // (not turned since it was last read back (asleep, or sliding): its angle as it was, not made again from its

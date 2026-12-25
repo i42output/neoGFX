@@ -19,8 +19,11 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <cstring>
+
 #include <set>
 #include <unordered_map>
+#include <vector>
 
 #include <box3d/box3d.h>
 
@@ -66,6 +69,15 @@ namespace neogfx::game
         std::unordered_map<entity_id, std::unique_ptr<body>> bodies;
         std::unordered_map<entity_id, b3JointId> joints;    ///< (Box3D's world destroys them, with it)
         std::vector<b3ContactData> contactData;
+        // (convex hulls made (simplified, slowly), by their points' bytes: bodies with the same hull (a paper clip's, of one size)
+        // made from one, each shape copying it; all dropped once there are many)
+        struct convex
+        {
+            std::vector<vec3f> points;
+            b3HullData* hull;
+        };
+        std::unordered_map<std::uint64_t, std::vector<convex>> convexHulls;
+        std::size_t convexCount = 0u;
 
         engine()
         {
@@ -80,6 +92,44 @@ namespace neogfx::game
             for (auto const& [entity, b] : bodies)
                 if (b->mesh != nullptr)
                     b3DestroyMesh(b->mesh);
+            drop_hulls();
+        }
+        void drop_hulls()
+        {
+            for (auto const& [hash, list] : convexHulls)
+                for (auto const& c : list)
+                    b3DestroyHull(c.hull);
+            convexHulls.clear();
+            convexCount = 0u;
+        }
+        // (a hull of these points: made, or as made before; null if it can't be)
+        b3HullData* hull_of(std::vector<vec3f> const& aPoints)
+        {
+            // (FNV-1a, of its points' bytes)
+            std::uint64_t hash = 14695981039346656037ull;
+            auto const* const bytes = reinterpret_cast<unsigned char const*>(aPoints.data());
+            for (std::size_t i = 0u; i < aPoints.size() * sizeof(vec3f); ++i)
+                hash = (hash ^ bytes[i]) * 1099511628211ull;
+            if (auto existing = convexHulls.find(hash); existing != convexHulls.end())
+                for (auto const& c : existing->second)
+                    if (c.points.size() == aPoints.size() && std::memcmp(c.points.data(), aPoints.data(), aPoints.size() * sizeof(vec3f)) == 0)
+                        return c.hull;
+            std::vector<b3Vec3> points;
+            for (auto const& p : aPoints)
+                points.push_back(to_box3d(p));
+            // (simplified by Box3D, if need be, to fit its limits (128 vertices, faces and edges): to begin with, to 44 vertices
+            // (a hull of v vertices has as many as 3v - 6 edges), then halved until it does)
+            b3HullData* hull = nullptr;
+            if (points.size() >= 4u)
+                for (int vertices = std::min(static_cast<int>(points.size()), 44); hull == nullptr && vertices >= 4; vertices /= 2)
+                    hull = b3CreateHull(points.data(), static_cast<int>(points.size()), vertices);
+            if (hull == nullptr)
+                return nullptr;
+            if (convexCount >= 256u)
+                drop_hulls();
+            convexHulls[hash].push_back(convex{ aPoints, hull });
+            ++convexCount;
+            return hull;
         }
 
         static bool filter(b3ShapeId aFirst, b3ShapeId aSecond, void*)
@@ -91,7 +141,7 @@ namespace neogfx::game
         }
 
         // a body's shape (true if made)
-        static bool create_shape(body& aBody, engine_shape const& aShape, b3ShapeDef const& aDef)
+        bool create_shape(body& aBody, engine_shape const& aShape, b3ShapeDef const& aDef)
         {
             auto const placed = !aShape.points.empty() ? b3Transform_identity : to_box3d_transform(aShape.centre, aShape.rotation);
             switch (aShape.type)
@@ -125,15 +175,7 @@ namespace neogfx::game
                 }
             case engine_shape::kind::Convex:
                 {
-                    std::vector<b3Vec3> points;
-                    for (auto const& p : aShape.points)
-                        points.push_back(to_box3d(p));
-                    // (simplified by Box3D, if need be, to fit its limits (128 vertices, faces and edges): to begin with, to 44 vertices
-                    // (a hull of v vertices has as many as 3v - 6 edges), then halved until it does)
-                    b3HullData* hull = nullptr;
-                    if (points.size() >= 4u)
-                        for (int vertices = std::min(static_cast<int>(points.size()), 44); hull == nullptr && vertices >= 4; vertices /= 2)
-                            hull = b3CreateHull(points.data(), static_cast<int>(points.size()), vertices);
+                    auto* const hull = hull_of(aShape.points);
                     if (hull == nullptr)
                     {
                         // (too few points, or flat: a small sphere at their middle)
@@ -144,9 +186,7 @@ namespace neogfx::game
                         return b3Shape_IsValid(b3CreateSphereShape(aBody.id, &aDef, &sphere));
                     }
                     // (the hull's copied)
-                    auto const made = b3Shape_IsValid(b3CreateHullShape(aBody.id, &aDef, hull));
-                    b3DestroyHull(hull);
-                    return made;
+                    return b3Shape_IsValid(b3CreateHullShape(aBody.id, &aDef, hull));
                 }
             case engine_shape::kind::Mesh:
                 {
@@ -221,7 +261,7 @@ namespace neogfx::game
         auto shapeDef = b3DefaultShapeDef();
         shapeDef.density = 1.0f;
         shapeDef.enableCustomFiltering = true;
-        if (!engine::create_shape(*b, aBody.shape, shapeDef))
+        if (!iEngine->create_shape(*b, aBody.shape, shapeDef))
         {
             b3DestroyBody(b->id);
             if (b->mesh != nullptr)
@@ -333,6 +373,12 @@ namespace neogfx::game
         aBody.orientation = vec4f{ rotation.v.x, rotation.v.y, rotation.v.z, rotation.s };
         aBody.velocity = from_box3d(b3Body_GetLinearVelocity(id));
         aBody.angularVelocity = from_box3d(b3Body_GetAngularVelocity(id));
+    }
+
+    bool box3d_physics_3d::body_asleep(entity_id aEntity) const
+    {
+        auto const b = iEngine->bodies.find(aEntity);
+        return b != iEngine->bodies.end() && !b3Body_IsAwake(b->second->id);
     }
 
     namespace

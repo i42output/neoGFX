@@ -22,10 +22,16 @@
 #include <neogfx/neogfx.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstring>
+#include <limits>
+#include <memory>
 #include <numbers>
 #include <optional>
 #include <span>
+#include <unordered_map>
+#include <vector>
 
 #include <neolib/core/uuid.hpp>
 #include <neolib/core/string.hpp>
@@ -215,9 +221,252 @@ namespace neogfx::game
             return length > 0.0 ? aVector / length : vec3{};
         }
 
+        // A hull's points' neighbours (the edges of their convex hull, found once), for finding the furthest point each way by
+        // climbing (from one point to a neighbour further that way, until none is: on a convex hull, the furthest), not by
+        // looking at every point; shared by every collider with the same points (see graph_of).
+        struct hull_graph
+        {
+            std::vector<vec3f> points;                  // (the hull's points, as when found)
+            std::vector<std::uint32_t> offsets;         // (point i's neighbours: neighbours[offsets[i]] to neighbours[offsets[i + 1]])
+            std::vector<std::uint32_t> neighbours;
+            std::uint32_t start = 0u;                   // (a corner of the hull, to climb from)
+        };
+
+        // (the hull's faces' corners (outward, anticlockwise), incrementally; none if they are flat (all in a plane), or fewer than 4)
+        inline std::vector<std::array<std::uint32_t, 3u>> convex_faces(std::span<vec3f const> aPoints)
+        {
+            using face = std::array<std::uint32_t, 3u>;
+            std::vector<face> result;
+            auto const n = static_cast<std::uint32_t>(aPoints.size());
+            if (n < 4u)
+                return result;
+            auto const p = [&](std::uint32_t i) { return aPoints[i].as<scalar>(); };
+            vec3 low = p(0u), high = p(0u);
+            for (std::uint32_t i = 1u; i < n; ++i)
+                for (std::uint32_t a = 0u; a < 3u; ++a)
+                {
+                    low[a] = std::min(low[a], p(i)[a]);
+                    high[a] = std::max(high[a], p(i)[a]);
+                }
+            auto const size = std::max({ high.x - low.x, high.y - low.y, high.z - low.z });
+            if (size <= 0.0)
+                return result;
+            auto const epsilon = size * 1e-6;
+            // (a first tetrahedron: the points furthest apart, and furthest from their line, and from their plane)
+            std::uint32_t i0 = 0u;
+            for (std::uint32_t i = 1u; i < n; ++i)
+                if (p(i).x < p(i0).x)
+                    i0 = i;
+            std::uint32_t i1 = i0;
+            for (std::uint32_t i = 0u; i < n; ++i)
+                if ((p(i) - p(i0)).magnitude() > (p(i1) - p(i0)).magnitude())
+                    i1 = i;
+            auto const line = p(i1) - p(i0);
+            if (line.magnitude() <= epsilon)
+                return result;
+            std::uint32_t i2 = i0;
+            double furthest = 0.0;
+            for (std::uint32_t i = 0u; i < n; ++i)
+                if (auto const d = line.cross(p(i) - p(i0)).magnitude() / line.magnitude(); d > furthest)
+                {
+                    furthest = d;
+                    i2 = i;
+                }
+            if (furthest <= epsilon)
+                return result;
+            auto const planeNormal = line.cross(p(i2) - p(i0)).normalized();
+            std::uint32_t i3 = i0;
+            furthest = 0.0;
+            for (std::uint32_t i = 0u; i < n; ++i)
+                if (auto const d = std::abs(planeNormal.dot(p(i) - p(i0))); d > furthest)
+                {
+                    furthest = d;
+                    i3 = i;
+                }
+            if (furthest <= epsilon)
+                return result;
+            struct facet
+            {
+                face corners;
+                vec3 normal;
+                double offset;
+                bool alive;
+            };
+            std::vector<facet> facets;
+            auto const inside = (p(i0) + p(i1) + p(i2) + p(i3)) / 4.0;
+            auto const add = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c)
+            {
+                auto normal = (p(b) - p(a)).cross(p(c) - p(a)).normalized();
+                face corners{ a, b, c };
+                if (normal.dot(inside - p(a)) > 0.0)
+                {
+                    normal = -normal;
+                    std::swap(corners[1], corners[2]);
+                }
+                facets.push_back(facet{ corners, normal, normal.dot(p(corners[0])), true });
+            };
+            add(i0, i1, i2);
+            add(i0, i1, i3);
+            add(i0, i2, i3);
+            add(i1, i2, i3);
+            std::vector<std::pair<std::uint32_t, std::uint32_t>> edges;
+            std::vector<std::pair<std::uint32_t, std::uint32_t>> horizon;
+            for (std::uint32_t i = 0u; i < n; ++i)
+            {
+                if (i == i0 || i == i1 || i == i2 || i == i3)
+                    continue;
+                // (the faces it is outside of; their edges not shared with another of them: the horizon, joined to it)
+                edges.clear();
+                auto const count = facets.size();
+                for (std::size_t f = 0u; f < count; ++f)
+                    if (facets[f].alive && facets[f].normal.dot(p(i)) - facets[f].offset > epsilon)
+                    {
+                        facets[f].alive = false;
+                        auto const& c = facets[f].corners;
+                        edges.emplace_back(c[0], c[1]);
+                        edges.emplace_back(c[1], c[2]);
+                        edges.emplace_back(c[2], c[0]);
+                    }
+                if (edges.empty())
+                    continue;
+                horizon.clear();
+                for (auto const& e : edges)
+                    if (std::find(edges.begin(), edges.end(), std::make_pair(e.second, e.first)) == edges.end())
+                        horizon.push_back(e);
+                for (auto const& e : horizon)
+                {
+                    auto const normal = (p(e.second) - p(e.first)).cross(p(i) - p(e.first)).normalized();
+                    facets.push_back(facet{ face{ e.first, e.second, i }, normal, normal.dot(p(e.first)), true });
+                }
+            }
+            for (auto const& f : facets)
+                if (f.alive)
+                    result.push_back(f.corners);
+            return result;
+        }
+
+        // (a graph of a hull's points; none (nullptr) if they are flat, too few to need one, or not a hull (see local_support))
+        inline std::shared_ptr<hull_graph const> make_hull_graph(std::span<vec3f const> aPoints)
+        {
+            constexpr std::size_t Fewest = 16u;     // (fewer: looked at one by one, as quickly)
+            if (aPoints.size() < Fewest || aPoints.size() > 0xffffffffull)
+                return {};
+            auto const faces = convex_faces(aPoints);
+            if (faces.empty())
+                return {};
+            auto const n = aPoints.size();
+            std::vector<std::vector<std::uint32_t>> adjacent(n);
+            for (auto const& f : faces)
+                for (std::uint32_t k = 0u; k < 3u; ++k)
+                {
+                    adjacent[f[k]].push_back(f[(k + 1u) % 3u]);
+                    adjacent[f[(k + 1u) % 3u]].push_back(f[k]);
+                }
+            auto result = std::make_shared<hull_graph>();
+            result->points.assign(aPoints.begin(), aPoints.end());
+            result->offsets.reserve(n + 1u);
+            for (auto& a : adjacent)
+            {
+                std::sort(a.begin(), a.end());
+                a.erase(std::unique(a.begin(), a.end()), a.end());
+                result->offsets.push_back(static_cast<std::uint32_t>(result->neighbours.size()));
+                result->neighbours.insert(result->neighbours.end(), a.begin(), a.end());
+            }
+            result->offsets.push_back(static_cast<std::uint32_t>(result->neighbours.size()));
+            result->start = faces[0][0];
+            return result;
+        }
+
+        // A Hull collider's points' graph (none if they don't need one: see make_hull_graph): made once for the same points (e.g.
+        // 10,000 paper clips' six sizes: six), on each thread (no locking); found by where the points are, checked (they're the
+        // same points), else by the points.
+        inline hull_graph const* graph_of(box_collider_3d const& aCollider)
+        {
+            if (aCollider.shape != collider_shape::Hull || aCollider.hull.size() < 16u)
+                return nullptr;
+            struct by_points
+            {
+                std::size_t hash;
+                std::shared_ptr<hull_graph const> graph;
+            };
+            struct by_place
+            {
+                std::shared_ptr<hull_graph const> graph;
+            };
+            thread_local std::vector<by_points> graphs;
+            thread_local std::unordered_map<vec3f const*, by_place> places;
+            auto const* const data = aCollider.hull.data();
+            auto const size = aCollider.hull.size();
+            auto const same = [&](hull_graph const* aGraph)
+            {
+                return aGraph != nullptr ? aGraph->points.size() == size && std::memcmp(aGraph->points.data(), data, size * sizeof(vec3f)) == 0 :
+                    false;
+            };
+            if (auto existing = places.find(data); existing != places.end() && same(existing->second.graph.get()))
+                return existing->second.graph.get();
+            // (by the points: their bytes hashed (FNV-1a))
+            std::size_t hash = 14695981039346656037ull;
+            auto const* const bytes = reinterpret_cast<unsigned char const*>(data);
+            for (std::size_t i = 0u; i < size * sizeof(vec3f); ++i)
+                hash = (hash ^ bytes[i]) * 1099511628211ull;
+            std::shared_ptr<hull_graph const> graph;
+            for (auto const& g : graphs)
+                if (g.hash == hash && same(g.graph.get()))
+                {
+                    graph = g.graph;
+                    break;
+                }
+            if (graph == nullptr)
+            {
+                graph = make_hull_graph(std::span<vec3f const>{ data, size });
+                if (graph == nullptr)
+                    return nullptr;
+                // (at most so many different hulls kept: then begun again)
+                if (graphs.size() >= 256u)
+                {
+                    graphs.clear();
+                    places.clear();
+                }
+                graphs.push_back(by_points{ hash, graph });
+            }
+            if (places.size() >= 65536u)
+                places.clear();
+            places[data] = by_place{ graph };
+            return graph.get();
+        }
+
+        // (the furthest of a graph's points one way, climbing from aFrom (left at it, for the next time: e.g. GJK's directions
+        // change little from one to the next))
+        inline std::uint32_t climb(hull_graph const& aGraph, vec3f const& aDirection, std::uint32_t& aFrom)
+        {
+            auto const& points = aGraph.points;
+            auto current = aFrom < points.size() && aGraph.offsets[aFrom] != aGraph.offsets[aFrom + 1u] ? aFrom : aGraph.start;
+            auto best = points[current].dot(aDirection);
+            for (;;)
+            {
+                auto next = current;
+                for (auto j = aGraph.offsets[current]; j != aGraph.offsets[current + 1u]; ++j)
+                {
+                    auto const neighbour = aGraph.neighbours[j];
+                    if (auto const d = points[neighbour].dot(aDirection); d > best)
+                    {
+                        best = d;
+                        next = neighbour;
+                    }
+                }
+                if (next == current)
+                    break;
+                current = next;
+            }
+            aFrom = current;
+            return current;
+        }
+
         // the furthest (local) point in a (local) direction of aCount of the hull's points from aFirst (Box: the hull's box;
-        // Triangles: a triangle's points), made round by the radius
-        inline vec3 local_support(box_collider_3d const& aCollider, std::size_t aFirst, std::size_t aCount, vec3 const& aDirection)
+        // Triangles: a triangle's points), made round by the radius (aGraph: the hull's graph (see graph_of), if it has one, and
+        // aFrom where to climb from)
+        inline vec3 local_support(box_collider_3d const& aCollider, std::size_t aFirst, std::size_t aCount, vec3 const& aDirection,
+            hull_graph const* aGraph = nullptr, std::uint32_t* aFrom = nullptr)
         {
             vec3 result;
             auto const& hull = aCollider.hull;
@@ -244,6 +493,11 @@ namespace neogfx::game
                 {
                     if (aFirst >= hull.size())
                         return vec3{};
+                    if (aGraph != nullptr && aFrom != nullptr && aFirst == 0u && aCount >= hull.size())
+                    {
+                        result = hull[climb(*aGraph, aDirection.as<float>(), *aFrom)].as<scalar>();
+                        break;
+                    }
                     // (compared in float, as the points are: only the furthest made double)
                     auto const last = std::min(hull.size(), aFirst + aCount);
                     float const dx = static_cast<float>(aDirection.x), dy = static_cast<float>(aDirection.y), dz = static_cast<float>(aDirection.z);
@@ -265,22 +519,42 @@ namespace neogfx::game
         }
 
         // the furthest world point in a world direction (see local_support)
-        inline vec3 support(box_collider_3d const& aCollider, std::optional<mat44> const& aTransformation, std::size_t aFirst, std::size_t aCount, vec3 const& aDirection)
+        inline vec3 support(box_collider_3d const& aCollider, std::optional<mat44> const& aTransformation, std::size_t aFirst, std::size_t aCount, vec3 const& aDirection,
+            hull_graph const* aGraph = nullptr, std::uint32_t* aFrom = nullptr)
         {
             if (!aTransformation)
-                return local_support(aCollider, aFirst, aCount, aDirection);
-            return transform_point(*aTransformation, local_support(aCollider, aFirst, aCount, to_local_direction(*aTransformation, aDirection)));
+                return local_support(aCollider, aFirst, aCount, aDirection, aGraph, aFrom);
+            return transform_point(*aTransformation, local_support(aCollider, aFirst, aCount, to_local_direction(*aTransformation, aDirection), aGraph, aFrom));
         }
+
+        // (a collider's support, climbing its graph if it has one: from where the last one ended)
+        struct climber
+        {
+            box_collider_3d const& collider;
+            std::optional<mat44> const& transformation;
+            std::size_t first;
+            std::size_t count;
+            hull_graph const* graph;
+            std::uint32_t from;
+            climber(box_collider_3d const& aCollider, std::optional<mat44> const& aTransformation, std::size_t aFirst, std::size_t aCount) :
+                collider{ aCollider }, transformation{ aTransformation }, first{ aFirst }, count{ aCount },
+                graph{ aFirst == 0u && aCount >= aCollider.hull.size() ? graph_of(aCollider) : nullptr }, from{ graph ? graph->start : 0u } {}
+            vec3 operator()(vec3 const& aDirection)
+            {
+                return support(collider, transformation, first, count, aDirection, graph, &from);
+            }
+        };
 
         inline aabb support_aabb(box_collider_3d const& aCollider, std::optional<mat44> const& aTransformation, std::size_t aFirst, std::size_t aCount)
         {
             aabb result;
+            climber along{ aCollider, aTransformation, aFirst, aCount };
             for (std::uint32_t a = 0u; a < 3u; ++a)
             {
                 vec3 direction{};
                 direction[a] = 1.0;
-                result.max[a] = support(aCollider, aTransformation, aFirst, aCount, direction)[a];
-                result.min[a] = support(aCollider, aTransformation, aFirst, aCount, -direction)[a];
+                result.max[a] = along(direction)[a];
+                result.min[a] = along(-direction)[a];
             }
             return result;
         }
@@ -384,9 +658,11 @@ namespace neogfx::game
                     support_aabb(aSecond, aSecondTransformation, aSecondStart, aSecondCount) : secondBounds;
                 if (!intersects(firstBounds, partBounds))
                     return false;
+                climber first{ aFirst, aFirstTransformation, aFirstStart, aFirstCount };
+                climber second{ aSecond, aSecondTransformation, aSecondStart, aSecondCount };
                 return gjk_overlap(
-                    [&](vec3 const& aDirection) { return support(aFirst, aFirstTransformation, aFirstStart, aFirstCount, aDirection); },
-                    [&](vec3 const& aDirection) { return support(aSecond, aSecondTransformation, aSecondStart, aSecondCount, aDirection); },
+                    [&](vec3 const& aDirection) { return first(aDirection); },
+                    [&](vec3 const& aDirection) { return second(aDirection); },
                     (firstBounds.min + firstBounds.max) / 2.0 - (partBounds.min + partBounds.max) / 2.0);
             });
         });
@@ -432,9 +708,11 @@ namespace neogfx::game
                     support_aabb(aSecond, aSecondTransformation, aSecondStart, aSecondCount) : secondBounds;
                 if (!intersects(firstBounds, partBounds))
                     return false;
+                climber first{ aFirst, aFirstTransformation, aFirstStart, aFirstCount };
+                climber second{ aSecond, aSecondTransformation, aSecondStart, aSecondCount };
                 auto const penetration = gjk_penetration(
-                    [&](vec3 const& aDirection) { return support(aFirst, aFirstTransformation, aFirstStart, aFirstCount, aDirection); },
-                    [&](vec3 const& aDirection) { return support(aSecond, aSecondTransformation, aSecondStart, aSecondCount, aDirection); },
+                    [&](vec3 const& aDirection) { return first(aDirection); },
+                    [&](vec3 const& aDirection) { return second(aDirection); },
                     (firstBounds.min + firstBounds.max) / 2.0 - (partBounds.min + partBounds.max) / 2.0);
                 if (penetration && (!result || penetration->depth > result->depth))
                     result = penetration;
