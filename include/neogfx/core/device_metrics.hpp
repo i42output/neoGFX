@@ -21,17 +21,23 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <algorithm>
+#include <cmath>
+
 #include <neogfx/core/geometrical.hpp>
 
 namespace neogfx
 { 
     constexpr dimension STANDARD_DPI_PPI = 96.0;
-    constexpr dimension HIGH_DPI_PPI = 144.0;
+    constexpr dimension HIGH_DPI_PPI = 120.0;
+    constexpr dimension X2_DPI_DIVISOR = 144.0;
     constexpr dimension DPI_DIVISOR = 48.0;
 
     inline dimension x2_dpi_scale_factor(dimension aPpi)
     {
-        return static_cast<dimension>(static_cast<std::int32_t>(aPpi / HIGH_DPI_PPI) + 1.0);
+        if (aPpi < HIGH_DPI_PPI)
+            return 1.0;
+        return std::max<dimension>(2.0, static_cast<dimension>(static_cast<std::int32_t>(aPpi / X2_DPI_DIVISOR) + 1.0));
     }
 
     inline dimension xn_dpi_scale_factor(dimension aPpi)
@@ -74,6 +80,17 @@ namespace neogfx
         virtual dimension vertical_dpi() const = 0;
         virtual dimension ppi() const = 0;
     };
+
+    // The pixel density to use for text (and native theme parts): from HIGH_DPI_PPI scaled pixels are doubled, so below
+    // X2_DPI_DIVISOR text is the size it is at X2_DPI_DIVISOR, to be in proportion to what is sized in scaled pixels.
+    inline size text_dpi(const i_device_resolution& aDevice)
+    {
+        size const dpi{ aDevice.horizontal_dpi(), aDevice.vertical_dpi() };
+        auto const ppi = aDevice.ppi();
+        if (ppi < HIGH_DPI_PPI || ppi >= X2_DPI_DIVISOR)
+            return dpi;
+        return size{ std::round(dpi.cx * X2_DPI_DIVISOR / ppi), std::round(dpi.cy * X2_DPI_DIVISOR / ppi) };
+    }
 
     class i_device_metrics : public i_device_resolution
     {

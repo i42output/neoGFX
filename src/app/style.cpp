@@ -287,7 +287,7 @@ namespace neogfx
         if (existing != std::nullopt)
         {
             // (the main window has moved to a display with a different DPI (or its display's DPI has changed))
-            if (existing->native_font_face().horizontal_dpi() != service<i_rendering_engine>().default_screen_metrics().horizontal_dpi())
+            if (existing->native_font_face().horizontal_dpi() != text_dpi(service<i_rendering_engine>().default_screen_metrics()).cx)
             {
                 *existing = neogfx::font{ font_info(aRole) };
                 if (&service<i_app>().current_style() == this)

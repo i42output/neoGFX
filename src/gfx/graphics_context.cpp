@@ -965,7 +965,7 @@ namespace neogfx
 
     dimension graphics_context::em_size() const
     {
-        return static_cast<dimension>(iDefaultFont.size() / 72.0 * horizontal_dpi());
+        return static_cast<dimension>(iDefaultFont.size() / 72.0 * text_dpi(*this).cx);
     }
 
     bool graphics_context::device_metrics_available() const

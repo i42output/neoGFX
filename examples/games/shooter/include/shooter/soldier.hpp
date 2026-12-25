@@ -48,6 +48,7 @@ namespace shooter
         neogfx::scene_graph::index body[2];             // the body meshes (skinned): red, blue
         neogfx::scene_graph::index rifle;               // the rifle (its butt at the origin, its muzzle at MuzzleY, MuzzleZ)
         neogfx::scene_graph::index flash;               // a muzzle flash (emissive), pointing along -z from the origin
+        neogfx::scene_graph::index plasmaFlash;         // a plasma rifle's (blue)
         neogfx::scene_graph::index viewArms;            // the player's forearms and gloves, in the rifle's space (first person)
         neogfx::scene_graph::index bulletHole;          // a bullet hole, in the xy plane (facing +z)
         neogfx::scene_graph::index inverseBindMatrices; // (the skeleton's, shared by every soldier's skin)

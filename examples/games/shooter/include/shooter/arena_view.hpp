@@ -133,8 +133,9 @@ namespace shooter
         void scatter_paper_clips();
         void set_paper_clips(std::size_t aCount);
         void update_paper_clips(scalar aDelta);
-        // a round fired from aFrom (its report: see iRifleSound), the player's own (aOwn) as loud as it gets
-        void play_shot(vec3 const& aFrom, bool aOwn);
+        // a round (or a plasma bolt) fired from aFrom (its report: see iRifleSound, iPlasmaSound), the player's own (aOwn) as loud
+        // as it gets
+        void play_shot(vec3 const& aFrom, bool aOwn, bool aPlasma);
         void wake_paper_clip(std::size_t aClip);
         void rest_paper_clip(std::size_t aClip);
         // a fighter's ragdoll, as it dies (pushed away from whoever killed it), and gone as it respawns
@@ -199,6 +200,7 @@ namespace shooter
         std::vector<shooter::ragdoll_skeleton> iSkeletons;      // (by fighter: a cyborg's or a CT's)
         std::vector<std::optional<dead_body>> iDeadBodies;      // (by fighter)
         neogames::scene::particles iSparks{ 400u };
+        neogames::scene::particles iPlasmaSparks{ 300u };   // (plasma's: blue)
         std::optional<neogfx::game::physics_world_3d> iPhysics;
         std::vector<neogfx::game::entity_id> iSoldierBodies;    // (by fighter: its capsule, while it's alive)
         std::vector<neogfx::game::entity_id> iSoldierFeet;      // (by fighter: its feet's, while it's alive)
@@ -232,6 +234,8 @@ namespace shooter
         neogfx::ref_ptr<neogfx::i_audio_clip> iRifleClip;
         neogfx::ref_ptr<neogfx::i_audio_sample> iRifleSound;
         std::vector<neogfx::audio_playback_id> iRifleVoices;
+        neogfx::ref_ptr<neogfx::i_audio_clip> iPlasmaClip;
+        neogfx::ref_ptr<neogfx::i_audio_sample> iPlasmaSound;  // (the plasma rifle's: none, and the rifle's played instead)
         std::vector<neogfx::scene_graph::index> iPaperClipMeshes;  // (by colour: added once, as they're first scattered)
         std::vector<neogfx::scene_graph::index> iPaperClipNodes;   // (by colour: drawn instanced, a clip for each instance)
         neolib::sink iPhysicsSink;

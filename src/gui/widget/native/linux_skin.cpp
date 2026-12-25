@@ -324,7 +324,7 @@ namespace neogfx
             {
                 if (aItem.is_widget() && aItem.as_widget().device_metrics_available())
                 {
-                    auto const dpi = aItem.as_widget().device_metrics().horizontal_dpi();
+                    auto const dpi = text_dpi(aItem.as_widget().device_metrics()).cx;
                     if (dpi > 0.0)
                         return dpi / 96.0;
                 }

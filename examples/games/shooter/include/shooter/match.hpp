@@ -79,6 +79,7 @@ namespace shooter
         {
             std::string name;
             std::string team;
+            bool plasma = false;    // its weapon fires plasma bolts (flying, at BoltSpeed: the cyborgs', blue), not rounds
             bool bot = true;
             scalar yaw = 0.0;
             scalar pitch = 0.0;
@@ -120,7 +121,19 @@ namespace shooter
             scalar ttl;
             scalar life;            // (its ttl when fired: it flies from 'from' to 'to' at TracerSpeed)
         };
-        // where a round struck: the level (leaving a hole) or a fighter (which)
+        // a plasma bolt in flight (see fighter::plasma): it strikes what it reaches first, a fighter or the level (left away)
+        struct bolt
+        {
+            vec3 position;
+            vec3 direction;
+            scalar left;            // (to the level: where it strikes, if no fighter is in the way)
+            vec3 normal;            // (the level's, there)
+            vec3 offset;            // (from its shooter's eye to the muzzle: where it's seen to come from, closing in as it flies)
+            scalar flown = 0.0;
+            std::size_t shooter;
+            std::string team;
+        };
+        // where a round (or bolt) struck: the level (leaving a hole, or a scorch) or a fighter (which)
         struct impact
         {
             vec3 point;
@@ -128,6 +141,7 @@ namespace shooter
             bool flesh;
             scalar ttl;
             std::optional<std::size_t> fighter;
+            bool plasma = false;
         };
         // a kill (or a fall: no killer), as a view shows it (in its own words)
         struct kill_feed_entry
@@ -138,6 +152,8 @@ namespace shooter
             scalar ttl;
         };
         static constexpr scalar TracerSpeed = 850.0;    // m/s
+        static constexpr scalar BoltSpeed = 140.0;      // m/s
+        static constexpr scalar BoltGlow = 0.9;         // m: how far it's seen to have come from the muzzle when it's drawn (see offset)
         static constexpr scalar ImpactTime = 0.6;       // seconds an impact's dust (or blood) lingers
     public:
         match(neogames::scene::level const& aLevel, bool aPlayer, int aRedBots, int aBlueBots, std::uint32_t aSeed = 2026u);
@@ -156,6 +172,7 @@ namespace shooter
     public:
         std::vector<fighter> const& fighters() const { return iFighters; }
         std::deque<tracer> const& tracers() const { return iTracers; }
+        std::deque<bolt> const& bolts() const { return iBolts; }
         // the impacts still lingering (oldest first) and how many there have ever been (so a view can tell which are new)
         std::deque<impact> const& impacts() const { return iImpacts; }
         std::uint64_t impact_count() const { return iImpactCount; }
@@ -186,9 +203,16 @@ namespace shooter
         // (bots) a direction (any length) turned aside from a wall just ahead, if need be (zero if there's no way on)
         vec3 clear_way(fighter const& aBot, vec3 const& aDirection) const;
         void fire(std::size_t aShooter, vec3 const& aDirection);
+        // the bolts in flight flown on, striking what they reach
+        void fly(scalar aDelta);
+        // a fighter struck (by a round or a bolt), aDistance from its shooter, aHeight up it (see hit_fighter)
+        void strike(std::size_t aShooter, std::size_t aVictim, scalar aHeight, scalar aDistance);
+        void struck(vec3 const& aPoint, vec3 const& aNormal, std::optional<std::size_t> aFighter, bool aPlasma);
         bool can_see(fighter const& aFrom, fighter const& aTo) const;
         // aHeight: how far up the fighter hit (0 its feet, 1 the top of its head)
         std::optional<std::pair<scalar, std::size_t>> hit_fighter(vec3 const& aOrigin, vec3 const& aDirection, scalar aMaxDistance, std::size_t aExcept, scalar& aHeight) const;
+        // (as hit_fighter, but the head narrower than the shoulders: a round at head height that passes it to one side misses)
+        std::optional<std::pair<scalar, std::size_t>> hit_by(vec3 const& aOrigin, vec3 const& aDirection, scalar aMaxDistance, std::size_t aExcept, scalar& aHeight) const;
         void killed(std::size_t aVictim, std::size_t aKiller, bool aHeadshot = false);
         void end(std::string const& aWinner);
     private:
@@ -199,6 +223,7 @@ namespace shooter
         bool iFriendlyFire = false;
         std::vector<fighter> iFighters;
         std::deque<tracer> iTracers;
+        std::deque<bolt> iBolts;
         std::deque<impact> iImpacts;
         std::uint64_t iImpactCount = 0u;
         std::deque<kill_feed_entry> iKillFeed;

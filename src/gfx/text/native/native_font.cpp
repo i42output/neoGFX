@@ -324,15 +324,16 @@ namespace neogfx
 
     ref_ptr<i_native_font_face> native_font::create_face(FT_Long aFaceIndex, font_style aStyle, font::point_size aSize, stroke aOutline, bool aHinting, i_device_resolution const& aDevice)
     {
-        auto existingFace = iFaces.find(std::make_tuple(aFaceIndex, aStyle, aSize, aOutline, aHinting, size{ aDevice.horizontal_dpi(), aDevice.vertical_dpi() }));
+        auto const dpi = text_dpi(aDevice);
+        auto existingFace = iFaces.find(std::make_tuple(aFaceIndex, aStyle, aSize, aOutline, aHinting, dpi));
         if (existingFace != iFaces.end())
             return existingFace->second;
         auto const& newFaceHandles = open_face(aFaceIndex);
         try
         {
             auto newFontId = service<i_font_manager>().allocate_font_id();
-            auto newFace = make_ref<native_font_face>(iFontLib, newFontId, *this, aStyle, aSize, aOutline, aHinting, size(aDevice.horizontal_dpi(), aDevice.vertical_dpi()), newFaceHandles.first, newFaceHandles.second);
-            iFaces.insert(std::make_pair(std::make_tuple(aFaceIndex, aStyle, aSize, aOutline, aHinting, size{ aDevice.horizontal_dpi(), aDevice.vertical_dpi() }), newFace)).first;
+            auto newFace = make_ref<native_font_face>(iFontLib, newFontId, *this, aStyle, aSize, aOutline, aHinting, dpi, newFaceHandles.first, newFaceHandles.second);
+            iFaces.insert(std::make_pair(std::make_tuple(aFaceIndex, aStyle, aSize, aOutline, aHinting, dpi), newFace)).first;
             return newFace;
         }
         catch (...)

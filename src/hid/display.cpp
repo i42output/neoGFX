@@ -113,7 +113,7 @@ namespace neogfx
 
     dimension display::ppi() const
     {
-        return iPixelDensityDpi.magnitude() / std::sqrt(2.0);
+        return size{ horizontal_dpi(), vertical_dpi() }.magnitude() / std::sqrt(2.0);
     }
 
     dimension display::em_size() const

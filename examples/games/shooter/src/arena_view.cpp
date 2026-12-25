@@ -155,6 +155,11 @@ namespace shooter
         constexpr neogfx::audio_sample_rate RifleSoundRate = 48000u;
         constexpr double RifleSoundLength = 0.8;    // s
         constexpr std::size_t RifleVoices = 32u;
+        // the plasma rifle's (the cyborgs': see match::fighter::plasma): where its sound starts (its file begins with 0.28 s of
+        // silence), how much of it is played (under -40 dB after) and how much louder (its file is about 14 dB quieter)
+        constexpr neogfx::audio_frame_index PlasmaSoundFrom = 13440u;  // (0.28 s at RifleSoundRate)
+        constexpr double PlasmaSoundLength = 1.4;   // s
+        constexpr float PlasmaSoundGain = 4.0f;
         constexpr std::array<std::uint32_t, 5u> PaperClipCounts{ 0u, 250u, 500u, 1000u, 10000u };  // (to choose from: see the settings)
         // its sizes (a few: bodies of one size share their engine's shape, not made for each)
         constexpr std::array<scalar, 6u> PaperClipScales{ 0.75, 0.86, 0.97, 1.08, 1.19, 1.30 };
@@ -465,7 +470,12 @@ namespace shooter
         iSoldierAssets = add_soldier_assets(g);
         auto const assets = std::filesystem::path{ aLevel }.parent_path();
         iCtAssets = add_ct_assets(g, (assets / "ct.glb").string(), (assets / "rifle.glb").string());
-        iCyborgAssets = add_ct_assets(g, (assets / "cyborg.glb").string(), (assets / "rifle.glb").string(), iCtAssets ? &*iCtAssets : nullptr);
+        // (the cyborgs' weapon their plasma rifle, or (without it) the CTs' rifle)
+        std::error_code missing;
+        if (std::filesystem::exists(assets / "plasma_rifle.glb", missing))
+            iCyborgAssets = add_ct_assets(g, (assets / "cyborg.glb").string(), (assets / "plasma_rifle.glb").string());
+        if (!iCyborgAssets)
+            iCyborgAssets = add_ct_assets(g, (assets / "cyborg.glb").string(), (assets / "rifle.glb").string(), iCtAssets ? &*iCtAssets : nullptr);
         // (the rifle's report: none if there's no audio device, or no file)
         if (iAudio == nullptr)
             try
@@ -483,6 +493,22 @@ namespace shooter
                 iAudio = nullptr;
                 iRifleSound = {};
                 iRifleClip = {};
+            }
+        // (the plasma rifle's: none if there's no file, and the rifle's played instead)
+        if (iAudio != nullptr && iPlasmaSound == nullptr)
+            try
+            {
+                std::error_code noFile;
+                if (std::filesystem::exists(assets / "plasma_rifle.wav", noFile))
+                {
+                    iPlasmaClip = neogfx::make_ref<neogfx::audio_clip>(neogfx::string{ (assets / "plasma_rifle.wav").string() }, RifleSoundRate);
+                    iPlasmaSound = neogfx::service<neogfx::i_audio>().create_audio_sample(*iPlasmaClip);
+                }
+            }
+            catch (...)
+            {
+                iPlasmaSound = {};
+                iPlasmaClip = {};
             }
         auto& roots = g.scene(g.active_scene()).nodes();
         for (auto const& f : iMatch.fighters())
@@ -534,8 +560,14 @@ namespace shooter
         set_graph(std::static_pointer_cast<sg::i_scene_graph>(iGraph));
         // (the muzzle flashes light their surroundings while they show (their lights off while they're hidden))
         clear_point_lights();
-        for (auto const& rig : iRigs)
-            add_point_light(rig.flash, vec3{ 9.0, 6.0, 2.6 }, 7.0, false, 0.05);
+        for (std::size_t i = 0u; i < iRigs.size(); ++i)
+        {
+            // (a plasma rifle's blue)
+            bool const plasma = i < iMatch.fighters().size() && iMatch.fighters()[i].plasma;
+            if (plasma)
+                g.node(iRigs[i].flash).set_mesh(iSoldierAssets.plasmaFlash);
+            add_point_light(iRigs[i].flash, plasma ? vec3{ 2.4, 5.0, 9.0 } : vec3{ 9.0, 6.0, 2.6 }, 7.0, false, 0.05);
+        }
         add_point_light(iViewFlash, vec3{ 9.0, 6.0, 2.6 }, 7.0, false, 0.05);
         auto const& p = iMatch.fighters()[0];
         iYaw = p.yaw;
@@ -641,7 +673,7 @@ namespace shooter
                     iViewKick = std::min(iViewKick + 0.6, 1.0);
                 // (its report, a round at a time: the player's own in a game as loud as it gets)
                 for (int round = 0; round < std::min(iLastAmmo[i] - f.ammo, 3); ++round)
-                    play_shot(f.feet + vec3{ 0.0, match::Height * 0.8, 0.0 }, i == 0u && iScreen != screen::MainMenu);
+                    play_shot(f.feet + vec3{ 0.0, match::Height * 0.8, 0.0 }, i == 0u && iScreen != screen::MainMenu, f.plasma);
             }
             iLastAmmo[i] = f.ammo;
         }
@@ -679,6 +711,7 @@ namespace shooter
         iPhysics->advance(delta);
         // (sparks: flying, falling and dying away)
         iSparks.advance(delta);
+        iPlasmaSparks.advance(delta);
         if (iPhysics->engine() == neogfx::game::physics_engine::NeoGfx)
             for (auto& dropped : iDropped)
                 if (dropped)
@@ -700,8 +733,10 @@ namespace shooter
         for (auto i = impacts.size() - fresh; i < impacts.size(); ++i)
         {
             auto const& impact = impacts[i];
-            // (a cyborg hit: sparks)
-            if (impact.fighter && cyborg(*impact.fighter))
+            // (a cyborg hit: sparks; a bolt: blue sparks, splashing)
+            if (impact.plasma)
+                iPlasmaSparks.emit(iRandom, impact.point, impact.normal, 12, 0.7, 1.5, 5.0, 0.2, 0.5);
+            else if (impact.fighter && cyborg(*impact.fighter))
                 throw_sparks(impact.point, impact.normal, 8);
             if (impact.flesh)
                 continue;
@@ -1451,10 +1486,11 @@ namespace shooter
         std::erase_if(iAwakePaperClips, [&](std::size_t aClip) { return !staying.contains(aClip); });
     }
 
-    void arena_view::play_shot(vec3 const& aFrom, bool aOwn)
+    void arena_view::play_shot(vec3 const& aFrom, bool aOwn, bool aPlasma)
     {
         if (iAudio == nullptr || iRifleSound == nullptr)
             return;
+        bool const plasma = aPlasma && iPlasmaSound != nullptr;
         // (quieter the further away: full at the camera, half at 10 m, a quarter at 30 m; its tail (it's all but silent after
         // RifleSoundLength) not played)
         auto const distance = aOwn ? 0.0 : (aFrom - iEye).magnitude();
@@ -1464,7 +1500,10 @@ namespace shooter
             iAudio->stop(iRifleVoices.front());
             iRifleVoices.erase(iRifleVoices.begin());
         }
-        iRifleVoices.push_back(iAudio->play(*iRifleSound, 0ULL, std::chrono::duration<double>{ RifleSoundLength }, gain));
+        if (plasma)
+            iRifleVoices.push_back(iAudio->play(*iPlasmaSound, PlasmaSoundFrom, std::chrono::duration<double>{ PlasmaSoundLength }, gain * PlasmaSoundGain));
+        else
+            iRifleVoices.push_back(iAudio->play(*iRifleSound, 0ULL, std::chrono::duration<double>{ RifleSoundLength }, gain));
     }
 
     void arena_view::make_dead_body(std::size_t aFighter, std::vector<std::optional<neogfx::mat44>> const& aWorld)
@@ -1575,6 +1614,7 @@ namespace shooter
         iHitMarker = 0.0;
         iHelpFor = 10.0;
         iSparks.clear();
+        iPlasmaSparks.clear();
         for (std::size_t i = 0u; i < fighters.size(); ++i)
         {
             remove_rifle(i);
@@ -1927,11 +1967,42 @@ namespace shooter
                 }
             }
         }
-        // impacts: dust thrown up from the surface (or a red mist from a fighter), spreading and fading
+        // plasma bolts: a white-hot core in a blue glow, trailing a short streak, seen coming from the muzzle (see match::bolt)
+        for (auto const& b : iMatch.bolts())
+        {
+            auto const fromMuzzle = std::clamp(1.0 - b.flown / 6.0, 0.0, 1.0);
+            auto const head = b.position + b.offset * fromMuzzle;
+            auto const tail = head - b.direction * std::min(0.9, b.flown + match::BoltGlow);
+            if (!visible(head))
+                continue;
+            auto const a = project(head);
+            auto const t = project(tail);
+            if (!a || !t)
+                continue;
+            auto const glow = std::max(pixels(0.09, (head - iEye).magnitude()), 2.0);
+            aGc.fill_circle(to_gc(*a), glow * 2.2, color{ 0x30, 0x80, 0xFF }.with_alpha(0.18));
+            aGc.draw_line(to_gc(*t), to_gc(*a), neogfx::pen{ color{ 0x40, 0x9C, 0xFF }.with_alpha(0.35), std::max(glow * 1.6, 3.0) });
+            aGc.draw_line(to_gc(*t), to_gc(*a), neogfx::pen{ color{ 0x90, 0xD4, 0xFF }.with_alpha(0.8), std::max(glow * 0.7, 1.5) });
+            aGc.fill_circle(to_gc(*a), glow, color{ 0xE8, 0xF6, 0xFF }.with_alpha(0.95));
+        }
+        // impacts: dust thrown up from the surface (or a red mist from a fighter), spreading and fading; a bolt's, a blue flash
+        // swelling and fading
         for (auto const& i : iMatch.impacts())
         {
             auto const age = match::ImpactTime - i.ttl;
             auto const fade = std::clamp(i.ttl / match::ImpactTime, 0.0, 1.0);
+            if (i.plasma)
+            {
+                auto const at = i.point + i.normal * 0.04;
+                auto const shown = project(at);
+                if (!shown || !visible(at))
+                    continue;
+                auto const distance = (at - iEye).magnitude();
+                auto const flash = fade * fade;
+                aGc.fill_circle(to_gc(*shown), std::max(pixels(0.08 + age * 0.9, distance), 1.0), color{ 0x40, 0x9C, 0xFF }.with_alpha(0.35 * flash));
+                aGc.fill_circle(to_gc(*shown), std::max(pixels(0.05 + age * 0.25, distance), 1.0), color{ 0xD8, 0xF0, 0xFF }.with_alpha(0.9 * flash * flash));
+                continue;
+            }
             auto const spread = (i.flesh ? 0.03 + age * 0.25 : 0.04 + age * 0.45);
             vec3 const drift{ 0.0, age * 0.25, 0.0 };
             for (int puff = 0; puff < 3; ++puff)
@@ -1959,6 +2030,17 @@ namespace shooter
             auto const heat = s.heat();
             aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xFF, 0x9A, 0x30 }.with_alpha(0.5 * heat), 3.0 });
             aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xFF, 0xF4, 0xC8 }.with_alpha(heat), 1.2 });
+        }
+        // plasma's sparks: blue-white, cooling to blue
+        for (auto const& s : iPlasmaSparks.all())
+        {
+            auto const a = project(s.position);
+            auto const b = project(s.position - s.velocity * 0.02);
+            if (!a || !b || !visible(s.position))
+                continue;
+            auto const heat = s.heat();
+            aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0x30, 0x88, 0xFF }.with_alpha(0.5 * heat), 3.0 });
+            aGc.draw_line(to_gc(*a), to_gc(*b), neogfx::pen{ color{ 0xD8, 0xF0, 0xFF }.with_alpha(heat), 1.2 });
         }
         // hurt (and badly hurt): red at the edges of the view
         auto vignette = [&](color const& aColor, scalar aStrength)

@@ -128,6 +128,7 @@ namespace shooter
             fighter f;
             f.name = aName;
             f.team = aTeam;
+            f.plasma = aTeam == "blue";     // (the cyborgs: see arena_view)
             f.bot = aBot;
             iFighters.push_back(f);
         };
@@ -149,6 +150,7 @@ namespace shooter
         iWinner.clear();
         iKillFeed.clear();
         iTracers.clear();
+        iBolts.clear();
         for (auto& f : iFighters)
         {
             f.kills = 0;
@@ -197,6 +199,7 @@ namespace shooter
             t.ttl -= aDelta;
         while (!iTracers.empty() && iTracers.front().ttl <= 0.0)
             iTracers.pop_front();
+        fly(aDelta);
         for (auto& i : iImpacts)
             i.ttl -= aDelta;
         while (!iImpacts.empty() && iImpacts.front().ttl <= 0.0)
@@ -477,8 +480,10 @@ namespace shooter
             // fire bursts when on target (crouched and aiming down the sights further away)
             auto const& enemy = iFighters[*bot.enemy];
             bot.lastSeen = std::nullopt;
-            // (at the body's centre)
-            auto const toTarget = (enemy.eye() - vec3{ 0.0, 0.45, 0.0 }) - bot.eye();
+            // (at the body's centre; a bolt, flying, where it will be when the bolt gets there)
+            auto toTarget = (enemy.eye() - vec3{ 0.0, 0.45, 0.0 }) - bot.eye();
+            if (bot.plasma)
+                toTarget += vec3{ enemy.velocity.x, 0.0, enemy.velocity.z } * (toTarget.magnitude() / BoltSpeed);
             auto const flat = std::hypot(toTarget.x, toTarget.z);
             auto const wantedYaw = std::atan2(-toTarget.x, -toTarget.z);
             auto const wantedPitch = std::atan2(toTarget.y, flat);
@@ -616,43 +621,79 @@ namespace shooter
         auto const origin = shooter.eye();
         auto const levelHit = iLevel.raycast(origin, direction, WeaponRange);
         auto const maxDistance = levelHit ? levelHit->distance : WeaponRange;
-        scalar height = 0.0;
-        auto fighterHit = hit_fighter(origin, direction, maxDistance, aShooter, height);
-        if (fighterHit)
+        auto const forward = facing(shooter.yaw);
+        vec3 const right{ -forward.z, 0.0, forward.x };
+        auto const muzzle = right * 0.12 - vec3{ 0.0, 0.12, 0.0 } + direction * BoltGlow;
+        // (a bolt: flying, striking what it reaches (see fly))
+        if (shooter.plasma)
         {
-            // (the head is narrower than the shoulders: a round at head height that passes it to one side misses, going on)
-            auto const& target = iFighters[fighterHit->second];
-            scalar lateral = 0.0;
-            if (auto const across = std::hypot(direction.x, direction.z); across > 1e-6)
-                lateral = std::abs((target.feet.x - origin.x) * direction.z - (target.feet.z - origin.z) * direction.x) / across;
-            if (height > HeadFrom && lateral > HeadRadius)
-                fighterHit = std::nullopt;
+            iBolts.push_back(bolt{ origin, direction, maxDistance, levelHit ? levelHit->normal : vec3{}, muzzle, 0.0, aShooter, shooter.team });
+            return;
         }
+        scalar height = 0.0;
+        auto const fighterHit = hit_by(origin, direction, maxDistance, aShooter, height);
         auto const distance = fighterHit ? fighterHit->first : maxDistance;
         // (a tracer every third round, flying from the muzzle)
         if (shooter.ammo % 3 == 0)
         {
-            auto const forward = facing(shooter.yaw);
-            vec3 const right{ -forward.z, 0.0, forward.x };
             auto const from = origin + right * 0.12 - vec3{ 0.0, 0.12, 0.0 } + direction * 1.0;
             auto const flight = (origin + direction * distance - from).magnitude() / TracerSpeed;
             iTracers.push_back(tracer{ from, origin + direction * distance, shooter.team, flight, flight });
         }
         // (where it struck: dust and a hole in the level, or a fighter)
         if (fighterHit || levelHit)
+            struck(origin + direction * distance, fighterHit ? -direction : levelHit->normal,
+                fighterHit ? std::optional<std::size_t>{ fighterHit->second } : std::nullopt, false);
+        if (fighterHit)
+            strike(aShooter, fighterHit->second, height, distance);
+    }
+
+    void match::fly(scalar aDelta)
+    {
+        for (auto b = iBolts.begin(); b != iBolts.end();)
         {
-            iImpacts.push_back(impact{ origin + direction * distance, fighterHit ? -direction : levelHit->normal, fighterHit.has_value(), ImpactTime,
-                fighterHit ? std::optional<std::size_t>{ fighterHit->second } : std::nullopt });
-            ++iImpactCount;
-            if (iImpacts.size() > 64u)
-                iImpacts.pop_front();
+            // (this step's way: a fighter in it struck, else the level if it gets there)
+            auto const step = std::min(BoltSpeed * aDelta, b->left);
+            scalar height = 0.0;
+            auto const fighterHit = b->shooter < iFighters.size() ? hit_by(b->position, b->direction, step, b->shooter, height) : std::nullopt;
+            if (fighterHit)
+            {
+                struck(b->position + b->direction * fighterHit->first, -b->direction, fighterHit->second, true);
+                strike(b->shooter, fighterHit->second, height, b->flown + fighterHit->first);
+                b = iBolts.erase(b);
+                continue;
+            }
+            b->position += b->direction * step;
+            b->flown += step;
+            b->left -= step;
+            if (b->left <= 1e-9)
+            {
+                // (the level, or as far as it goes)
+                if (b->normal != vec3{})
+                    struck(b->position, b->normal, std::nullopt, true);
+                b = iBolts.erase(b);
+                continue;
+            }
+            ++b;
         }
-        if (!fighterHit)
+    }
+
+    void match::struck(vec3 const& aPoint, vec3 const& aNormal, std::optional<std::size_t> aFighter, bool aPlasma)
+    {
+        iImpacts.push_back(impact{ aPoint, aNormal, aFighter.has_value(), ImpactTime, aFighter, aPlasma });
+        ++iImpactCount;
+        if (iImpacts.size() > 64u)
+            iImpacts.pop_front();
+    }
+
+    void match::strike(std::size_t aShooter, std::size_t aVictim, scalar aHeight, scalar aDistance)
+    {
+        auto& victim = iFighters[aVictim];
+        if (!victim.alive())
             return;
-        auto& victim = iFighters[fighterHit->second];
-        bool const head = height > HeadFrom;
-        auto const damage = head ? HeadDamage : height < LegsBelow ? LegDamage : BodyDamage;
-        auto const falloff = std::clamp(1.0 - (distance - FullDamageRange) / (100.0 - FullDamageRange) * 0.3, 0.7, 1.0);
+        bool const head = aHeight > HeadFrom;
+        auto const damage = head ? HeadDamage : aHeight < LegsBelow ? LegDamage : BodyDamage;
+        auto const falloff = std::clamp(1.0 - (aDistance - FullDamageRange) / (100.0 - FullDamageRange) * 0.3, 0.7, 1.0);
         victim.health -= static_cast<int>(std::round(damage * falloff));
         // (being hit throws the aim)
         std::uniform_real_distribution<scalar> flinch{ -0.02, 0.02 };
@@ -660,7 +701,7 @@ namespace shooter
         auto const flinchPitch = std::abs(flinch(iRandom)) + 0.005;
         victim.yaw += flinchYaw;
         victim.pitch = std::clamp(victim.pitch + flinchPitch, -1.45, 1.45);
-        if (iHasPlayer && fighterHit->second == 0u)
+        if (iHasPlayer && aVictim == 0u)
         {
             ++iPlayerHurt;
             iPlayerKickYaw += flinchYaw;
@@ -675,7 +716,23 @@ namespace shooter
             victim.reaction = 0.4;
         }
         if (victim.health <= 0)
-            killed(fighterHit->second, aShooter, head);
+            killed(aVictim, aShooter, head);
+    }
+
+    std::optional<std::pair<scalar, std::size_t>> match::hit_by(vec3 const& aOrigin, vec3 const& aDirection, scalar aMaxDistance, std::size_t aExcept, scalar& aHeight) const
+    {
+        auto fighterHit = hit_fighter(aOrigin, aDirection, aMaxDistance, aExcept, aHeight);
+        if (fighterHit)
+        {
+            // (the head is narrower than the shoulders: a round at head height that passes it to one side misses, going on)
+            auto const& target = iFighters[fighterHit->second];
+            scalar lateral = 0.0;
+            if (auto const across = std::hypot(aDirection.x, aDirection.z); across > 1e-6)
+                lateral = std::abs((target.feet.x - aOrigin.x) * aDirection.z - (target.feet.z - aOrigin.z) * aDirection.x) / across;
+            if (aHeight > HeadFrom && lateral > HeadRadius)
+                fighterHit = std::nullopt;
+        }
+        return fighterHit;
     }
 
     bool match::can_see(fighter const& aFrom, fighter const& aTo) const

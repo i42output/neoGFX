@@ -449,6 +449,13 @@ namespace shooter
             superellipsoid(m[flash], vec3{ 0.0, 0.0, -0.05 }, vec3{ 0.07, 0.006, 0.05 }, 1.0, {});
             superellipsoid(m[flash], vec3{ 0.0, 0.0, -0.05 }, vec3{ 0.006, 0.07, 0.05 }, 1.0, {});
             assets.flash = add_mesh(aGraph, m, "muzzle flash", false);
+            // (a plasma rifle's: blue-white, a ball more than petals)
+            auto const plasma = add_material(aGraph, color{ 0xB8, 0xE4, 0xFF }, 1.0, 0.0, "plasma muzzle flash", true, vec3{ 0.35, 0.75, 1.0 });
+            mesh_data p;
+            superellipsoid(p[plasma], vec3{ 0.0, 0.0, -0.05 }, vec3{ 0.045, 0.045, 0.06 }, 1.0, {});
+            superellipsoid(p[plasma], vec3{ 0.0, 0.0, -0.04 }, vec3{ 0.08, 0.005, 0.03 }, 1.0, {});
+            superellipsoid(p[plasma], vec3{ 0.0, 0.0, -0.04 }, vec3{ 0.005, 0.08, 0.03 }, 1.0, {});
+            assets.plasmaFlash = add_mesh(aGraph, p, "plasma muzzle flash", false);
         }
         {
             // the player's forearms and mechanical hands (red's: the player's team), holding the rifle (in its space)
