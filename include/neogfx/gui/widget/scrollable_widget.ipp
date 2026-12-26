@@ -158,8 +158,6 @@ namespace neogfx
     template <Widget Base>
     inline bool scrollable_widget<Base>::mouse_wheel_scrolled(mouse_wheel aWheel, const point& aPosition, delta aDelta, key_modifier aKeyModifier)
     {
-        scoped_property_transition_suppression sts1{ iVerticalScrollbar.Position };
-        scoped_property_transition_suppression sts2{ iHorizontalScrollbar.Position };
         bool handledVertical = false;
         bool handledHorizontal = false;
         mouse_wheel verticalSense = mouse_wheel::Vertical;
@@ -167,16 +165,17 @@ namespace neogfx
         if (service<i_keyboard>().is_key_pressed(ScanCode_LSHIFT) || service<i_keyboard>().is_key_pressed(ScanCode_RSHIFT))
             std::swap(verticalSense, horizontalSense);
         auto const maxSteps = 6.0; // todo: configurable
-        auto const maxDeltaY = std::max(vertical_scrollbar().page() - vertical_scrollbar().step(), vertical_scrollbar().step());
-        auto const maxDeltaX = std::max(horizontal_scrollbar().page() - horizontal_scrollbar().step(), horizontal_scrollbar().step());
+        // (the delta is in wheel units: 120 a notch (finer on a high resolution wheel or a touchpad, more if notches were coalesced))
+        auto const glide = [&](scrollbar& aScrollbar, mouse_wheel aSense)
+        {
+            auto const notches = (aSense == mouse_wheel::Vertical ? -aDelta.dy : aDelta.dx) / 120.0; // (a positive delta is up or to the right)
+            auto const maxDelta = std::max(aScrollbar.page() - aScrollbar.step(), aScrollbar.step());
+            return aScrollbar.glide(notches * std::min(maxSteps * aScrollbar.step(), maxDelta));
+        };
         if ((aWheel & verticalSense) != mouse_wheel::None && vertical_scrollbar().visible())
-            handledVertical = vertical_scrollbar().set_position(
-                vertical_scrollbar().position() + 
-                std::min(std::max(((verticalSense == mouse_wheel::Vertical ? aDelta.dy : aDelta.dx) >= 0.0 ? -maxSteps : maxSteps) * vertical_scrollbar().step(), -maxDeltaY), maxDeltaY));
+            handledVertical = glide(vertical_scrollbar(), verticalSense);
         if ((aWheel & horizontalSense) != mouse_wheel::None && horizontal_scrollbar().visible())
-            handledHorizontal = horizontal_scrollbar().set_position(
-                horizontal_scrollbar().position() + 
-                std::min(std::max(((horizontalSense == mouse_wheel::Horizontal ? aDelta.dx : aDelta.dx) >= 0.0 ? -maxSteps : maxSteps) * horizontal_scrollbar().step(), -maxDeltaX), maxDeltaX));
+            handledHorizontal = glide(horizontal_scrollbar(), horizontalSense);
         mouse_wheel passOn = static_cast<mouse_wheel>(
             aWheel & ((handledVertical ? ~verticalSense : verticalSense) | (handledHorizontal ? ~horizontalSense : horizontalSense)));
         if (passOn != mouse_wheel::None)

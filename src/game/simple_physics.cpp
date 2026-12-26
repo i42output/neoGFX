@@ -25,6 +25,7 @@
 #include <numbers>
 #include <optional>
 #include <unordered_map>
+#include <mutex>
 #include <unordered_set>
 #include <vector>
 
@@ -753,6 +754,8 @@ namespace neogfx::game
         std::unordered_set<entity_id> touched;
         std::unordered_set<entity_id> touchedBefore;    // (the step before's)
         std::vector<contact> contactsBefore;            // (the step before's)
+        std::mutex requestedMutex;
+        std::unordered_set<entity_id> requested;        // (to be put to sleep: see put_to_sleep)
         std::size_t colliders = 0u;
         std::size_t statics = 0u;                       // (colliders without a rigid body)
 
@@ -862,7 +865,11 @@ namespace neogfx::game
         void update(simple_physics& aPhysics, std::vector<contact> const& aContacts, float aElapsed)
         {
             if (!enabled(aPhysics))
+            {
+                std::scoped_lock lock{ requestedMutex };
+                requested.clear();
                 return;
+            }
             touchedBefore.swap(touched);
             touched.clear();
             for (auto const& c : aContacts)
@@ -871,16 +878,24 @@ namespace neogfx::game
                 touched.insert(c.second);
             }
             auto const fall = (aPhysics.iPhysicalConstants.uniformGravity ? aPhysics.iPhysicalConstants.uniformGravity->magnitude() : 0.0f) * aElapsed;
+            // (those put to sleep (see put_to_sleep): now, if they can sleep, however they're moving)
+            std::unordered_set<entity_id> toSleep;
+            {
+                std::scoped_lock lock{ requestedMutex };
+                toSleep.swap(requested);
+            }
             std::vector<entity_id> fellAsleep;
             for (auto& rigidBody : aPhysics.iRigidBodies.component_data())
             {
                 auto const entity = aPhysics.iRigidBodies.entity(rigidBody);
                 if (is_asleep(entity))
                     continue;
-                bool const candidate = rigidBody.mass > 0.0f && (touched.contains(entity) || touchedBefore.contains(entity)) &&
+                bool const canSleep = rigidBody.mass > 0.0f &&
                     !aPhysics.iInfos.entity_record_no_lock(entity).destroyed && aPhysics.iColliders.has_entity_record_no_lock(entity) &&
-                    !aPhysics.iJointed->index.contains(entity) && rigidBody.acceleration == vec3f{} &&
-                    rigidBody.velocity.magnitude() < SleepSpeed + fall && rigidBody.spin.magnitude() < SleepSpin;
+                    !aPhysics.iJointed->index.contains(entity) && rigidBody.acceleration == vec3f{};
+                bool const put = canSleep && !toSleep.empty() && toSleep.contains(entity);
+                bool const candidate = put || (canSleep && (touched.contains(entity) || touchedBefore.contains(entity)) &&
+                    rigidBody.velocity.magnitude() < SleepSpeed + fall && rigidBody.spin.magnitude() < SleepSpin);
                 if (!candidate)
                 {
                     resting.erase(entity);
@@ -888,7 +903,7 @@ namespace neogfx::game
                 }
                 auto& time = resting[entity];
                 time += aElapsed;
-                if (time < SleepTime)
+                if (time < SleepTime && !put)
                     continue;
                 resting.erase(entity);
                 rigidBody.velocity = vec3f{};
@@ -931,6 +946,13 @@ namespace neogfx::game
             contactsBefore = aContacts;
         }
     };
+
+    template <typename ColliderType>
+    void simple_physics<ColliderType>::put_to_sleep(entity_id aEntity)
+    {
+        std::scoped_lock lock{ iSleeping->requestedMutex };
+        iSleeping->requested.insert(aEntity);
+    }
 
     template <typename ColliderType>
     simple_physics<ColliderType>::simple_physics(i_ecs& aEcs) :

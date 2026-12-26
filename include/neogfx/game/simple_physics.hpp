@@ -65,6 +65,9 @@ namespace neogfx::game
         bool step(std::uint32_t aSteps = 1u);
     public:
         bool universal_gravitation_enabled() const;
+        // (a body put to sleep (e.g. one placed at rest): as one falling asleep, at the end of the next step, if it can sleep (with
+        // mass and a collider, not jointed, not accelerating itself), on what it touches then; 3D)
+        void put_to_sleep(entity_id aEntity);
         void enable_universal_gravitation();
         void disable_universal_gravitation();
     public:

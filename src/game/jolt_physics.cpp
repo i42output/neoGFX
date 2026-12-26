@@ -426,6 +426,13 @@ namespace neogfx::game
         return b != iEngine->bodies.end() && !iEngine->system.GetBodyInterfaceNoLock().IsActive(b->second.id);
     }
 
+    void jolt_physics_3d::sleep_body(entity_id aEntity)
+    {
+        auto const b = iEngine->bodies.find(aEntity);
+        if (b != iEngine->bodies.end() && b->second.type == engine_body_type::Dynamic)
+            iEngine->system.GetBodyInterface().DeactivateBody(b->second.id);
+    }
+
     namespace
     {
         // a joint's spring (a motor driving it to its target, if it has one) and friction; (Jolt's swing twist constraint's space: its

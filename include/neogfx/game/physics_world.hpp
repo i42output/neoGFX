@@ -84,8 +84,8 @@ namespace neogfx::game
         physics_engine engine() const;
         // is the engine simulating on the GPU? (PhysX's can: see physx_physics_3d::gpu)
         bool gpu() const;
-        // (a body put to sleep (e.g. one placed at rest, among many: none moving until disturbed); by the engines that can
-        // (PhysX; see engine_physics::put_to_sleep))
+        // (a body put to sleep (e.g. one placed at rest, among many: none moving until disturbed): see engine_physics::put_to_sleep
+        // (Jolt, Bullet, PhysX, Box3D) and simple_physics::put_to_sleep (neoGFX's own))
         void put_to_sleep(entity_id aEntity);
         i_ecs& ecs() const;
         scalar time_step() const;

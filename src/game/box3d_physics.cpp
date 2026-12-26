@@ -381,6 +381,13 @@ namespace neogfx::game
         return b != iEngine->bodies.end() && !b3Body_IsAwake(b->second->id);
     }
 
+    void box3d_physics_3d::sleep_body(entity_id aEntity)
+    {
+        auto const b = iEngine->bodies.find(aEntity);
+        if (b != iEngine->bodies.end() && b->second->type == engine_body_type::Dynamic)
+            b3Body_SetAwake(b->second->id, false);
+    }
+
     namespace
     {
         // a joint's spring (to its target) and friction (a motor holding it still, as strong as its friction)

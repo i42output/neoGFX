@@ -98,6 +98,12 @@ namespace neogfx
         void track() override;
         void untrack() override;
     public:
+        bool glide(value_type aDelta); ///< smoothly scroll by aDelta (from where any glide in progress is going); returns false if there was nowhere to go
+        bool gliding() const;
+    private:
+        value_type glide_position() const;
+        void update_glide();
+    public:
         bool transition_set() const noexcept override;
         void set_transition(easing aTransition, double aTransitionDuration = 0.5, bool aOnlyWhenPaging = true) override;
         void clear_transition() override;
@@ -130,6 +136,14 @@ namespace neogfx
         bool iOnlyTransitionWhenPaging = true;
         optional_point iScrollTrackPosition;
         std::vector<scrollbar_zone> iZoneStack;
+        struct glide_state
+        {
+            value_type position; // (not rounded, unlike the scrollbar's position if that is an integer)
+            value_type target;
+            std::chrono::steady_clock::time_point lastUpdate;
+        };
+        std::optional<glide_state> iGlide;
+        std::optional<widget_timer> iGlideTimer;
         // properties / anchors
     public:
         define_property(property_category::interaction, value_type, Position, position)

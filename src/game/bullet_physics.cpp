@@ -317,6 +317,18 @@ namespace neogfx::game
         return b != iEngine->bodies.end() && b->second->rigidBody->getActivationState() == ISLAND_SLEEPING;
     }
 
+    void bullet_physics_3d::sleep_body(entity_id aEntity)
+    {
+        auto const b = iEngine->bodies.find(aEntity);
+        if (b == iEngine->bodies.end() || b->second->type != engine_body_type::Dynamic)
+            return;
+        // (still, until something moving touches it: Bullet wakes the islands that do)
+        auto& rigidBody = *b->second->rigidBody;
+        rigidBody.setLinearVelocity(btVector3{ 0.0f, 0.0f, 0.0f });
+        rigidBody.setAngularVelocity(btVector3{ 0.0f, 0.0f, 0.0f });
+        rigidBody.setActivationState(ISLAND_SLEEPING);
+    }
+
     namespace
     {
         // a joint's spring (on each axis it turns about: a stiffness and damping its bodies' inertia gives the spring's hertz

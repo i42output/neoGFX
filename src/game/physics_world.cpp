@@ -105,8 +105,7 @@ namespace neogfx::game
         if constexpr (!std::is_same_v<Physics, Detector>)
             iSystems.push_back(Detector::meta::id());
         iStep = [&physics](std::uint32_t aSteps) { physics.step(aSteps); };
-        if constexpr (std::is_base_of_v<engine_physics<box_collider_3d>, Physics>)
-            iPutToSleep = [&physics](entity_id aEntity) { physics.put_to_sleep(aEntity); };
+        iPutToSleep = [&physics](entity_id aEntity) { physics.put_to_sleep(aEntity); };
         iCollision = &iEcs.system<Detector>().collision();
         iContact = &iEcs.system<Detector>().contact();
     }

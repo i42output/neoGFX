@@ -19,6 +19,9 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <chrono>
+#include <cmath>
+
 #include <neogfx/app/i_app.hpp>
 #include <neogfx/gui/widget/i_widget.hpp>
 #include <neogfx/gui/widget/i_skin_manager.hpp>
@@ -642,6 +645,62 @@ namespace neogfx
             iScrollTrackPosition.reset();
             iTimer.reset();
         }
+    }
+
+    bool scrollbar::glide(value_type aDelta)
+    {
+        scoped_property_transition_suppression sts{ Position };
+        bool const wasGliding = gliding();
+        auto const from = wasGliding ? iGlide->target : position();
+        auto const target = std::min(std::max(from + aDelta, minimum()), maximum_position());
+        if (wasGliding)
+        {
+            iGlide->target = target;
+            return true;
+        }
+        if ((iIntegerPositions ? std::ceil(target) : target) == from)
+            return false;
+        iGlide = glide_state{ from, target, std::chrono::steady_clock::now() };
+        // (updated each time around the event loop, which renders each time around, so once a frame whatever the frame rate)
+        iGlideTimer.emplace(as_widget(), [this](widget_timer&) { update_glide(); }, std::chrono::milliseconds{ 1 });
+        return true;
+    }
+
+    bool scrollbar::gliding() const
+    {
+        // (a glide is over if anything else has since scrolled, or is about to)
+        return iGlide != std::nullopt && clicked_element() == scrollbar_element::None && position() == glide_position();
+    }
+
+    scrollbar::value_type scrollbar::glide_position() const
+    {
+        return iIntegerPositions ? std::ceil(iGlide->position) : iGlide->position;
+    }
+
+    void scrollbar::update_glide()
+    {
+        if (!gliding())
+        {
+            iGlide = std::nullopt;
+            return;
+        }
+        // exponential decay by elapsed time, so the motion is the same at any frame rate and can be given a new target at any time
+        constexpr double TIME_CONSTANT_s = 0.05; // todo: configurable
+        auto const now = std::chrono::steady_clock::now();
+        auto const elapsed_s = std::chrono::duration<double>{ now - iGlide->lastUpdate }.count();
+        iGlide->lastUpdate = now;
+        iGlide->target = std::min(std::max(iGlide->target, minimum()), maximum_position());
+        iGlide->position += (iGlide->target - iGlide->position) * (1.0 - std::exp(-elapsed_s / TIME_CONSTANT_s));
+        bool const finished = std::abs(iGlide->target - iGlide->position) < 0.5;
+        if (finished)
+            iGlide->position = iGlide->target;
+        auto const newPosition = iGlide->position;
+        if (finished)
+            iGlide = std::nullopt;
+        else
+            iGlideTimer->again();
+        scoped_property_transition_suppression sts{ Position };
+        set_position(newPosition);
     }
 
     bool scrollbar::transition_set() const noexcept
