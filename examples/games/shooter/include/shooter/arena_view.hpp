@@ -63,7 +63,8 @@ namespace shooter
     // It opens on a menu (New Game, Exit) over a demo: the match played by bots alone (the player's place too), followed by a chase
     // camera from soldier to soldier. In a game:
     //   click in the view to look with the mouse, W/A/S/D move, Shift sprint, Ctrl or C crouch, Space jump, left button fire, right
-    //   button aim down the sights, R reload, F1 help, F3 statistics (on any screen), Esc pause (a menu: Resume Game, Exit; the game
+    //   button aim down the sights, R reload, F1 help, F3 statistics and F4 lighting (physically based or per vertex) (both on any
+    //   screen), Esc pause (a menu: Resume Game, Exit; the game
     //   also pauses when the view loses the focus); without mouse look right drag looks (the arrow keys always do); the dead respawn after 3 seconds. Mouse look locks
     //   the pointer to the view (see neogfx::i_mouse::lock_pointer). The menus: Up/Down (or W/S) and Enter (or Space), or the mouse.
     class arena_view : public neogfx::scene_graph_canvas
@@ -273,6 +274,7 @@ namespace shooter
         bool iQuitRequested = false;
         bool iStatistics = false;
         bool iStatisticsKey = false;
+        bool iLightingKey = false;                  // (F4: see scene_lighting)
         scalar iFrameMs = 0.0;                      // the time between frames (smoothed)
         // the HUD's and the menus' fonts (Audiowide, as Hover Racer's)
         std::optional<neogfx::font> iSmallFont;

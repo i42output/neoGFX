@@ -117,8 +117,8 @@
         <target>Volgende wedstrijd over %1%</target>
     </text>
     <text>
-        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
-        <target>klik om met de muis rond te kijken   Esc menu   W/A/S/D lopen   Shift sprinten   Ctrl/C bukken   Spatie springen   linkerknop vuren   rechterknop richten   R herladen   F1 help   F3 statistieken   (bondgenoten: chevrons; vizier rood op een vijand)</target>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   F4 lighting   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>klik om met de muis rond te kijken   Esc menu   W/A/S/D lopen   Shift sprinten   Ctrl/C bukken   Spatie springen   linkerknop vuren   rechterknop richten   R herladen   F1 help   F3 statistieken   F4 belichting   (bondgenoten: chevrons; vizier rood op een vijand)</target>
     </text>
     <text>
         <source>Friendly fire: %1%</source>

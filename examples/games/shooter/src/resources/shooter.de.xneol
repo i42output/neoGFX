@@ -121,8 +121,8 @@
         <target>Nächste Runde in %1%</target>
     </text>
     <text>
-        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
-        <target>Klicken, um mit der Maus zu schauen   Esc Menü   W/A/S/D bewegen   Umschalt sprinten   Strg/C ducken   Leertaste springen   linke Taste feuern   rechte Taste zielen   R nachladen   F1 Hilfe   F3 Statistik   (Verbündete: Winkelzeichen; Fadenkreuz rot auf einem Gegner)</target>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   F4 lighting   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>Klicken, um mit der Maus zu schauen   Esc Menü   W/A/S/D bewegen   Umschalt sprinten   Strg/C ducken   Leertaste springen   linke Taste feuern   rechte Taste zielen   R nachladen   F1 Hilfe   F3 Statistik   F4 Beleuchtung   (Verbündete: Winkelzeichen; Fadenkreuz rot auf einem Gegner)</target>
     </text>
     <text>
         <source>Friendly fire: %1%</source>

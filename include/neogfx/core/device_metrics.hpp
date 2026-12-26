@@ -81,15 +81,10 @@ namespace neogfx
         virtual dimension ppi() const = 0;
     };
 
-    // The pixel density to use for text (and native theme parts): from HIGH_DPI_PPI scaled pixels are doubled, so below
-    // X2_DPI_DIVISOR text is the size it is at X2_DPI_DIVISOR, to be in proportion to what is sized in scaled pixels.
+    // The pixel density to use for text (and native theme parts): the device's own DPI.
     inline size text_dpi(const i_device_resolution& aDevice)
     {
-        size const dpi{ aDevice.horizontal_dpi(), aDevice.vertical_dpi() };
-        auto const ppi = aDevice.ppi();
-        if (ppi < HIGH_DPI_PPI || ppi >= X2_DPI_DIVISOR)
-            return dpi;
-        return size{ std::round(dpi.cx * X2_DPI_DIVISOR / ppi), std::round(dpi.cy * X2_DPI_DIVISOR / ppi) };
+        return size{ aDevice.horizontal_dpi(), aDevice.vertical_dpi() };
     }
 
     class i_device_metrics : public i_device_resolution

@@ -125,8 +125,8 @@
         <target>Næste kamp om %1%</target>
     </text>
     <text>
-        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
-        <target>klik for at se med musen   Esc menu   W/A/S/D bevæg dig   Skift spurt   Ctrl/C duk dig   Mellemrum hop   venstre knap skyd   højre knap sigt   R lad om   F1 hjælp   F3 statistik   (venner: vinkler; sigtekornet rødt på en fjende)</target>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   F4 lighting   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>klik for at se med musen   Esc menu   W/A/S/D bevæg dig   Skift spurt   Ctrl/C duk dig   Mellemrum hop   venstre knap skyd   højre knap sigt   R lad om   F1 hjælp   F3 statistik   F4 belysning   (venner: vinkler; sigtekornet rødt på en fjende)</target>
     </text>
     <text>
         <source>Friendly fire: %1%</source>

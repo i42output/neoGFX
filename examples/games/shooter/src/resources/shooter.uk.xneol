@@ -141,8 +141,8 @@
         <target>Наступний матч через %1%</target>
     </text>
     <text>
-        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
-        <target>клацніть, щоб оглядатися мишею   Esc меню   W/A/S/D рух   Shift біг   Ctrl/C присісти   Пробіл стрибок   ліва кнопка вогонь   права кнопка приціл   R перезарядити   F1 довідка   F3 статистика   (союзники: шеврони; приціл червоний на ворогові)</target>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   F4 lighting   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>клацніть, щоб оглядатися мишею   Esc меню   W/A/S/D рух   Shift біг   Ctrl/C присісти   Пробіл стрибок   ліва кнопка вогонь   права кнопка приціл   R перезарядити   F1 довідка   F3 статистика   F4 освітлення   (союзники: шеврони; приціл червоний на ворогові)</target>
     </text>
     <text>
         <source>Friendly fire: %1%</source>

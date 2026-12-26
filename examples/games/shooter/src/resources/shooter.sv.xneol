@@ -125,8 +125,8 @@
         <target>Nästa match om %1%</target>
     </text>
     <text>
-        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
-        <target>klicka för att titta med musen   Esc meny   W/A/S/D gå   Skift spurta   Ctrl/C huka   Blanksteg hoppa   vänster knapp skjut   höger knapp sikta   R ladda om   F1 hjälp   F3 statistik   (vänner: vinklar; siktet rött på en fiende)</target>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   F4 lighting   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>klicka för att titta med musen   Esc meny   W/A/S/D gå   Skift spurta   Ctrl/C huka   Blanksteg hoppa   vänster knapp skjut   höger knapp sikta   R ladda om   F1 hjälp   F3 statistik   F4 belysning   (vänner: vinklar; siktet rött på en fiende)</target>
     </text>
     <text>
         <source>Friendly fire: %1%</source>

@@ -137,8 +137,8 @@
         <target>%1% 秒后开始下一场</target>
     </text>
     <text>
-        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
-        <target>单击以用鼠标环顾   Esc 菜单   W/A/S/D 移动   Shift 冲刺   Ctrl/C 蹲下   空格 跳跃   左键 射击   右键 瞄准   R 装弹   F1 帮助   F3 统计   （友军：头顶 V 形标记；准星对准敌人时变红）</target>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   F4 lighting   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>单击以用鼠标环顾   Esc 菜单   W/A/S/D 移动   Shift 冲刺   Ctrl/C 蹲下   空格 跳跃   左键 射击   右键 瞄准   R 装弹   F1 帮助   F3 统计   F4 光照   （友军：头顶 V 形标记；准星对准敌人时变红）</target>
     </text>
     <text>
         <source>Friendly fire: %1%</source>

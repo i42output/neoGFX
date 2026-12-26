@@ -767,6 +767,9 @@ namespace shooter
         bool const escape = pressed(iEscapeKey, key(neogfx::ScanCode_ESCAPE));
         if (pressed(iStatisticsKey, key(neogfx::ScanCode_F3)))
             iStatistics = !iStatistics;
+        // (F4: lit physically, or per vertex)
+        if (pressed(iLightingKey, key(neogfx::ScanCode_F4)))
+            set_lighting_model(lighting_model() == neogfx::scene_lighting::PhysicallyBased ? neogfx::scene_lighting::PerVertex : neogfx::scene_lighting::PhysicallyBased);
         // (the letter keys by where they are, whatever the keyboard's layout calls them (scan codes: QWERTY's W, A, S and D; e.g.
         // AZERTY's Z, Q, S and D))
         auto const forwardKey = neogfx::ScanCode_W;
@@ -2177,7 +2180,7 @@ namespace shooter
         if (iScreen == screen::Playing && iHelpFor > 0.0)
         {
             // (the movement keys as the keyboard's layout labels them (e.g. AZERTY's Z/Q/S/D): they're found by where they are)
-            auto help = tr("click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)");
+            auto help = tr("click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   F4 lighting   (friends: chevrons; crosshair red on an enemy)");
             auto const& keyboard = neogfx::service<neogfx::i_keyboard>();
             auto const label = [&](neogfx::scan_code_e aScanCode, char aDefault)
             {
@@ -2203,7 +2206,8 @@ namespace shooter
         auto const& window = root();
         auto lines = neogames::scene::frame_statistics(window.fps(), window.potential_fps(), iFrameMs, area,
             window.device_metrics().horizontal_dpi(), window.device_metrics().vertical_dpi());
-        lines.push_back("shadows cascaded   lighting PBR   soldiers " + std::to_string(iMatch.fighters().size()));
+        lines.push_back(std::string{ "shadows cascaded   lighting " } + (lighting_model() == neogfx::scene_lighting::PhysicallyBased ? "PBR" : "per vertex") +
+            "   soldiers " + std::to_string(iMatch.fighters().size()));
         lines.push_back("physics " + physics_engine_name(iPhysics->engine()));
         neogames::scene::paint_text_box(aGc, area, lines, neogfx::font{ neogfx::font{}, neogfx::font_style::Bold, 12.0 });
     }

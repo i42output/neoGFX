@@ -133,8 +133,8 @@
         <target>Seuraava ottelu: %1%</target>
     </text>
     <text>
-        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
-        <target>napsauta katsoaksesi hiirellä   Esc valikko   W/A/S/D liiku   Vaihto juokse   Ctrl/C kyykisty   Väli hyppää   vasen painike ammu   oikea painike tähtää   R lataa   F1 ohje   F3 tilastot   (omat: kulmamerkit; tähtäin punainen vihollisen kohdalla)</target>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   F4 lighting   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>napsauta katsoaksesi hiirellä   Esc valikko   W/A/S/D liiku   Vaihto juokse   Ctrl/C kyykisty   Väli hyppää   vasen painike ammu   oikea painike tähtää   R lataa   F1 ohje   F3 tilastot   F4 valaistus   (omat: kulmamerkit; tähtäin punainen vihollisen kohdalla)</target>
     </text>
     <text>
         <source>Friendly fire: %1%</source>

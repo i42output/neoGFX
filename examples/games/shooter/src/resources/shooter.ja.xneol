@@ -137,8 +137,8 @@
         <target>次の試合まで %1% 秒</target>
     </text>
     <text>
-        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   (friends: chevrons; crosshair red on an enemy)</source>
-        <target>クリックでマウス視点   Esc メニュー   W/A/S/D 移動   Shift ダッシュ   Ctrl/C しゃがむ   Space ジャンプ   左ボタン 射撃   右ボタン エイム   R リロード   F1 ヘルプ   F3 統計   （味方：シェブロン、敵に照準を合わせると赤）</target>
+        <source>click to look with the mouse   Esc menu   W/A/S/D move   Shift sprint   Ctrl/C crouch   Space jump   left button fire   right button aim   R reload   F1 help   F3 statistics   F4 lighting   (friends: chevrons; crosshair red on an enemy)</source>
+        <target>クリックでマウス視点   Esc メニュー   W/A/S/D 移動   Shift ダッシュ   Ctrl/C しゃがむ   Space ジャンプ   左ボタン 射撃   右ボタン エイム   R リロード   F1 ヘルプ   F3 統計   F4 ライティング   （味方：シェブロン、敵に照準を合わせると赤）</target>
     </text>
     <text>
         <source>Friendly fire: %1%</source>
