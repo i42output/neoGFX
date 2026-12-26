@@ -20,6 +20,7 @@
 #pragma once
 
 #include <boost/algorithm/string/replace.hpp>
+#include <boost/type_index.hpp>
 #include <neolib/neolib.hpp>
 #include <neolib/core/i_string.hpp>
 #include <neolib/app/i_object.hpp>
