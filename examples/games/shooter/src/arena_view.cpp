@@ -2190,8 +2190,20 @@ namespace shooter
             if (auto const keys = help.find("W/A/S/D"); keys != std::string::npos)
                 help.replace(keys, 7u, std::string{ label(neogfx::ScanCode_W, 'W'), '/', label(neogfx::ScanCode_A, 'A'), '/',
                     label(neogfx::ScanCode_S, 'S'), '/', label(neogfx::ScanCode_D, 'D') });
-            text(help,
-                font, color::White.with_alpha(std::clamp(iHelpFor / 2.0, 0.0, 1.0)), centre.x, margin + 40.0, align::Centre);
+            // (on two lines, to fit: split at the gap between keys (three spaces) nearest its middle)
+            auto split = std::string::npos;
+            for (auto gap = help.find("   "); gap != std::string::npos; gap = help.find("   ", gap + 3u))
+                if (split == std::string::npos || std::abs(static_cast<std::ptrdiff_t>(gap) - static_cast<std::ptrdiff_t>(help.size() / 2u)) <
+                    std::abs(static_cast<std::ptrdiff_t>(split) - static_cast<std::ptrdiff_t>(help.size() / 2u)))
+                    split = gap;
+            auto const helpColor = color::White.with_alpha(std::clamp(iHelpFor / 2.0, 0.0, 1.0));
+            if (split == std::string::npos)
+                text(help, font, helpColor, centre.x, margin + 40.0, align::Centre);
+            else
+            {
+                text(help.substr(0u, split), font, helpColor, centre.x, margin + 40.0 + lineHeight * 1.2, align::Centre);
+                text(help.substr(split + 3u), font, helpColor, centre.x, margin + 40.0, align::Centre);
+            }
         }
         if (iScreen != screen::Playing)
             paint_menu(aGc);
@@ -2208,7 +2220,9 @@ namespace shooter
             window.device_metrics().horizontal_dpi(), window.device_metrics().vertical_dpi());
         lines.push_back(std::string{ "shadows cascaded   lighting " } + (lighting_model() == neogfx::scene_lighting::PhysicallyBased ? "PBR" : "per vertex") +
             "   soldiers " + std::to_string(iMatch.fighters().size()));
-        lines.push_back("physics " + physics_engine_name(iPhysics->engine()));
+        // (PhysX on the GPU or the CPU: see physics_world_3d::gpu)
+        lines.push_back("physics " + physics_engine_name(iPhysics->engine()) +
+            (iPhysics->engine() == neogfx::game::physics_engine::PhysX ? (iPhysics->gpu() ? " (GPU)" : " (CPU)") : ""));
         neogames::scene::paint_text_box(aGc, area, lines, neogfx::font{ neogfx::font{}, neogfx::font_style::Bold, 12.0 });
     }
 }

@@ -68,6 +68,7 @@ namespace neogfx::game
 #ifdef NEOGFX_PHYSICS_PHYSX
         case physics_engine::PhysX:
             use<physx_physics_3d, physx_physics_3d>();
+            iGpu = iEcs.system<physx_physics_3d>().gpu();
             break;
 #endif
 #ifdef NEOGFX_PHYSICS_BOX3D
@@ -110,6 +111,11 @@ namespace neogfx::game
     physics_engine physics_world_3d::engine() const
     {
         return iEngine;
+    }
+
+    bool physics_world_3d::gpu() const
+    {
+        return iGpu;
     }
 
     i_ecs& physics_world_3d::ecs() const

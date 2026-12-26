@@ -19,6 +19,7 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <cstring>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -93,6 +94,10 @@ namespace neogfx::game
         std::unordered_map<entity_id, physx::PxD6Joint*> joints;
         std::vector<engine_contact>* contacts = nullptr;
         std::set<std::pair<entity_id, entity_id>> touching;
+        // (cooked hulls, by their points' bytes: bodies with the same hull (a paper clip's, of one size) share one, not cooked for
+        // each; those no body uses released once there are many)
+        std::unordered_map<std::uint64_t, std::vector<std::pair<std::vector<vec3f>, physx::PxConvexMesh*>>> convexMeshes;
+        std::size_t convexCount = 0u;
 
         engine()
         {
@@ -130,6 +135,11 @@ namespace neogfx::game
             }
 #endif
             scene = physics->createScene(sceneDesc);
+#if defined(NEOGFX_PHYSICS_PHYSX_GPU)
+            // (PhysX falls back to the CPU, leaving the flag set, if it can't start GPU dynamics (e.g. PhysXGpu_64.dll not found); it
+            // has the GPU broadphase only if it could: the same conditions)
+            gpu = gpu && scene != nullptr && scene->getBroadPhaseType() == physx::PxBroadPhaseType::eGPU;
+#endif
             material = physics->createMaterial(0.5f, 0.5f, 0.0f);
         }
         ~engine()
@@ -140,6 +150,10 @@ namespace neogfx::game
             for (auto const& [entity, b] : bodies)
                 b->actor->release();
             bodies.clear();
+            for (auto const& [hash, meshes] : convexMeshes)
+                for (auto const& [points, mesh] : meshes)
+                    mesh->release();
+            convexMeshes.clear();
             if (material)
                 material->release();
             if (scene)
@@ -187,7 +201,39 @@ namespace neogfx::game
             contacts->push_back(engine_contact{ first, second, from_physx(deepest->normal), -deepest->separation });
         }
 
-        physx::PxConvexMesh* convex(std::vector<vec3f> const& aPoints) const
+        // a hull of the points (one already cooked, shared, if the same points were given before), with a reference for the caller to release
+        physx::PxConvexMesh* convex(std::vector<vec3f> const& aPoints)
+        {
+            // (FNV-1a, of its points' bytes)
+            std::uint64_t hash = 14695981039346656037ull;
+            auto const* const bytes = reinterpret_cast<unsigned char const*>(aPoints.data());
+            for (std::size_t i = 0u; i < aPoints.size() * sizeof(vec3f); ++i)
+                hash = (hash ^ bytes[i]) * 1099511628211ull;
+            for (auto const& [points, mesh] : convexMeshes[hash])
+                if (points.size() == aPoints.size() && std::memcmp(points.data(), aPoints.data(), points.size() * sizeof(vec3f)) == 0)
+                {
+                    mesh->acquireReference();
+                    return mesh;
+                }
+            auto* const mesh = cook_convex(aPoints);
+            if (mesh == nullptr)
+                return nullptr;
+            if (convexCount >= 256u)
+            {
+                for (auto& [h, meshes] : convexMeshes)
+                    std::erase_if(meshes, [](auto const& m) { if (m.second->getReferenceCount() != 1u) return false; m.second->release(); return true; });
+                std::erase_if(convexMeshes, [](auto const& entry) { return entry.second.empty(); });
+                convexCount = 0u;
+                for (auto const& [h, meshes] : convexMeshes)
+                    convexCount += meshes.size();
+            }
+            convexMeshes[hash].emplace_back(aPoints, mesh);
+            ++convexCount;
+            mesh->acquireReference();
+            return mesh;
+        }
+
+        physx::PxConvexMesh* cook_convex(std::vector<vec3f> const& aPoints) const
         {
             std::vector<physx::PxVec3> points;
             for (auto const& p : aPoints)
@@ -197,7 +243,15 @@ namespace neogfx::game
             desc.points.stride = sizeof(physx::PxVec3);
             desc.points.data = points.data();
             desc.flags = physx::PxConvexFlag::eCOMPUTE_CONVEX;
-            physx::PxCookingParams const params{ physics->getTolerancesScale() };
+            physx::PxCookingParams params{ physics->getTolerancesScale() };
+            if (gpu)
+            {
+                // (simulated on the GPU: its collisions too, which needs GPU data and at most 64 vertices and faces; else pairs
+                // with it are tested on the CPU)
+                params.buildGPUData = true;
+                desc.vertexLimit = 64u;
+                desc.polygonLimit = 64u;
+            }
             return PxCreateConvexMesh(params, desc, physics->getPhysicsInsertionCallback());
         }
     };
@@ -311,7 +365,8 @@ namespace neogfx::game
                 desc.triangles.count = static_cast<physx::PxU32>(indices.size() / 3u);
                 desc.triangles.stride = 3u * sizeof(physx::PxU32);
                 desc.triangles.data = indices.data();
-                physx::PxCookingParams const params{ physics.getTolerancesScale() };
+                physx::PxCookingParams params{ physics.getTolerancesScale() };
+                params.buildGPUData = iEngine->gpu; // (on the GPU: its collisions too)
                 if (auto* mesh = PxCreateTriangleMesh(params, desc, physics.getPhysicsInsertionCallback()))
                 {
                     shape = physx::PxRigidActorExt::createExclusiveShape(*actor, physx::PxTriangleMeshGeometry{ mesh }, material);
@@ -369,6 +424,13 @@ namespace neogfx::game
             dynamic->setLinearVelocity(to_physx(aBody.velocity));
             dynamic->setAngularVelocity(to_physx(aBody.angularVelocity));
         }
+    }
+
+    bool physx_physics_3d::body_asleep(entity_id aEntity) const
+    {
+        auto const b = iEngine->bodies.find(aEntity);
+        return b != iEngine->bodies.end() && b->second->type == engine_body_type::Dynamic &&
+            static_cast<physx::PxRigidDynamic const*>(b->second->actor)->isSleeping();
     }
 
     void physx_physics_3d::add_force(entity_id aEntity, vec3f const& aForce)

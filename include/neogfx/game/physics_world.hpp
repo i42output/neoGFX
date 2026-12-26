@@ -82,6 +82,8 @@ namespace neogfx::game
         physics_world_3d& operator=(physics_world_3d const&) = delete;
     public:
         physics_engine engine() const;
+        // is the engine simulating on the GPU? (PhysX's can: see physx_physics_3d::gpu)
+        bool gpu() const;
         i_ecs& ecs() const;
         scalar time_step() const;
         void set_gravity(vec3f const& aGravity);
@@ -102,6 +104,7 @@ namespace neogfx::game
         i_ecs& iEcs;
         std::vector<system_id> iSystems;    // (the engine's, made on the ECS)
         physics_engine iEngine;
+        bool iGpu = false;
         scalar iTimeStep;
         std::function<void(std::uint32_t)> iStep;
         neolib::i_event<entity_id, entity_id>* iCollision = nullptr;
