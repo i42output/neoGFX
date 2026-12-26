@@ -1143,7 +1143,7 @@ namespace shooter
         // there are more than the floor holds lying flat (over 1000): then on those they'd overlap, flat, on the highest (three deep
         // at most); drawn
         // instanced (GPU instancing: see i_node::instances), a node for each colour, each clip one of its instances; none with a
-        // body until disturbed (see update_paper_clips)
+        // body until disturbed (see update_paper_clips; all of them, under PhysX on the GPU)
         if (iPaperClipMeshes.empty())
             iPaperClipMeshes = add_paper_clips(*iGraph);
         auto const& meshes = iPaperClipMeshes;
@@ -1290,6 +1290,8 @@ namespace shooter
             collider.hull = iPaperClipHulls[clip.size];
             collider.shape = neogfx::game::collider_shape::Hull;
             collider.radius = 0.0015f;
+            // (their contacts not reported (not with each other, or the ground), but with a dropped rifle: see settle_rifle)
+            collider.reportContacts = false;
             clip.body = iPhysics->ecs().create_entity(body_archetype(), body, collider);
             clip.checked = clip.position;
             clip.checkedAngle = body.angle;
@@ -1367,6 +1369,16 @@ namespace shooter
         // (further than to wake them: not woken again at once) and none still awake lying on them, rested
         if (iPaperClips.empty())
             return;
+        // (PhysX on the GPU: every clip has a body, always, none rested: there, the many asleep cost little, and bodies made and gone
+        // as clips wake and rest would cost more (switched to another engine, they're rested as below, as they're still))
+        if (iPhysics->gpu())
+        {
+            if (iAwakePaperClips.size() != iPaperClips.size())
+                for (std::size_t clip = 0u; clip < iPaperClips.size(); ++clip)
+                    if (iPaperClips[clip].body == neogfx::game::null_entity)
+                        wake_paper_clip(clip);
+            return;
+        }
         auto& physics = iPhysics->ecs();
         auto& bodies = physics.component<neogfx::game::rigid_body>();
         // (what could move them: each an upright segment (a point, if it has no height) and how far from it it reaches)

@@ -60,14 +60,22 @@ namespace neogfx::game
         std::size_t sPhysXUsers;
         physx_sdk* sPhysX;
 
+        // (a shape's simulation filter data's word2)
+        constexpr physx::PxU32 FilterReportsContacts = 0x1u;
+        constexpr physx::PxU32 FilterStatic = 0x2u;
+
         physx::PxFilterFlags filter_shader(physx::PxFilterObjectAttributes, physx::PxFilterData aFirst, physx::PxFilterObjectAttributes, physx::PxFilterData aSecond,
             physx::PxPairFlags& aPairFlags, const void*, physx::PxU32)
         {
             // (colliders whose masks (word0: low half, word1: high) share a bit don't collide)
             if ((aFirst.word0 & aSecond.word0) != 0u || (aFirst.word1 & aSecond.word1) != 0u)
                 return physx::PxFilterFlag::eSUPPRESS;
-            aPairFlags = physx::PxPairFlag::eCONTACT_DEFAULT | physx::PxPairFlag::eNOTIFY_TOUCH_FOUND | physx::PxPairFlag::eNOTIFY_TOUCH_PERSISTS |
-                physx::PxPairFlag::eNOTIFY_CONTACT_POINTS;
+            aPairFlags = physx::PxPairFlag::eCONTACT_DEFAULT;
+            // (reported (word2: FilterReportsContacts, FilterStatic), as contact_reported says: those not reported not brought back from the GPU)
+            bool const firstReports = (aFirst.word2 & FilterReportsContacts) != 0u;
+            bool const secondReports = (aSecond.word2 & FilterReportsContacts) != 0u;
+            if ((firstReports && secondReports) || (firstReports && (aFirst.word2 & FilterStatic) == 0u) || (secondReports && (aSecond.word2 & FilterStatic) == 0u))
+                aPairFlags |= physx::PxPairFlag::eNOTIFY_TOUCH_FOUND | physx::PxPairFlag::eNOTIFY_TOUCH_PERSISTS | physx::PxPairFlag::eNOTIFY_CONTACT_POINTS;
             return physx::PxFilterFlag::eDEFAULT;
         }
     }
@@ -382,7 +390,8 @@ namespace neogfx::game
             return;
         }
         shape->setLocalPose(localPose);
-        shape->setSimulationFilterData(physx::PxFilterData{ static_cast<physx::PxU32>(aBody.mask), static_cast<physx::PxU32>(aBody.mask >> 32u), 0u, 0u });
+        shape->setSimulationFilterData(physx::PxFilterData{ static_cast<physx::PxU32>(aBody.mask), static_cast<physx::PxU32>(aBody.mask >> 32u),
+            (aBody.reportContacts ? FilterReportsContacts : 0u) | (aBody.type == engine_body_type::Static ? FilterStatic : 0u), 0u });
         if (aBody.type != engine_body_type::Static)
         {
             auto* dynamic = static_cast<physx::PxRigidDynamic*>(actor);

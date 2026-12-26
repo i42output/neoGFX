@@ -801,6 +801,17 @@ namespace neogfx::DesignStudio
                     return size{ 16.0_dip, 16.0_dip };
                 return basic_item_presentation_model<hierarchy_model>::cell_image_size(aIndex);
             }
+            // (8 dip a level, not an expander's width: deep hierarchies (e.g. a skeleton's) stay in view; the expander to the left of
+            // the name, as usual)
+            dimension indent(item_presentation_model_index const& aIndex, i_units_context const& aUnitsContext) const override
+            {
+                auto const standard = basic_item_presentation_model<hierarchy_model>::indent(aIndex, aUnitsContext);
+                auto const expander = cell_tree_expander_size(aIndex, aUnitsContext);
+                if (aIndex.column() != 0u || !expander || expander->cx <= 0.0)
+                    return standard;
+                auto const depth = std::round(standard / expander->cx) - 1.0;
+                return depth * 8.0_dip + expander->cx;
+            }
             optional_texture cell_image(item_presentation_model_index const& aIndex) const override
             {
                 if ((aIndex.column() != 1u || !Hidden) && (aIndex.column() != 2u || !Locked))
@@ -1088,6 +1099,7 @@ namespace neogfx::DesignStudio
         void update_hidden();
         void toggle_flag(node_index aNode, char const* aFlag);
         bool is_marker(node_index aNode) const;
+        std::vector<bool> bones() const;
         scalar marker_radius(vec3 const& aPosition) const;
         std::optional<std::pair<vec3, std::array<vec3, 3>>> gizmo() const;
         scalar gizmo_length(vec3 const& aOrigin) const;

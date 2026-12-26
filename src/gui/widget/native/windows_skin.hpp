@@ -24,6 +24,7 @@
 #include <Uxtheme.h>
 
 #include <map>
+#include <optional>
 #include <tuple>
 #include <string>
 
@@ -41,7 +42,7 @@ namespace neogfx
         {
         private:
             typedef std::pair<std::wstring, std::uint32_t> theme_key; // theme class, DPI
-            typedef std::tuple<HTHEME, int, int, std::int32_t, std::int32_t> part_key; // theme, part, state, cx, cy
+            typedef std::tuple<HTHEME, int, int, std::int32_t, std::int32_t, bool> part_key; // theme, part, state, cx, cy, drawn scaled
         public:
             skin();
             ~skin();
@@ -76,8 +77,9 @@ namespace neogfx
         private:
             HTHEME theme(std::wstring const& aClassList, std::uint32_t aDpi) const;
             HTHEME push_button_theme(const i_skinnable_item& aItem, const i_push_button& aButton, const push_button_appearance& aAppearance) const;
-            void draw_part(i_graphics_context& aGc, HTHEME aTheme, int aPart, int aState, rect const& aRect) const;
-            void draw_part_true_size(i_graphics_context& aGc, HTHEME aTheme, int aPart, int aState, rect const& aRect) const;
+            SIZE part_size(std::wstring const& aClassList, int aPart, int aState, std::uint32_t aDpi) const;
+            void draw_part(i_graphics_context& aGc, HTHEME aTheme, int aPart, int aState, rect const& aRect, std::optional<SIZE> const& aImageSize = {}) const;
+            void draw_part_true_size(i_graphics_context& aGc, std::wstring const& aClassList, std::uint32_t aDpi, int aPart, int aState, rect const& aRect) const;
             void close_themes() const;
         private:
             default_skin iFallback;

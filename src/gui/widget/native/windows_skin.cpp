@@ -61,6 +61,15 @@ namespace neogfx
                 return dpi != 0u ? dpi : 96u;
             }
 
+            // OpenThemeDataForDpi requires Windows 10 1703 or later so look it up at runtime (nullptr if it's not there).
+            typedef HTHEME(WINAPI* open_theme_data_for_dpi_t)(HWND, LPCWSTR, UINT);
+            open_theme_data_for_dpi_t open_theme_data_for_dpi()
+            {
+                static auto const sOpenThemeDataForDpi = reinterpret_cast<open_theme_data_for_dpi_t>(
+                    ::GetProcAddress(::GetModuleHandleW(L"uxtheme.dll"), "OpenThemeDataForDpi"));
+                return sOpenThemeDataForDpi;
+            }
+
             std::uint32_t item_dpi(i_skinnable_item const& aItem)
             {
                 if (aItem.is_widget() && aItem.as_widget().device_metrics_available())
@@ -179,9 +188,8 @@ namespace neogfx
             default:
                 return iFallback.preferred_size(aElement, aDesiredSize);
             }
-            HTHEME const buttonTheme = theme(L"BUTTON", system_dpi());
-            SIZE partSize{};
-            if (buttonTheme == nullptr || FAILED(::GetThemePartSize(buttonTheme, nullptr, part, state, nullptr, TS_TRUE, &partSize)))
+            SIZE const partSize = part_size(L"BUTTON", part, state, system_dpi());
+            if (partSize.cx <= 0 || partSize.cy <= 0)
                 return iFallback.preferred_size(aElement, aDesiredSize);
             return size{ length{ static_cast<dimension>(partSize.cx) }, length{ static_cast<dimension>(partSize.cy) } };
         }
@@ -310,7 +318,7 @@ namespace neogfx
                 aItem.element_rect(skin_element::ClickableArea).contains(widget.capture_position() ? *widget.capture_position() : widget.mouse_position());
             bool const pressed = hot && widget.capturing();
             int const base = aCheckedState == std::nullopt ? CBS_MIXEDNORMAL : *aCheckedState ? CBS_CHECKEDNORMAL : CBS_UNCHECKEDNORMAL;
-            draw_part_true_size(aGc, buttonTheme, BP_CHECKBOX, base + state_offset(enabled, hot, pressed), aItem.element_rect(skin_element::CheckBox));
+            draw_part_true_size(aGc, class_list(aItem, L"BUTTON"), item_dpi(aItem), BP_CHECKBOX, base + state_offset(enabled, hot, pressed), aItem.element_rect(skin_element::CheckBox));
         }
 
         void skin::draw_radio_button(i_graphics_context& aGc, const i_skinnable_item& aItem, const button_checked_state& aCheckedState) const
@@ -328,7 +336,7 @@ namespace neogfx
                 aItem.element_rect(skin_element::ClickableArea).contains(widget.mouse_position());
             bool const pressed = hot && widget.capturing();
             int const base = aCheckedState != std::nullopt && *aCheckedState ? RBS_CHECKEDNORMAL : RBS_UNCHECKEDNORMAL;
-            draw_part_true_size(aGc, buttonTheme, BP_RADIOBUTTON, base + state_offset(enabled, hot, pressed), aItem.element_rect(skin_element::RadioButton));
+            draw_part_true_size(aGc, class_list(aItem, L"BUTTON"), item_dpi(aItem), BP_RADIOBUTTON, base + state_offset(enabled, hot, pressed), aItem.element_rect(skin_element::RadioButton));
         }
 
         void skin::draw_tree_expander(i_graphics_context& aGc, const i_skinnable_item& aItem, bool aExpandedState) const
@@ -339,7 +347,7 @@ namespace neogfx
                 iFallback.draw_tree_expander(aGc, aItem, aExpandedState);
                 return;
             }
-            draw_part_true_size(aGc, treeTheme, TVP_GLYPH, aExpandedState ? GLPS_OPENED : GLPS_CLOSED, aItem.element_rect(skin_element::TreeExpander));
+            draw_part_true_size(aGc, class_list(aItem, L"TreeView", L"Explorer::TreeView;TREEVIEW"), item_dpi(aItem), TVP_GLYPH, aExpandedState ? GLPS_OPENED : GLPS_CLOSED, aItem.element_rect(skin_element::TreeExpander));
         }
 
         void skin::draw_slider(i_graphics_context& aGc, const i_skinnable_item& aItem, slider_orientation aOrientation, double aNormalizedValue, bool aDragging, i_optional<color_or_gradient::abstract_type> const& aBarColor) const
@@ -466,12 +474,8 @@ namespace neogfx
             auto existing = iThemes.find(theme_key{ aClassList, aDpi });
             if (existing != iThemes.end())
                 return existing->second;
-            // OpenThemeDataForDpi requires Windows 10 1703 or later so look it up at runtime.
-            typedef HTHEME(WINAPI* open_theme_data_for_dpi_t)(HWND, LPCWSTR, UINT);
-            static auto const sOpenThemeDataForDpi = reinterpret_cast<open_theme_data_for_dpi_t>(
-                ::GetProcAddress(::GetModuleHandleW(L"uxtheme.dll"), "OpenThemeDataForDpi"));
-            HTHEME const newTheme = sOpenThemeDataForDpi != nullptr ? 
-                sOpenThemeDataForDpi(nullptr, aClassList.c_str(), aDpi) : 
+            HTHEME const newTheme = open_theme_data_for_dpi() != nullptr ? 
+                open_theme_data_for_dpi()(nullptr, aClassList.c_str(), aDpi) : 
                 ::OpenThemeData(nullptr, aClassList.c_str());
             iThemes.emplace(theme_key{ aClassList, aDpi }, newTheme);
             return newTheme;
@@ -485,14 +489,15 @@ namespace neogfx
             return pushButtonStyle && !aAppearance.customized ? theme(class_list(aItem, L"BUTTON"), item_dpi(aItem)) : nullptr;
         }
 
-        void skin::draw_part(i_graphics_context& aGc, HTHEME aTheme, int aPart, int aState, rect const& aRect) const
+        // (aImageSize: the part drawn at that size and the image scaled to aRect (smoothly); else drawn at aRect's size)
+        void skin::draw_part(i_graphics_context& aGc, HTHEME aTheme, int aPart, int aState, rect const& aRect, std::optional<SIZE> const& aImageSize) const
         {
-            auto const cx = static_cast<std::int32_t>(std::ceil(aRect.cx));
-            auto const cy = static_cast<std::int32_t>(std::ceil(aRect.cy));
+            auto const cx = static_cast<std::int32_t>(aImageSize ? aImageSize->cx : std::ceil(aRect.cx));
+            auto const cy = static_cast<std::int32_t>(aImageSize ? aImageSize->cy : std::ceil(aRect.cy));
             if (cx <= 0 || cy <= 0)
                 return;
 
-            part_key const key{ aTheme, aPart, aState, cx, cy };
+            part_key const key{ aTheme, aPart, aState, cx, cy, aImageSize.has_value() };
             auto existing = iParts.find(key);
             if (existing == iParts.end())
             {
@@ -559,26 +564,73 @@ namespace neogfx
                 ::DeleteDC(dc);
 
                 auto texture = service<i_texture_manager>().create_texture(
-                    size{ static_cast<dimension>(cx), static_cast<dimension>(cy) }, 1.0, texture_sampling::Nearest, texture_data_format::BGRA);
+                    size{ static_cast<dimension>(cx), static_cast<dimension>(cy) }, 1.0, aImageSize ? texture_sampling::Normal : texture_sampling::Nearest, texture_data_format::BGRA);
                 texture->set_pixels(rect{ point{}, size{ static_cast<dimension>(cx), static_cast<dimension>(cy) } }, bgra.data(), static_cast<std::uint32_t>(cx));
                 existing = iParts.emplace(key, texture).first;
             }
-            aGc.draw_texture(rect{ point{ std::floor(aRect.x), std::floor(aRect.y) }, size{ static_cast<dimension>(cx), static_cast<dimension>(cy) } }, *existing->second);
+            aGc.draw_texture(rect{ point{ std::floor(aRect.x), std::floor(aRect.y) }, aImageSize ? aRect.extents() : size{ static_cast<dimension>(cx), static_cast<dimension>(cy) } }, *existing->second);
         }
 
-        void skin::draw_part_true_size(i_graphics_context& aGc, HTHEME aTheme, int aPart, int aState, rect const& aRect) const
+        // a part's size at a DPI: its true size there; but no smaller than its true size at 96 DPI scaled to it (a theme has images
+        // for some DPIs only (e.g. 96, 120, 144 and 192): at others, its true size is the next smaller image's, and looks too small
+        // (e.g. at 175% or 250%))
+        SIZE skin::part_size(std::wstring const& aClassList, int aPart, int aState, std::uint32_t aDpi) const
         {
-            SIZE partSize{};
-            if (FAILED(::GetThemePartSize(aTheme, nullptr, aPart, aState, nullptr, TS_TRUE, &partSize)) || partSize.cx <= 0 || partSize.cy <= 0)
+            SIZE result{};
+            HTHEME const partTheme = theme(aClassList, aDpi);
+            if (partTheme == nullptr || FAILED(::GetThemePartSize(partTheme, nullptr, aPart, aState, nullptr, TS_TRUE, &result)))
+                return SIZE{};
+            if (open_theme_data_for_dpi() == nullptr || aDpi == 96u) // (without it, every theme is at the system DPI)
+                return result;
+            HTHEME const theme96 = theme(aClassList, 96u);
+            SIZE at96{};
+            if (theme96 != nullptr && SUCCEEDED(::GetThemePartSize(theme96, nullptr, aPart, aState, nullptr, TS_TRUE, &at96)))
             {
-                draw_part(aGc, aTheme, aPart, aState, aRect);
+                result.cx = std::max<LONG>(result.cx, static_cast<LONG>(std::lround(at96.cx * aDpi / 96.0)));
+                result.cy = std::max<LONG>(result.cy, static_cast<LONG>(std::lround(at96.cy * aDpi / 96.0)));
+            }
+            return result;
+        }
+
+        // a part at its size (see part_size), centred in aRect; if the theme's image for the DPI is smaller than that, the image for a
+        // higher DPI (the first at least as big), drawn smaller
+        void skin::draw_part_true_size(i_graphics_context& aGc, std::wstring const& aClassList, std::uint32_t aDpi, int aPart, int aState, rect const& aRect) const
+        {
+            HTHEME const partTheme = theme(aClassList, aDpi);
+            if (partTheme == nullptr)
+                return;
+            SIZE trueSize{};
+            SIZE const wanted = part_size(aClassList, aPart, aState, aDpi);
+            if (FAILED(::GetThemePartSize(partTheme, nullptr, aPart, aState, nullptr, TS_TRUE, &trueSize)) || trueSize.cx <= 0 || trueSize.cy <= 0 ||
+                wanted.cx <= 0 || wanted.cy <= 0)
+            {
+                draw_part(aGc, partTheme, aPart, aState, aRect);
                 return;
             }
-            size const extents{ static_cast<dimension>(partSize.cx), static_cast<dimension>(partSize.cy) };
+            size const extents{ static_cast<dimension>(wanted.cx), static_cast<dimension>(wanted.cy) };
             point const position{ 
                 std::floor(aRect.x + (aRect.cx - extents.cx) / 2.0), 
                 std::floor(aRect.y + (aRect.cy - extents.cy) / 2.0) };
-            draw_part(aGc, aTheme, aPart, aState, rect{ position, extents });
+            if (trueSize.cx >= wanted.cx && trueSize.cy >= wanted.cy)
+            {
+                draw_part(aGc, partTheme, aPart, aState, rect{ position, extents });
+                return;
+            }
+            for (std::uint32_t const dpi : { 120u, 144u, 192u, 240u, 288u, 384u, 480u })
+            {
+                if (dpi <= aDpi)
+                    continue;
+                HTHEME const larger = theme(aClassList, dpi);
+                SIZE largerSize{};
+                if (larger != nullptr && SUCCEEDED(::GetThemePartSize(larger, nullptr, aPart, aState, nullptr, TS_TRUE, &largerSize)) &&
+                    largerSize.cx >= wanted.cx && largerSize.cy >= wanted.cy)
+                {
+                    draw_part(aGc, larger, aPart, aState, rect{ position, extents }, largerSize);
+                    return;
+                }
+            }
+            // (none bigger: the largest scaled up)
+            draw_part(aGc, partTheme, aPart, aState, rect{ position, extents }, trueSize);
         }
 
         void skin::close_themes() const

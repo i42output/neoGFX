@@ -22,6 +22,7 @@
 #include <neogfx/hid/i_surface.hpp>
 #include <neogfx/hid/i_native_surface.hpp>
 #include <neogfx/hid/i_surface_window.hpp>
+#include <neogfx/hid/i_surface_manager.hpp>
 #include <neogfx/hid/i_window_manager.hpp>
 #include <neogfx/gui/window/i_native_window.hpp>
 #include "windows_mouse.hpp"
@@ -97,7 +98,7 @@ namespace neogfx
         void mouse::capture(i_surface& aTarget, bool aLockCursor)
         {
             if (iCaptureTarget != nullptr)
-                throw already_capturing();
+                take_capture();
             ::SetCapture(static_cast<HWND>(aTarget.as_surface_window().native_window().native_handle()));
             iCaptureTarget = &aTarget;
             iCaptureType = mouse_capture_type::Normal;
@@ -108,7 +109,7 @@ namespace neogfx
         void mouse::capture_raw(i_surface& aTarget, bool aLockCursor)
         {
             if (iCaptureTarget != nullptr)
-                throw already_capturing();
+                take_capture();
             register_raw_mouse(true);
             iCaptureTarget = &aTarget;
             iCaptureType = mouse_capture_type::Raw;
@@ -128,6 +129,34 @@ namespace neogfx
             iCaptureType = mouse_capture_type::None;
             if (service<i_window_manager>().cursor_locked())
                 service<i_window_manager>().unlock_mouse_cursor();
+        }
+
+        // the capture taken from where it is, which loses it as on WM_CAPTURECHANGED (its widget told, and its window): e.g. a list
+        // that captured the mouse as a double click opened another window, whose toolbar a click then captures (the capture's owner
+        // checked to be a surface still: it may have gone)
+        void mouse::take_capture()
+        {
+            auto& surfaces = service<i_surface_manager>();
+            for (std::size_t s = 0u; s < surfaces.surface_count(); ++s)
+                if (&surfaces.surface(s) == iCaptureTarget)
+                {
+                    auto& previous = iCaptureTarget->as_surface_window();
+                    bool const nonClient = previous.native_window().is_non_client_capturing();
+                    if (previous.has_capturing_widget())
+                    {
+                        if (nonClient)
+                            previous.non_client_release_capture(previous.capturing_widget());
+                        else
+                            previous.release_capture(previous.capturing_widget());
+                    }
+                    else if (nonClient)
+                        previous.native_window().non_client_release_capture();
+                    else
+                        previous.native_window().release_capture();
+                    break;
+                }
+            if (iCaptureTarget != nullptr)
+                release_capture();
         }
 
         void mouse::lock_pointer(i_surface& aTarget)

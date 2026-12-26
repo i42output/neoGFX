@@ -120,6 +120,15 @@ namespace neogfx::game
             didWork = didWork || !iRigidBodies.component_data().empty();
             for (auto const& c : iContacts)
             {
+                // (a pair with a body not reporting its contacts: reported only if the other moves and reports its own (see
+                // box_collider_3d::reportContacts))
+                if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+                {
+                    auto const first = iBodies.find(c.first);
+                    auto const second = iBodies.find(c.second);
+                    if (first != iBodies.end() && second != iBodies.end() && !contact_reported(first->second.body, second->second.body))
+                        continue;
+                }
                 Collision(c.first, c.second);
                 Contact(c.first, c.second, c.normal.as<scalar>(), static_cast<scalar>(c.depth));
             }
@@ -144,6 +153,8 @@ namespace neogfx::game
         engine_body result;
         result.entity = aEntity;
         result.mask = aCollider.mask;
+        if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
+            result.reportContacts = aCollider.reportContacts;
         auto const placement = decompose(aCollider.transformation);
         if (aRigidBody)
         {
@@ -202,7 +213,7 @@ namespace neogfx::game
         {
             auto const& l = aLeft.shape;
             auto const& r = aRight.shape;
-            return aLeft.type == aRight.type && aLeft.mass == aRight.mass && aLeft.mask == aRight.mask && l.type == r.type &&
+            return aLeft.type == aRight.type && aLeft.mass == aRight.mass && aLeft.mask == aRight.mask && aLeft.reportContacts == aRight.reportContacts && l.type == r.type &&
                 l.centre == r.centre && l.rotation == r.rotation && l.halfExtents == r.halfExtents && l.radius == r.radius &&
                 l.halfHeight == r.halfHeight && l.points == r.points;
         };
@@ -212,7 +223,7 @@ namespace neogfx::game
         auto const same_collider = [](collider_type const& aLeft, collider_type const& aRight)
         {
             if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
-                if (aLeft.shape != aRight.shape || aLeft.radius != aRight.radius)
+                if (aLeft.shape != aRight.shape || aLeft.radius != aRight.radius || aLeft.reportContacts != aRight.reportContacts)
                     return false;
             return aLeft.mask == aRight.mask && aLeft.hull.size() == aRight.hull.size() &&
                 (aLeft.hull.empty() || std::memcmp(aLeft.hull.data(), aRight.hull.data(), aLeft.hull.size() * sizeof(aLeft.hull[0])) == 0) &&

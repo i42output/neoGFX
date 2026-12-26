@@ -34,6 +34,34 @@ namespace neogfx
 {
     constexpr dimension DEFAULT_DPI = 96.0;
 
+    namespace
+    {
+        // the widget that has captured the mouse, for its native window's mouse events: this surface's capturing widget, else another
+        // surface's on the same native window (a nested window shares its host's native window): without it, a nested window's
+        // captured mouse's events would go to whatever is under the mouse, its capturing widget missing its button release, and the
+        // capture never released (no WM_CAPTURECHANGED: the native window doesn't change); none if the mouse isn't captured
+        i_widget* mouse_capturer(surface_window const& aSurface)
+        {
+            if (aSurface.has_capturing_widget())
+                return &aSurface.capturing_widget();
+            auto& mouse = service<i_mouse>();
+            if (!mouse.capturing() || !aSurface.has_native_window())
+                return nullptr;
+            // (its owner checked to be a surface still)
+            auto& surfaces = service<i_surface_manager>();
+            for (std::size_t s = 0u; s < surfaces.surface_count(); ++s)
+                if (&surfaces.surface(s) == &mouse.capture_target())
+                {
+                    auto& target = mouse.capture_target().as_surface_window();
+                    if (&target != &aSurface && target.has_capturing_widget() && target.has_native_window() &&
+                        target.native_window().native_handle() == aSurface.native_window().native_handle())
+                        return &target.capturing_widget();
+                    break;
+                }
+            return nullptr;
+        }
+    }
+
     surface_window::surface_window(i_window& aWindow, std::function<void(i_surface_window&)> aNativeWindowCreator) :
         iWindow{ aWindow }, 
         iRenderingEngine{ service<i_rendering_engine>() },
@@ -648,7 +676,8 @@ namespace neogfx
 
     void surface_window::native_window_mouse_button_released(mouse_button aButton, const point& aPosition)
     {
-        i_widget& w = (!has_capturing_widget() ? widget_for_mouse_event(aPosition) : capturing_widget());
+        auto* const capturer = mouse_capturer(*this);
+        i_widget& w = (capturer == nullptr ? widget_for_mouse_event(aPosition) : *capturer);
         if (!event_consumed(w.mouse_event()(std::get<mouse_event>(native_window().current_event()))))
             w.mouse_button_released(aButton, aPosition - w.origin());
     }
@@ -656,7 +685,8 @@ namespace neogfx
     void surface_window::native_window_mouse_moved(const point& aPosition, key_modifier aKeyModifier)
     {
         as_widget().mouse_entered(aPosition);
-        i_widget& w = (!has_capturing_widget() ? widget_for_mouse_event(aPosition) : capturing_widget());
+        auto* const capturer = mouse_capturer(*this);
+        i_widget& w = (capturer == nullptr ? widget_for_mouse_event(aPosition) : *capturer);
         if (!event_consumed(w.mouse_event()(std::get<mouse_event>(native_window().current_event()))))
         {
             point widgetPos = aPosition - w.origin();
@@ -706,7 +736,8 @@ namespace neogfx
 
     void surface_window::native_window_non_client_mouse_button_released(mouse_button aButton, const point& aPosition)
     {
-        i_widget& w = (!has_capturing_widget() ? widget_for_mouse_event(aPosition) : capturing_widget());
+        auto* const capturer = mouse_capturer(*this);
+        i_widget& w = (capturer == nullptr ? widget_for_mouse_event(aPosition) : *capturer);
         if (!w.ignore_non_client_mouse_events() && !event_consumed(w.non_client_mouse_event()(std::get<non_client_mouse_event>(native_window().current_event()))))
             w.mouse_button_released(aButton, aPosition - w.origin());
     }
@@ -714,7 +745,8 @@ namespace neogfx
     void surface_window::native_window_non_client_mouse_moved(const point& aPosition, key_modifier aKeyModifier)
     {
         as_widget().mouse_entered(aPosition);
-        i_widget& w = (!has_capturing_widget() ? widget_for_mouse_event(aPosition) : capturing_widget());
+        auto* const capturer = mouse_capturer(*this);
+        i_widget& w = (capturer == nullptr ? widget_for_mouse_event(aPosition) : *capturer);
         if (!w.ignore_non_client_mouse_events() && !event_consumed(w.non_client_mouse_event()(std::get<non_client_mouse_event>(native_window().current_event()))))
             w.mouse_moved(aPosition - w.origin(), aKeyModifier);
     }
@@ -911,7 +943,8 @@ namespace neogfx
     mouse_cursor surface_window::native_window_mouse_cursor() const
     {
         auto const mousePosition = as_window().mouse_position() + as_window().origin();
-        const i_widget& widgetUnderMouse = (!has_capturing_widget() ? widget_for_mouse_event(mousePosition, true) : capturing_widget());
+        auto const* const capturer = mouse_capturer(*this);
+        const i_widget& widgetUnderMouse = (capturer == nullptr ? widget_for_mouse_event(mousePosition, true) : *capturer);
         if (widgetUnderMouse.effectively_disabled())
             return mouse_system_cursor::Arrow;
         return widgetUnderMouse.mouse_cursor();

@@ -343,13 +343,16 @@ namespace neogfx
         aGc.fill_rect(boxRect, fillColor.with_combined_alpha(enabledAlphaCoefficient));
         color borderColor = default_border_color(widget);
         aGc.draw_rect(boxRect, pen{ borderColor.with_combined_alpha(enabledAlphaCoefficient), 1.0 });
-        boxRect.deflate(3.0_dip, 3.0_dip);
+        // (the mark in proportion to the box: a fixed inset (e.g. 3 dip a side) leaves hardly anything of a small box at a high DPI)
+        dimension const markWidth = std::max(1.0, std::round(boxRect.width() * 0.125));
+        dimension const inset = std::max(1.0, std::round(boxRect.width() * 0.22));
+        boxRect.deflate(inset, inset);
         if (aCheckedState != std::nullopt && *aCheckedState == true)
         {
             /* todo: draw tick image eye candy */
             scoped_snap_to_pixel snap{ aGc, false };
-            aGc.draw_line(boxRect.top_left(), boxRect.bottom_right(), pen{ service<i_app>().current_style().palette().color(color_role::PrimaryAccent).with_combined_alpha(enabledAlphaCoefficient), 2.0_dip, false });
-            aGc.draw_line(boxRect.bottom_left(), boxRect.top_right(), pen{ service<i_app>().current_style().palette().color(color_role::PrimaryAccent).with_combined_alpha(enabledAlphaCoefficient), 2.0_dip, false });
+            aGc.draw_line(boxRect.top_left(), boxRect.bottom_right(), pen{ service<i_app>().current_style().palette().color(color_role::PrimaryAccent).with_combined_alpha(enabledAlphaCoefficient), markWidth, false });
+            aGc.draw_line(boxRect.bottom_left(), boxRect.top_right(), pen{ service<i_app>().current_style().palette().color(color_role::PrimaryAccent).with_combined_alpha(enabledAlphaCoefficient), markWidth, false });
         }
         else if (aCheckedState == std::nullopt)
             aGc.fill_rect(boxRect, service<i_app>().current_style().palette().color(color_role::PrimaryAccent).with_combined_alpha(enabledAlphaCoefficient));
@@ -370,7 +373,9 @@ namespace neogfx
         color fillColor = widget.effectively_enabled() && !widget.ignore_mouse_events() && aItem.element_rect(skin_element::ClickableArea).contains(widget.mouse_position()) ?
             hoverColor : widget.base_color();
         aGc.fill_circle(discRect.center(), discRect.width() / 2.0, fillColor.with_combined_alpha(enabledAlphaCoefficient));
-        discRect.deflate(3.0_dip, 3.0_dip);
+        // (the dot half the disc across, in proportion to it: a fixed inset (e.g. 3 dip a side) leaves hardly anything of a small
+        // disc at a high DPI)
+        discRect.deflate(discRect.width() / 4.0, discRect.height() / 4.0);
         if (aCheckedState != std::nullopt && *aCheckedState == true)
             aGc.fill_circle(discRect.center(), discRect.width() / 2.0, service<i_app>().current_style().palette().color(color_role::PrimaryAccent).with_combined_alpha(enabledAlphaCoefficient));
     }

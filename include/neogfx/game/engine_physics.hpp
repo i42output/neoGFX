@@ -94,6 +94,7 @@ namespace neogfx::game
         vec4f orientation = vec4f{ 0.0f, 0.0f, 0.0f, 1.0f };   ///< (a quaternion (x, y, z, w))
         vec3f velocity;
         vec3f angularVelocity;
+        bool reportContacts = true;     ///< (see box_collider_3d::reportContacts; engine_physics leaves out those not to be reported)
     };
 
     // a joint as an engine sees it (see joint_3d): its frames in its bodies' spaces (from their positions) and in the world (as they
@@ -131,6 +132,19 @@ namespace neogfx::game
         vec3f normal;
         float depth;
     };
+
+    // is a pair's contact reported? (one of them not reporting its contacts: only if the other moves and reports its own; see
+    // box_collider_3d::reportContacts)
+    inline bool contact_reported(engine_body const& aFirst, engine_body const& aSecond)
+    {
+        if (aFirst.reportContacts && aSecond.reportContacts)
+            return true;
+        if (aFirst.reportContacts)
+            return aFirst.type != engine_body_type::Static;
+        if (aSecond.reportContacts)
+            return aSecond.type != engine_body_type::Static;
+        return false;
+    }
 
     namespace engine_physics_detail
     {

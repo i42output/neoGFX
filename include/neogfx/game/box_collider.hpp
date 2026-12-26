@@ -68,6 +68,11 @@ namespace neogfx::game
         collider_shape shape = collider_shape::Box;
         float radius = 0.0f;
         std::optional<mat44f> currentTransformation;    // (its transformation and its rigid body's, as last updated)
+        // (false: under an engine (engine_physics: Jolt, Bullet, PhysX, Box3D), its contacts reported only with a moving body whose
+        // contacts are (e.g. paper clips': not with each other, or the ground; with a dropped rifle); fewer to report (PhysX on the
+        // GPU: fewer brought back from the GPU, each step); neoGFX's own collision detector reports them all (its physics responds
+        // to them))
+        bool reportContacts = true;
 
         struct meta : i_component_data::meta
         {
@@ -83,7 +88,7 @@ namespace neogfx::game
             }
             static std::uint32_t field_count()
             {
-                return 10;
+                return 11;
             }
             static component_data_field_type field_type(std::uint32_t aFieldIndex)
             {
@@ -107,6 +112,8 @@ namespace neogfx::game
                     return component_data_field_type::Float32;
                 case 9:
                     return component_data_field_type::Mat44f | component_data_field_type::Optional | component_data_field_type::Internal;
+                case 10:
+                    return component_data_field_type::Bool;
                 default:
                     throw invalid_field_index();
                 }
@@ -124,7 +131,8 @@ namespace neogfx::game
                     "Collision Event Id",
                     "Shape",
                     "Radius",
-                    "Transformation (Current)"
+                    "Transformation (Current)",
+                    "Report Contacts"
                 };
                 return sFieldNames[aFieldIndex];
             }

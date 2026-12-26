@@ -493,6 +493,28 @@ namespace neogfx::DesignStudio
         if (!ray)
             return {};
         auto const world = scene_graph::world_transformations(*iModel, iModel->active_scene());
+        // (a skeleton's bones first (selecting): their markers are drawn over the scene; the one drawn nearest the point, within a
+        // little more than its marker)
+        auto const bone = bones();
+        if (!aLocked)
+        {
+            std::optional<std::pair<scalar, node_index>> nearestBone;
+            auto nearestPixels = 8.0 * iViewport.dpi_scale_factor();
+            for (node_index n = 0u; n < bone.size() && n < world.size(); ++n)
+            {
+                if (!bone[n] || !world[n] || hidden(n) || locked(n))
+                    continue;
+                auto const position = scene_editing::translation_of(*world[n]);
+                if (auto const at = iViewport.project(position))
+                    if (auto const pixels = std::hypot(at->x - aPosition.x, at->y - aPosition.y); pixels <= nearestPixels)
+                    {
+                        nearestPixels = pixels;
+                        nearestBone.emplace((position - ray->first).magnitude(), n);
+                    }
+            }
+            if (nearestBone)
+                return nearestBone;
+        }
         std::optional<std::pair<scalar, node_index>> nearest;
         for (node_index n = 0u; n < iModel->node_count() && n < world.size(); ++n)
         {
@@ -514,7 +536,7 @@ namespace neogfx::DesignStudio
                 if (t)
                     distance = (scene_editing::transform_point(*world[n], localOrigin + localDirection * *t) - ray->first).magnitude();
             }
-            else if (is_marker(n))
+            else if (is_marker(n) && !(n < bone.size() && bone[n]))
                 distance = scene_editing::ray_sphere(ray->first, ray->second, scene_editing::translation_of(*world[n]), marker_radius(scene_editing::translation_of(*world[n])));
             if (distance && (!nearest || *distance < nearest->first))
                 nearest.emplace(*distance, n);
@@ -543,6 +565,40 @@ namespace neogfx::DesignStudio
     {
         auto const& node = iModel->node(aNode);
         return !node.has_mesh() && node.children().empty();
+    }
+
+    // which nodes are a skeleton's bones: its skin's joints, and the nodes below them (e.g. the ends of the fingers and toes, and
+    // the top of the head, which have no weights, so aren't joints), but not a mesh hung on one (e.g. something held); none if the
+    // scene has no skins
+    std::vector<bool> scene_editor::bones() const
+    {
+        std::vector<bool> result;
+        if (iModel->skin_count() == 0u)
+            return result;
+        result.assign(iModel->node_count(), false);
+        std::vector<node_index> pending;
+        for (std::uint32_t s = 0u; s < iModel->skin_count(); ++s)
+        {
+            auto const& joints = iModel->skin(s).joints();
+            for (std::size_t j = 0u; j < joints.size(); ++j)
+                if (joints[j] < iModel->node_count())
+                    pending.push_back(joints[j]);
+        }
+        while (!pending.empty())
+        {
+            auto const n = pending.back();
+            pending.pop_back();
+            if (result[n])
+                continue;
+            result[n] = true;
+            for (auto child : iModel->node(n).children())
+                if (child < iModel->node_count())
+                    pending.push_back(child);
+        }
+        for (node_index n = 0u; n < iModel->node_count(); ++n)
+            if (iModel->node(n).has_mesh())
+                result[n] = false;
+        return result;
     }
 
     scalar scene_editor::marker_radius(vec3 const& aPosition) const
@@ -1273,10 +1329,32 @@ namespace neogfx::DesignStudio
         };
         auto const world = scene_graph::world_transformations(*iModel, iModel->active_scene());
         color const selectionColor = color::Orange;
-        // markers: nodes without meshes (spawn points by team, lights, monster spawns, others)
+        // the skeletons' bones (see bones): each a marker (to be picked), joined by a line to the one it hangs from
+        auto const bone = bones();
+        if (!bone.empty())
+        {
+            std::vector<std::optional<node_index>> parents(iModel->node_count());
+            for (node_index n = 0u; n < iModel->node_count(); ++n)
+                for (auto child : iModel->node(n).children())
+                    if (child < parents.size())
+                        parents[child] = n;
+            for (node_index n = 0u; n < bone.size() && n < world.size(); ++n)
+                if (bone[n] && world[n] && !hidden(n))
+                    if (auto const parent = parents[n]; parent && bone[*parent] && *parent < world.size() && world[*parent])
+                        world_line(scene_editing::translation_of(*world[*parent]), scene_editing::translation_of(*world[n]),
+                            pen{ selected(n) ? selectionColor : color::LightGray.with_alpha(0.6), 1.0 });
+            for (node_index n = 0u; n < bone.size() && n < world.size(); ++n)
+                if (bone[n] && world[n] && !hidden(n))
+                    if (auto const at = iViewport.project(scene_editing::translation_of(*world[n])))
+                    {
+                        bool const selected = this->selected(n);
+                        aGc.draw_circle(to_gc(*at), selected ? 6.0_dip : 4.0_dip, pen{ selected ? selectionColor : color::LightGray, 1.5 }, brush{ color::LightGray.with_alpha(0.5) });
+                    }
+        }
+        // markers: nodes without meshes (spawn points by team, lights, monster spawns, others; not bones, above)
         for (node_index n = 0u; n < iModel->node_count() && n < world.size(); ++n)
         {
-            if (!world[n] || !is_marker(n) || hidden(n))
+            if (!world[n] || !is_marker(n) || hidden(n) || (n < bone.size() && bone[n]))
                 continue;
             auto const position = scene_editing::translation_of(*world[n]);
             auto const at = iViewport.project(position);
