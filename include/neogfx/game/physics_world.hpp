@@ -84,6 +84,9 @@ namespace neogfx::game
         physics_engine engine() const;
         // is the engine simulating on the GPU? (PhysX's can: see physx_physics_3d::gpu)
         bool gpu() const;
+        // (a body put to sleep (e.g. one placed at rest, among many: none moving until disturbed); by the engines that can
+        // (PhysX; see engine_physics::put_to_sleep))
+        void put_to_sleep(entity_id aEntity);
         i_ecs& ecs() const;
         scalar time_step() const;
         void set_gravity(vec3f const& aGravity);
@@ -107,6 +110,7 @@ namespace neogfx::game
         bool iGpu = false;
         scalar iTimeStep;
         std::function<void(std::uint32_t)> iStep;
+        std::function<void(entity_id)> iPutToSleep;
         neolib::i_event<entity_id, entity_id>* iCollision = nullptr;
         neolib::i_event<entity_id, entity_id, vec3 const&, scalar>* iContact = nullptr;
         scalar iOwed = 0.0;

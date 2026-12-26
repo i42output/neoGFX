@@ -91,6 +91,13 @@ namespace neogfx::game
     }
 
     template <typename ColliderType>
+    void engine_physics<ColliderType>::put_to_sleep(entity_id aEntity)
+    {
+        std::scoped_lock lock{ iToSleepMutex };
+        iToSleep.insert(aEntity);
+    }
+
+    template <typename ColliderType>
     void engine_physics<ColliderType>::forget_bodies()
     {
         iJoints.clear();
@@ -293,6 +300,14 @@ namespace neogfx::game
             }
             else
                 ++i;
+        // put to sleep (see put_to_sleep): made by now, if they're to be
+        {
+            std::scoped_lock lock{ iToSleepMutex };
+            for (auto const entity : iToSleep)
+                if (iBodies.contains(entity))
+                    sleep_body(entity);
+            iToSleep.clear();
+        }
         // joints
         if constexpr (std::is_same_v<ColliderType, box_collider_3d>)
             synchronize_joints();

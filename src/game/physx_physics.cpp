@@ -442,6 +442,13 @@ namespace neogfx::game
             static_cast<physx::PxRigidDynamic const*>(b->second->actor)->isSleeping();
     }
 
+    void physx_physics_3d::sleep_body(entity_id aEntity)
+    {
+        auto const b = iEngine->bodies.find(aEntity);
+        if (b != iEngine->bodies.end() && b->second->type == engine_body_type::Dynamic && b->second->actor->getScene() != nullptr)
+            static_cast<physx::PxRigidDynamic*>(b->second->actor)->putToSleep();
+    }
+
     void physx_physics_3d::add_force(entity_id aEntity, vec3f const& aForce)
     {
         auto const b = iEngine->bodies.find(aEntity);

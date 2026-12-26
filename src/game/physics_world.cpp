@@ -29,6 +29,7 @@
 #include <neogfx/game/physics.hpp>
 #include <neogfx/game/collision_detector.hpp>
 #include <neogfx/game/simple_physics.hpp>
+#include <neogfx/game/engine_physics.hpp>
 #ifdef NEOGFX_PHYSICS_JOLT
 #include <neogfx/game/jolt_physics.hpp>
 #endif
@@ -104,6 +105,8 @@ namespace neogfx::game
         if constexpr (!std::is_same_v<Physics, Detector>)
             iSystems.push_back(Detector::meta::id());
         iStep = [&physics](std::uint32_t aSteps) { physics.step(aSteps); };
+        if constexpr (std::is_base_of_v<engine_physics<box_collider_3d>, Physics>)
+            iPutToSleep = [&physics](entity_id aEntity) { physics.put_to_sleep(aEntity); };
         iCollision = &iEcs.system<Detector>().collision();
         iContact = &iEcs.system<Detector>().contact();
     }
@@ -116,6 +119,12 @@ namespace neogfx::game
     bool physics_world_3d::gpu() const
     {
         return iGpu;
+    }
+
+    void physics_world_3d::put_to_sleep(entity_id aEntity)
+    {
+        if (iPutToSleep)
+            iPutToSleep(aEntity);
     }
 
     i_ecs& physics_world_3d::ecs() const

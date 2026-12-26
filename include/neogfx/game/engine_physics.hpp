@@ -23,8 +23,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include <neogfx/core/event.hpp>
@@ -400,6 +402,10 @@ namespace neogfx::game
         bool universal_gravitation_enabled() const;
         void enable_universal_gravitation();
         void disable_universal_gravitation();
+    public:
+        // (a body put to sleep (e.g. one placed at rest): still until something moving touches it, or the game moves it; done at the
+        // next step, when it's made if it isn't yet; by the engines that can (see sleep_body))
+        void put_to_sleep(entity_id aEntity);
     protected:
         // the engine's part, from the physics thread (or any, if the ECS has no threads), between steps
         virtual void create_body(engine_body const& aBody) = 0;
@@ -418,6 +424,8 @@ namespace neogfx::game
         virtual void get_body_state(engine_body& aBody) const = 0;
         // (asleep in the engine (not moving, its velocities zero): not read back while the game's rigid body is as last read)
         virtual bool body_asleep(entity_id aEntity) const { (void)aEntity; return false; }
+        // (put to sleep: see put_to_sleep)
+        virtual void sleep_body(entity_id aEntity) { (void)aEntity; }
         // (the derived engine destroying its world: the bodies (and joints) it had are forgotten)
         void forget_bodies();
     private:
@@ -454,5 +462,7 @@ namespace neogfx::game
         std::unordered_map<entity_id, tracked_joint> iJoints;
         std::optional<vec3f> iGravity;
         std::vector<engine_contact> iContacts;
+        std::mutex iToSleepMutex;
+        std::unordered_set<entity_id> iToSleep;    ///< (to be put to sleep, at the next step: see put_to_sleep)
     };
 }

@@ -707,8 +707,18 @@ namespace shooter
                 animate_ragdoll(iPhysics->ecs(), iDeadBodies[i]->ragdoll, cyborg(i), delta, bursts);
         for (auto const& burst : bursts)
             throw_sparks(burst.point, vec3{ 0.0, 1.0, 0.0 }, burst.count);
+        auto const clipsStart = std::chrono::steady_clock::now();
         update_paper_clips(delta);
+        auto const physicsStart = std::chrono::steady_clock::now();
         iPhysics->advance(delta);
+        auto const physicsEnd = std::chrono::steady_clock::now();
+        // (timed, for the statistics (F3), smoothed)
+        auto const smooth = [](scalar& aAverage, std::chrono::steady_clock::duration aTime)
+        {
+            aAverage += (std::chrono::duration<scalar, std::milli>{ aTime }.count() - aAverage) * 0.1;
+        };
+        smooth(iPaperClipsMs, physicsStart - clipsStart);
+        smooth(iPhysicsMs, physicsEnd - physicsStart);
         // (sparks: flying, falling and dying away)
         iSparks.advance(delta);
         iPlasmaSparks.advance(delta);
@@ -1374,9 +1384,16 @@ namespace shooter
         if (iPhysics->gpu())
         {
             if (iAwakePaperClips.size() != iPaperClips.size())
+            {
+                auto const before = iAwakePaperClips.size();
                 for (std::size_t clip = 0u; clip < iPaperClips.size(); ++clip)
                     if (iPaperClips[clip].body == neogfx::game::null_entity)
                         wake_paper_clip(clip);
+                // (made asleep (and those woken with them, their supports): placed at rest, they lie still until disturbed (all
+                // 10,000 awake at once, touching, take long to settle))
+                for (std::size_t k = before; k < iAwakePaperClips.size(); ++k)
+                    iPhysics->put_to_sleep(iPaperClips[iAwakePaperClips[k]].body);
+            }
             return;
         }
         auto& physics = iPhysics->ecs();
@@ -2232,9 +2249,31 @@ namespace shooter
             window.device_metrics().horizontal_dpi(), window.device_metrics().vertical_dpi());
         lines.push_back(std::string{ "shadows cascaded   lighting " } + (lighting_model() == neogfx::scene_lighting::PhysicallyBased ? "PBR" : "per vertex") +
             "   soldiers " + std::to_string(iMatch.fighters().size()));
+        auto const milliseconds = [](scalar aValue)
+        {
+            std::ostringstream oss;
+            oss << std::fixed << std::setprecision(1) << aValue;
+            return oss.str();
+        };
         // (PhysX on the GPU or the CPU: see physics_world_3d::gpu)
         lines.push_back("physics " + physics_engine_name(iPhysics->engine()) +
-            (iPhysics->engine() == neogfx::game::physics_engine::PhysX ? (iPhysics->gpu() ? " (GPU)" : " (CPU)") : ""));
+            (iPhysics->engine() == neogfx::game::physics_engine::PhysX ? (iPhysics->gpu() ? " (GPU)" : " (CPU)") : "") +
+            "   " + milliseconds(iPhysicsMs) + " ms");
+        // (the paper clips: how many have bodies, and how many of those are moving (not asleep: its engine reports a sleeping body's
+        // velocities as zero), and their bookkeeping's time)
+        if (!iPaperClips.empty())
+        {
+            std::size_t moving = 0u;
+            auto const& bodies = iPhysics->ecs().component<neogfx::game::rigid_body>();
+            for (auto const index : iAwakePaperClips)
+            {
+                auto const& body = bodies.entity_record_no_lock(iPaperClips[index].body);
+                if (body.velocity.magnitude() > 1e-3f || body.spin.magnitude() > 1e-3f)
+                    ++moving;
+            }
+            lines.push_back("paper clips " + std::to_string(iPaperClips.size()) + "   with bodies " + std::to_string(iAwakePaperClips.size()) +
+                "   moving " + std::to_string(moving) + "   " + milliseconds(iPaperClipsMs) + " ms");
+        }
         neogames::scene::paint_text_box(aGc, area, lines, neogfx::font{ neogfx::font{}, neogfx::font_style::Bold, 12.0 });
     }
 }

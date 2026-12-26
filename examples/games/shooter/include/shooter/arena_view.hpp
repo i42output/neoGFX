@@ -276,6 +276,8 @@ namespace shooter
         bool iStatisticsKey = false;
         bool iLightingKey = false;                  // (F4: see scene_lighting)
         scalar iFrameMs = 0.0;                      // the time between frames (smoothed)
+        scalar iPhysicsMs = 0.0;                    // the time the physics took, each frame (smoothed; F3)
+        scalar iPaperClipsMs = 0.0;                 // the time the paper clips' bookkeeping took, each frame (smoothed; F3: see update_paper_clips)
         // the HUD's and the menus' fonts (Audiowide, as Hover Racer's)
         std::optional<neogfx::font> iSmallFont;
         std::optional<neogfx::font> iFont;
