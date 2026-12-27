@@ -30,6 +30,7 @@
 
 #include <btBulletDynamicsCommon.h>
 #include <BulletCollision/CollisionDispatch/btCollisionDispatcherMt.h>
+#include <BulletCollision/CollisionShapes/btShapeHull.h>
 #include <BulletDynamics/ConstraintSolver/btSequentialImpulseConstraintSolverMt.h>
 #include <BulletDynamics/Dynamics/btDiscreteDynamicsWorldMt.h>
 #include <LinearMath/btThreads.h>
@@ -56,7 +57,15 @@ namespace neogfx::game
         }
 
         // (the margin Bullet puts round a convex hull: its rounding, or a little)
-        constexpr btScalar MinimumMargin = 0.005f;
+        constexpr btScalar MinimumMargin = 0.001f;
+        // (a hull of more points than this simplified (to 42 at most): Bullet looks through all of them, many times a pair)
+        constexpr std::size_t MostHullPoints = 44u;
+        // (Bullet keeps bodies' contacts this far apart, and grows their boxes by it: its own, 2 cm, is more than a small thing's size)
+        constexpr btScalar ContactDistance = 0.005f;
+        // (a body sleeps once it's been slower than these for this long; Bullet's own: 0.8 m/s, 1 radian per second, 2 s)
+        constexpr btScalar SleepSpeed = 0.1f;   // metres per second
+        constexpr btScalar SleepSpin = 0.5f;    // radians per second
+        constexpr btScalar SleepTime = 0.5f;    // seconds
 
         // (Bullet spreads a step over threads only if it's built with BT_THREADSAFE (CMake: BULLET2_MULTITHREADING), and only from
         // its first thread (thread index 0), which must set its task scheduler and step its worlds: this one, of its own, made when
@@ -132,6 +141,71 @@ namespace neogfx::game
             std::function<void()> const* iWork = nullptr;
             std::exception_ptr iError;
         };
+
+        // (Bullet's islands sleep whole, and it makes one of all whose boxes overlap, touching or not, so a few moving bodies keep
+        // every body strewn about them awake: these are of bodies that touch)
+        class touching_islands : public btSimulationIslandManagerMt
+        {
+        public:
+            void updateActivationState(btCollisionWorld* aWorld, btDispatcher* aDispatcher) override
+            {
+                // (as Bullet's own, but for what it unites)
+                int count = 0;
+                auto& objects = aWorld->getCollisionObjectArray();
+                for (int i = 0; i < objects.size(); ++i)
+                {
+                    if (!objects[i]->isStaticOrKinematicObject())
+                        objects[i]->setIslandTag(count++);
+                    objects[i]->setCompanionId(-1);
+                    objects[i]->setHitFraction(1.0f);
+                }
+                initUnionFind(count);
+                for (int m = 0; m < aDispatcher->getNumManifolds(); ++m)
+                {
+                    auto const* manifold = aDispatcher->getManifoldByIndexInternal(m);
+                    if (manifold->getNumContacts() != 0 && manifold->getBody0()->mergesSimulationIslands() && manifold->getBody1()->mergesSimulationIslands())
+                        getUnionFind().unite(manifold->getBody0()->getIslandTag(), manifold->getBody1()->getIslandTag());
+                }
+            }
+        protected:
+            void addManifoldsToIslands(btDispatcher* aDispatcher) override
+            {
+                // (as Bullet's own, but only those touching: the others' bodies can be in different islands, solved at once)
+                for (int m = 0; m < aDispatcher->getNumManifolds(); ++m)
+                {
+                    auto* const manifold = aDispatcher->getManifoldByIndexInternal(m);
+                    auto const* const first = manifold->getBody0();
+                    auto const* const second = manifold->getBody1();
+                    if (manifold->getNumContacts() == 0 || (first->getActivationState() == ISLAND_SLEEPING && second->getActivationState() == ISLAND_SLEEPING))
+                        continue;
+                    // (what a kinematic body touches is woken)
+                    if (first->isKinematicObject() && first->getActivationState() != ISLAND_SLEEPING && first->hasContactResponse())
+                        second->activate();
+                    if (second->isKinematicObject() && second->getActivationState() != ISLAND_SLEEPING && second->hasContactResponse())
+                        first->activate();
+                    if (!aDispatcher->needsResponse(first, second))
+                        continue;
+                    if (auto* const island = getIsland(first->getIslandTag() >= 0 ? first->getIslandTag() : second->getIslandTag()))
+                        island->manifoldArray.push_back(manifold);
+                }
+            }
+        };
+
+        class threaded_world : public btDiscreteDynamicsWorldMt
+        {
+        public:
+            threaded_world(btDispatcher* aDispatcher, btBroadphaseInterface* aBroadphase, btConstraintSolverPoolMt* aSolverPool, btConstraintSolver* aSolver, btCollisionConfiguration* aConfiguration) :
+                btDiscreteDynamicsWorldMt{ aDispatcher, aBroadphase, aSolverPool, aSolver, aConfiguration }
+            {
+                // (its island manager replaced, as it replaces its base's: it frees it)
+                auto const batchSize = static_cast<btSimulationIslandManagerMt*>(m_islandManager)->getMinimumSolverBatchSize();
+                m_islandManager->~btSimulationIslandManager();
+                btAlignedFree(m_islandManager);
+                auto* const islands = new (btAlignedAlloc(sizeof(touching_islands), 16)) touching_islands;
+                islands->setMinimumSolverBatchSize(batchSize);
+                m_islandManager = islands;
+            }
+        };
     }
 
     struct bullet_physics_3d::engine : btOverlapFilterCallback
@@ -140,6 +214,7 @@ namespace neogfx::game
         {
             entity_id entity;
             std::uint64_t mask;
+            bool reportContacts;
             engine_body_type type;
             vec3f velocity;
             vec3f angularVelocity;
@@ -161,12 +236,14 @@ namespace neogfx::game
 
         engine()
         {
+            gContactBreakingThreshold = ContactDistance;
+            gDeactivationTime = SleepTime;
             if (threaded)
             {
                 dispatcher = std::make_unique<btCollisionDispatcherMt>(&configuration);
                 solverPool = std::make_unique<btConstraintSolverPoolMt>(btGetTaskScheduler()->getNumThreads());
                 solver = std::make_unique<btSequentialImpulseConstraintSolverMt>();
-                world = std::make_unique<btDiscreteDynamicsWorldMt>(dispatcher.get(), &broadphase, solverPool.get(), solver.get(), &configuration);
+                world = std::make_unique<threaded_world>(dispatcher.get(), &broadphase, solverPool.get(), solver.get(), &configuration);
             }
             else
             {
@@ -230,6 +307,7 @@ namespace neogfx::game
         auto b = std::make_unique<engine::body>();
         b->entity = aBody.entity;
         b->mask = aBody.mask;
+        b->reportContacts = aBody.reportContacts;
         b->type = aBody.type;
         b->velocity = aBody.velocity;
         b->angularVelocity = aBody.angularVelocity;
@@ -256,6 +334,16 @@ namespace neogfx::game
                     hull->addPoint(to_bullet(p), false);
                 hull->recalcLocalAabb();
                 hull->setMargin(std::max(static_cast<btScalar>(s.radius), MinimumMargin));
+                if (s.points.size() > MostHullPoints)
+                {
+                    btShapeHull simple{ hull.get() };
+                    if (simple.buildHull(hull->getMargin()) && simple.numVertices() >= 4)
+                    {
+                        auto fewer = std::make_unique<btConvexHullShape>(&simple.getVertexPointer()->getX(), simple.numVertices());
+                        fewer->setMargin(hull->getMargin());
+                        hull = std::move(fewer);
+                    }
+                }
                 shape = std::move(hull);
             }
             break;
@@ -298,6 +386,7 @@ namespace neogfx::game
             b->rigidBody->setLinearVelocity(to_bullet(aBody.velocity));
             b->rigidBody->setAngularVelocity(to_bullet(aBody.angularVelocity));
         }
+        b->rigidBody->setSleepingThresholds(SleepSpeed, SleepSpin);
         iEngine->world->addRigidBody(b->rigidBody.get());
         iEngine->bodies[aBody.entity] = std::move(b);
     }
@@ -377,7 +466,8 @@ namespace neogfx::game
             auto const* manifold = dispatcher.getManifoldByIndexInternal(m);
             auto const* first = static_cast<engine::body const*>(manifold->getBody0()->getUserPointer());
             auto const* second = static_cast<engine::body const*>(manifold->getBody1()->getUserPointer());
-            if (first == nullptr || second == nullptr)
+            // (neither reporting its contacts: not wanted (see contact_reported))
+            if (first == nullptr || second == nullptr || (!first->reportContacts && !second->reportContacts))
                 continue;
             btManifoldPoint const* deepest = nullptr;
             for (int p = 0; p < manifold->getNumContacts(); ++p)

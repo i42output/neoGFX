@@ -235,6 +235,21 @@ namespace shooter
             return aUpper.position.y > aLower.position.y && (aUpper.position.y - upper) - (aLower.position.y + lower) < 0.02;
         }
 
+        // whether a body has turned more than aAngle (radians) from one angle to another: how far it really has, not how far its
+        // Euler angles have moved (those of one lying some ways can jump, or swing right round, as it barely turns)
+        bool turned_more_than(neogfx::vec3f const& aFrom, neogfx::vec3f const& aTo, float aAngle)
+        {
+            if ((aTo - aFrom).magnitude() <= aAngle)
+                return false;
+            auto const from = neogfx::rotation_matrix(aFrom);
+            auto const to = neogfx::rotation_matrix(aTo);
+            // (the difference between their axes: 2 sqrt(2) sin(half the angle between them))
+            float difference = 0.0f;
+            for (std::uint32_t column = 0u; column < 3u; ++column)
+                difference += (to[column] - from[column]).dot(to[column] - from[column]);
+            return std::sqrt(difference / 8.0f) > std::sin(aAngle / 2.0f);
+        }
+
         // the physics engine: one that neoGFX was built with, if any, else its own
         neogfx::game::physics_engine preferred_physics_engine()
         {
@@ -297,10 +312,11 @@ namespace shooter
         }
 
         // the game's settings, from one session to the next (see neogfx::settings: shooter.xml, in the app's settings folder): friendly
-        // fire (off unless chosen) and how many paper clips (none unless chosen); n.b. the language is the app's (see
-        // neogfx::i_app::save_language)
+        // fire (off unless chosen), how many paper clips (none unless chosen) and the physics engine (see preferred_physics_engine,
+        // unless chosen); n.b. the language is the app's (see neogfx::i_app::save_language)
         neolib::string const FriendlyFire{ "game.rules.friendly_fire" };
         neolib::string const PaperClips{ "game.scenery.paper_clip_count" };
+        neolib::string const PhysicsEngine{ "game.physics.engine" };
 
         std::unique_ptr<neogfx::settings> game_settings()
         {
@@ -313,6 +329,8 @@ namespace shooter
             result->register_setting<bool>(FriendlyFire, false, neolib::string{ "Friendly fire: %?%" });
             result->register_group(neolib::string{ "game.scenery" }, neolib::string{ "Scenery" });
             result->register_setting<std::uint32_t>(PaperClips, 0u, neolib::string{ "Paperclips: %?%" });
+            result->register_group(neolib::string{ "game.physics" }, neolib::string{ "Physics" });
+            result->register_setting<std::uint32_t>(PhysicsEngine, static_cast<std::uint32_t>(preferred_physics_engine()), neolib::string{ "Physics engine: %?%" });
             return result;
         }
 
@@ -373,8 +391,11 @@ namespace shooter
             ecs().register_archetype(neogfx::game::ragdoll_joint_archetype());
         iSoldierBodies.assign(iMatch.fighters().size(), neogfx::game::null_entity);
         iSoldierFeet.assign(iMatch.fighters().size(), neogfx::game::null_entity);
-        set_physics_engine(preferred_physics_engine());
         iGameSettings = game_settings();
+        // (the one chosen last time, if neoGFX is still built with it)
+        auto const& engines = neogfx::game::available_physics_engines();
+        auto const chosen = static_cast<neogfx::game::physics_engine>(iGameSettings->setting(PhysicsEngine).value<std::uint32_t>());
+        set_physics_engine(std::find(engines.begin(), engines.end(), chosen) != engines.end() ? chosen : preferred_physics_engine());
         iFriendlyFire = iGameSettings->setting(FriendlyFire).value<bool>();
         iMatch.set_friendly_fire(iFriendlyFire);
         // (a number saved that isn't one of those to choose from (edited by hand): none)
@@ -1454,7 +1475,7 @@ namespace shooter
             auto& clip = iPaperClips[iAwakePaperClips[k]];
             auto const& body = bodies.entity_record_no_lock(clip.body);
             // (moved more than it would settling: left as they lay, they'd be in the air, or in it)
-            if ((body.position.as<scalar>() - clip.checked).magnitude() > 0.03 || (body.angle - clip.checkedAngle).magnitude() > 0.15f)
+            if ((body.position.as<scalar>() - clip.checked).magnitude() > 0.03 || turned_more_than(clip.checkedAngle, body.angle, 0.15f))
             {
                 clip.checked = body.position.as<scalar>();
                 clip.checkedAngle = body.angle;
@@ -1465,7 +1486,7 @@ namespace shooter
             // (still: barely moved since a frame ago (by where it is, not its velocity: an engine's may have one at rest, held up by
             // others, still falling, each step, as it holds it up))
             auto const position = body.position.as<scalar>();
-            clip.still = (position - clip.previous).magnitude() < 0.15 * aDelta && (body.angle - clip.previousAngle).magnitude() < 0.3f * static_cast<float>(aDelta) ?
+            clip.still = (position - clip.previous).magnitude() < 0.15 * aDelta && !turned_more_than(clip.previousAngle, body.angle, 0.3f * static_cast<float>(aDelta)) ?
                 clip.still + aDelta : 0.0;
             clip.previous = position;
             clip.previousAngle = body.angle;
@@ -1739,10 +1760,12 @@ namespace shooter
         };
         if (aItem == 0u)
         {
-            // the physics engine: those neoGFX was built with
+            // the physics engine: those neoGFX was built with; saved for next time
             auto const& engines = neogfx::game::available_physics_engines();
             auto const current = static_cast<std::size_t>(std::distance(engines.begin(), std::find(engines.begin(), engines.end(), iPhysics->engine())));
             set_physics_engine(engines[step(current, engines.size())]);
+            iGameSettings->setting(PhysicsEngine).set_value(static_cast<std::uint32_t>(iPhysics->engine()));
+            iGameSettings->apply_changes();
         }
         else if (aItem == 1u)
         {
