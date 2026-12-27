@@ -40,6 +40,12 @@ if(MSVC)
         add_compile_options(/MP)
     endif()
     add_compile_definitions(UNICODE _UNICODE)
+    # (RelWithDebInfo inlines as Release does: CMake's default for it, /Ob1, inlines only what's marked inline, and most of
+    # neoGFX's math (small template functions in headers) isn't, which can make code such as its physics several times slower
+    # than in Release)
+    foreach(_lang C CXX)
+        string(REPLACE "/Ob1" "/Ob2" CMAKE_${_lang}_FLAGS_RELWITHDEBINFO "${CMAKE_${_lang}_FLAGS_RELWITHDEBINFO}")
+    endforeach()
 endif()
 if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     # (neoGFX names members after their types, e.g. "neogfx::rect rect;", which GCC rejects by default)

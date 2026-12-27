@@ -237,6 +237,49 @@ namespace neogfx::game
                 }
             }
         }
+        // (as above, each collider's pairs found on threads: aParallel(aParts, work) does work(part) for each part, at once; the
+        // tree only read meanwhile; then aCollisionAction called for each pair, in the same order, on this thread)
+        template <typename CollisionAction, typename Passive, typename Parallel>
+        void collisions(CollisionAction aCollisionAction, Passive const& aPassive, Parallel const& aParallel, std::size_t aParts) const
+        {
+            auto const& entities = iColliders.entities();
+            aParts = std::max<std::size_t>(std::min(aParts, (entities.size() + 255u) / 256u), 1u);
+            thread_local std::vector<std::vector<std::pair<entity_id, entity_id>>> pairsHere;
+            auto& pairs = pairsHere;    // (named: the threads see this thread's)
+            pairs.resize(aParts);
+            aParallel(aParts, [&](std::size_t aPart)
+            {
+                auto& found = pairs[aPart];
+                found.clear();
+                std::vector<entity_id> hits;
+                for (auto index = entities.size() * aPart / aParts; index < entities.size() * (aPart + 1u) / aParts; ++index)
+                {
+                    auto const candidate = entities[index];
+                    if (iInfos.entity_record_no_lock(candidate).destroyed || aPassive(candidate))
+                        continue;
+                    auto const existing = iIndex.find(candidate);
+                    if (existing == iIndex.end())
+                        continue;
+                    auto const& candidateItem = iItems[existing->second];
+                    auto const& candidateCollider = iColliders.entity_record_no_lock(candidate);
+                    hits.clear();
+                    visit(0u, [&](aabb_type const& aBounds) { return aabb_intersects(aBounds, candidateItem.current); }, [&](std::uint32_t aItem)
+                    {
+                        auto const& hit = iItems[aItem];
+                        if (hit.entity != candidate && (candidate < hit.entity || aPassive(hit.entity)) && aabb_intersects(hit.current, candidateItem.current))
+                            hits.push_back(hit.entity);
+                    });
+                    std::sort(hits.begin(), hits.end());
+                    for (auto hit : hits)
+                        if ((candidateCollider.mask & iColliders.entity_record_no_lock(hit).mask) == 0)
+                            found.emplace_back(candidate, hit);
+                }
+            });
+            for (auto const& found : pairs)
+                for (auto const& [candidate, hit] : found)
+                    if (!iInfos.entity_record_no_lock(candidate).destroyed && !iInfos.entity_record_no_lock(hit).destroyed)
+                        aCollisionAction(candidate, hit);
+        }
         // the colliders whose bounds hold a point (in the order of their entity ids)
         template <typename ResultContainer>
         void pick(const vector_type& aPoint, ResultContainer& aResult, std::function<bool(entity_id aMatch, const vec3& aPoint)> aColliderPredicate = [](entity_id, const vec3&) { return true; }) const

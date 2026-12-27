@@ -136,40 +136,53 @@ namespace neogfx::game
         {
             scoped_component_lock lock{ iBoxColliders, iRigidBodies };
             iMoved.clear();
-            for (auto entity : iBoxColliders.entities())
+            // (on the physics threads (see physics_parallel), in parts of at least 256; then those moved noted, in order)
+            auto const& entities = iBoxColliders.entities();
+            thread_local std::vector<char> movedHere;
+            auto& moved = movedHere;    // (named: threads below see this thread's)
+            moved.assign(entities.size(), 0);
+            auto const parts = std::min(physics_parallelism(), (entities.size() + 255u) / 256u);
+            physics_parallel(parts, [&](std::size_t aPart)
             {
-                auto const& info = iInfos.entity_record_no_lock(entity);
-                if (info.destroyed)
-                    continue;
-                auto& collider = iBoxColliders.entity_record_no_lock(entity);
-                collider.previousAabb = collider.currentAabb;
-                // (its bounds are worked out again if its hull (n.b. reset untransformedAabb when changing it) or where it is
-                // has changed)
-                bool changed = !collider.untransformedAabb || !collider.currentAabb;
-                auto const previousTransformation = collider.currentTransformation;
-                if (!collider.untransformedAabb)
-                    collider.untransformedAabb = to_aabb(collider.hull);
-                if (iRigidBodies.has_entity_record_no_lock(entity))
+                for (auto index = entities.size() * aPart / parts; index < entities.size() * (aPart + 1u) / parts; ++index)
                 {
-                    auto const& rigidBody = iRigidBodies.entity_record_no_lock(entity);
-                    if (collider.transformation.has_value())
-                        collider.currentTransformation = *collider.transformation * to_transformation_matrix(rigidBody);
-                    else
-                        collider.currentTransformation = to_transformation_matrix(rigidBody);
-                }
-                else
-                    collider.currentTransformation = collider.transformation;
-                // (its shape's bounds, where it is: see collider_aabb)
-                changed = changed || collider.currentTransformation != previousTransformation;
-                if (changed)
-                {
-                    iMoved.insert(entity);
-                    auto const bounds = collider_aabb(collider, current_transformation(collider));
-                    collider.currentAabb = aabbf{ bounds.min.template as<float>(), bounds.max.template as<float>() };
-                }
-                if (!collider.previousAabb)
+                    auto const entity = entities[index];
+                    auto const& info = iInfos.entity_record_no_lock(entity);
+                    if (info.destroyed)
+                        continue;
+                    auto& collider = iBoxColliders.entity_record_no_lock(entity);
                     collider.previousAabb = collider.currentAabb;
-            }
+                    // (its bounds are worked out again if its hull (n.b. reset untransformedAabb when changing it) or where it is
+                    // has changed)
+                    bool changed = !collider.untransformedAabb || !collider.currentAabb;
+                    auto const previousTransformation = collider.currentTransformation;
+                    if (!collider.untransformedAabb)
+                        collider.untransformedAabb = to_aabb(collider.hull);
+                    if (iRigidBodies.has_entity_record_no_lock(entity))
+                    {
+                        auto const& rigidBody = iRigidBodies.entity_record_no_lock(entity);
+                        if (collider.transformation.has_value())
+                            collider.currentTransformation = *collider.transformation * to_transformation_matrix(rigidBody);
+                        else
+                            collider.currentTransformation = to_transformation_matrix(rigidBody);
+                    }
+                    else
+                        collider.currentTransformation = collider.transformation;
+                    // (its shape's bounds, where it is: see collider_aabb)
+                    changed = changed || collider.currentTransformation != previousTransformation;
+                    if (changed)
+                    {
+                        moved[index] = 1;
+                        auto const bounds = collider_aabb(collider, current_transformation(collider));
+                        collider.currentAabb = aabbf{ bounds.min.template as<float>(), bounds.max.template as<float>() };
+                    }
+                    if (!collider.previousAabb)
+                        collider.previousAabb = collider.currentAabb;
+                }
+            });
+            for (std::size_t index = 0u; index < entities.size(); ++index)
+                if (moved[index] != 0)
+                    iMoved.insert(entities[index]);
         }
         else if constexpr (std::is_same_v<ColliderType, box_collider_2d>)
         {
@@ -371,20 +384,23 @@ namespace neogfx::game
                     return false;
                 return !iRigidBodies.has_entity_record_no_lock(aEntity) || iRigidBodies.entity_record_no_lock(aEntity).mass <= 0.0f;
             };
-            // (each collider's bounds worked out once)
+            // (each collider's bounds worked out once (below, on the physics threads))
             iBounds.clear();
-            auto const bounds = [&](entity_id aEntity, box_collider_3d const& aCollider) -> aabb const&
+            thread_local std::vector<std::pair<box_collider_3d const*, aabb*>> unboundedHere;
+            auto& unbounded = unboundedHere;    // (named: threads below see this thread's)
+            unbounded.clear();
+            auto const bounds = [&](entity_id aEntity, box_collider_3d const& aCollider) -> aabb const*
             {
-                auto existing = iBounds.find(aEntity);
-                if (existing == iBounds.end())
-                    existing = iBounds.emplace(aEntity, collider_aabb(aCollider, current_transformation(aCollider))).first;
-                return existing->second;
+                auto [existing, made] = iBounds.try_emplace(aEntity);
+                if (made)
+                    unbounded.emplace_back(&aCollider, &existing->second);
+                return &existing->second;
             };
             // (their boxes overlap: do their shapes, and by how much? (resting entities' pairs looked for from the other side))
             auto const resting = [&](entity_id aEntity) { return !iResting.empty() && iResting.contains(aEntity); };
             ++iDetection;
-            // (the pairs, in order: each's last result if it holds (see reused_penetration), the rest worked out on the physics
-            // threads (see physics_parallel), then reported in order)
+            // (the pairs, in order, found; then each's last result if it holds (see reused_penetration), or worked out again; both
+            // on the physics threads (see physics_parallel); then reported in order)
             struct candidate
             {
                 entity_id first;
@@ -399,33 +415,37 @@ namespace neogfx::game
                 std::optional<shape_penetration> result;
             };
             thread_local std::vector<candidate> candidatesHere;
-            thread_local std::vector<std::size_t> newHere;
             auto& candidates = candidatesHere;  // (named: threads below see this thread's)
-            auto& fresh = newHere;
             candidates.clear();
-            fresh.clear();
             iBroadphaseTree.collisions([&](entity_id e1, entity_id e2)
             {
                 if (!iResting.empty() && (iResting.contains(e1) || iResting.contains(e2)) && still(e1) && still(e2))
                     return;
                 auto const& first = iBoxColliders.entity_record_no_lock(e1);
                 auto const& second = iBoxColliders.entity_record_no_lock(e2);
-                auto& c = candidates.emplace_back(candidate{ e1, e2, &first, &second, current_transformation(first), current_transformation(second),
-                    &bounds(e1, first), &bounds(e2, second), &iPairs[pair_key{ e1, e2 }], {} });
-                if (auto const reused = reused_penetration(*c.cached, first, c.firstTransformation, second, c.secondTransformation))
-                    c.result = *reused;
-                else
-                    fresh.push_back(candidates.size() - 1u);
-            }, resting);
-            // (in parts of at least 64 pairs)
-            auto const parts = std::min(physics_parallelism(), (fresh.size() + 63u) / 64u);
+                candidates.emplace_back(candidate{ e1, e2, &first, &second, {}, {}, bounds(e1, first), bounds(e2, second),
+                    &iPairs[pair_key{ e1, e2 }], {} });
+            }, resting, physics_parallel, physics_parallelism());
+            // (in parts of at least 64 colliders, then pairs)
+            auto const boundsParts = std::min(physics_parallelism(), (unbounded.size() + 63u) / 64u);
+            physics_parallel(boundsParts, [&](std::size_t aPart)
+            {
+                for (auto i = aPart; i < unbounded.size(); i += boundsParts)
+                    *unbounded[i].second = collider_aabb(*unbounded[i].first, current_transformation(*unbounded[i].first));
+            });
+            auto const parts = std::min(physics_parallelism(), (candidates.size() + 63u) / 64u);
             physics_parallel(parts, [&](std::size_t aPart)
             {
-                for (auto i = aPart; i < fresh.size(); i += parts)
+                for (auto i = aPart; i < candidates.size(); i += parts)
                 {
-                    auto& c = candidates[fresh[i]];
-                    c.result = new_penetration(*c.cached, *c.firstCollider, c.firstTransformation, *c.firstBounds,
-                        *c.secondCollider, c.secondTransformation, *c.secondBounds);
+                    auto& c = candidates[i];
+                    c.firstTransformation = current_transformation(*c.firstCollider);
+                    c.secondTransformation = current_transformation(*c.secondCollider);
+                    if (auto const reused = reused_penetration(*c.cached, *c.firstCollider, c.firstTransformation, *c.secondCollider, c.secondTransformation))
+                        c.result = *reused;
+                    else
+                        c.result = new_penetration(*c.cached, *c.firstCollider, c.firstTransformation, *c.firstBounds,
+                            *c.secondCollider, c.secondTransformation, *c.secondBounds);
                 }
             });
             for (auto const& c : candidates)

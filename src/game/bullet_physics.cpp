@@ -19,10 +19,20 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <condition_variable>
+#include <exception>
+#include <functional>
+#include <future>
+#include <mutex>
 #include <set>
+#include <thread>
 #include <unordered_map>
 
 #include <btBulletDynamicsCommon.h>
+#include <BulletCollision/CollisionDispatch/btCollisionDispatcherMt.h>
+#include <BulletDynamics/ConstraintSolver/btSequentialImpulseConstraintSolverMt.h>
+#include <BulletDynamics/Dynamics/btDiscreteDynamicsWorldMt.h>
+#include <LinearMath/btThreads.h>
 
 #include <neogfx/game/bullet_physics.hpp>
 
@@ -47,6 +57,81 @@ namespace neogfx::game
 
         // (the margin Bullet puts round a convex hull: its rounding, or a little)
         constexpr btScalar MinimumMargin = 0.005f;
+
+        // (Bullet spreads a step over threads only if it's built with BT_THREADSAFE (CMake: BULLET2_MULTITHREADING), and only from
+        // its first thread (thread index 0), which must set its task scheduler and step its worlds: this one, of its own, made when
+        // first needed, steps every world, if Bullet makes a scheduler with more than one thread (it doesn't if it isn't built so);
+        // it's never ended (the process ends it))
+        class stepper
+        {
+        public:
+            static stepper& instance()
+            {
+                static stepper* const sInstance = new stepper{};
+                return *sInstance;
+            }
+        public:
+            bool threaded() const
+            {
+                return iThreaded;
+            }
+            void run(std::function<void()> const& aWork)
+            {
+                std::scoped_lock run{ iRunMutex };
+                std::unique_lock lock{ iMutex };
+                iWork = &aWork;
+                iReady.notify_one();
+                iDone.wait(lock, [&]() { return iWork == nullptr; });
+                if (iError)
+                    std::rethrow_exception(std::exchange(iError, nullptr));
+            }
+        private:
+            stepper()
+            {
+                std::promise<bool> started;
+                auto threaded = started.get_future();
+                std::thread{ [this, &started]()
+                {
+                    btITaskScheduler* scheduler = nullptr;
+                    if (btGetCurrentThreadIndex() == 0u)
+                        scheduler = btCreateDefaultTaskScheduler();
+                    if (scheduler != nullptr && scheduler->getNumThreads() > 1)
+                        btSetTaskScheduler(scheduler);
+                    else
+                    {
+                        delete scheduler;
+                        scheduler = nullptr;
+                    }
+                    started.set_value(scheduler != nullptr);
+                    if (scheduler == nullptr)
+                        return;
+                    std::unique_lock lock{ iMutex };
+                    for (;;)
+                    {
+                        iReady.wait(lock, [&]() { return iWork != nullptr; });
+                        try
+                        {
+                            (*iWork)();
+                        }
+                        catch (...)
+                        {
+                            iError = std::current_exception();
+                        }
+                        iWork = nullptr;
+                        iDone.notify_one();
+                    }
+                } }.detach();
+                iThreaded = threaded.get();
+            }
+        private:
+            bool iThreaded = false;
+            std::mutex iRunMutex;
+            std::mutex iMutex;
+            std::condition_variable iReady;
+            std::condition_variable iDone;
+            std::function<void()> const* iWork = nullptr;
+            std::exception_ptr iError;
+        };
     }
 
     struct bullet_physics_3d::engine : btOverlapFilterCallback
@@ -63,25 +148,41 @@ namespace neogfx::game
             std::unique_ptr<btCollisionShape> shape;
             std::unique_ptr<btRigidBody> rigidBody;
         };
+        bool const threaded = stepper::instance().threaded();
         btDefaultCollisionConfiguration configuration;
-        btCollisionDispatcher dispatcher{ &configuration };
         btDbvtBroadphase broadphase;
-        btSequentialImpulseConstraintSolver solver;
-        btDiscreteDynamicsWorld world{ &dispatcher, &broadphase, &solver, &configuration };
+        // (its parts made for threads, if Bullet can use them)
+        std::unique_ptr<btCollisionDispatcher> dispatcher;
+        std::unique_ptr<btConstraintSolverPoolMt> solverPool;
+        std::unique_ptr<btConstraintSolver> solver;
+        std::unique_ptr<btDiscreteDynamicsWorld> world;
         std::unordered_map<entity_id, std::unique_ptr<body>> bodies;
         std::unordered_map<entity_id, std::unique_ptr<btGeneric6DofSpring2Constraint>> joints;
 
         engine()
         {
-            world.getPairCache()->setOverlapFilterCallback(this);
+            if (threaded)
+            {
+                dispatcher = std::make_unique<btCollisionDispatcherMt>(&configuration);
+                solverPool = std::make_unique<btConstraintSolverPoolMt>(btGetTaskScheduler()->getNumThreads());
+                solver = std::make_unique<btSequentialImpulseConstraintSolverMt>();
+                world = std::make_unique<btDiscreteDynamicsWorldMt>(dispatcher.get(), &broadphase, solverPool.get(), solver.get(), &configuration);
+            }
+            else
+            {
+                dispatcher = std::make_unique<btCollisionDispatcher>(&configuration);
+                solver = std::make_unique<btSequentialImpulseConstraintSolver>();
+                world = std::make_unique<btDiscreteDynamicsWorld>(dispatcher.get(), &broadphase, solver.get(), &configuration);
+            }
+            world->getPairCache()->setOverlapFilterCallback(this);
         }
         ~engine()
         {
             for (auto const& [entity, j] : joints)
-                world.removeConstraint(j.get());
+                world->removeConstraint(j.get());
             joints.clear();
             for (auto const& [entity, b] : bodies)
-                world.removeRigidBody(b->rigidBody.get());
+                world->removeRigidBody(b->rigidBody.get());
             bodies.clear();
         }
 
@@ -197,7 +298,7 @@ namespace neogfx::game
             b->rigidBody->setLinearVelocity(to_bullet(aBody.velocity));
             b->rigidBody->setAngularVelocity(to_bullet(aBody.angularVelocity));
         }
-        iEngine->world.addRigidBody(b->rigidBody.get());
+        iEngine->world->addRigidBody(b->rigidBody.get());
         iEngine->bodies[aBody.entity] = std::move(b);
     }
 
@@ -206,7 +307,7 @@ namespace neogfx::game
         auto const b = iEngine->bodies.find(aEntity);
         if (b == iEngine->bodies.end())
             return;
-        iEngine->world.removeRigidBody(b->second->rigidBody.get());
+        iEngine->world->removeRigidBody(b->second->rigidBody.get());
         iEngine->bodies.erase(b);
     }
 
@@ -227,7 +328,7 @@ namespace neogfx::game
             body.rigidBody->setAngularVelocity(to_bullet(aBody.angularVelocity));
             body.rigidBody->activate(true);
         }
-        iEngine->world.updateSingleAabb(body.rigidBody.get());
+        iEngine->world->updateSingleAabb(body.rigidBody.get());
     }
 
     void bullet_physics_3d::add_force(entity_id aEntity, vec3f const& aForce)
@@ -241,7 +342,7 @@ namespace neogfx::game
 
     void bullet_physics_3d::set_gravity(vec3f const& aGravity)
     {
-        iEngine->world.setGravity(to_bullet(aGravity));
+        iEngine->world->setGravity(to_bullet(aGravity));
         for (auto const& [entity, b] : iEngine->bodies)
             if (b->type == engine_body_type::Dynamic)
             {
@@ -264,10 +365,13 @@ namespace neogfx::game
                 b->rigidBody->setLinearVelocity(to_bullet(b->velocity));
                 b->rigidBody->setAngularVelocity(to_bullet(b->angularVelocity));
             }
-        iEngine->world.stepSimulation(aTimeStep, 0);
+        if (iEngine->threaded)
+            stepper::instance().run([&]() { iEngine->world->stepSimulation(aTimeStep, 0); });
+        else
+            iEngine->world->stepSimulation(aTimeStep, 0);
         // the pairs touching (each manifold's deepest point)
         std::set<std::pair<entity_id, entity_id>> touching;
-        auto& dispatcher = iEngine->dispatcher;
+        auto& dispatcher = *iEngine->dispatcher;
         for (int m = 0; m < dispatcher.getNumManifolds(); ++m)
         {
             auto const* manifold = dispatcher.getManifoldByIndexInternal(m);
@@ -399,7 +503,7 @@ namespace neogfx::game
             constraint->setAngularUpperLimit(btVector3{ 0.0f, 0.0f, twistUpper });
         }
         drive(*constraint, aJoint);
-        iEngine->world.addConstraint(constraint.get(), false);
+        iEngine->world->addConstraint(constraint.get(), false);
         first->second->rigidBody->activate(true);
         second->second->rigidBody->activate(true);
         iEngine->joints[aJoint.entity] = std::move(constraint);
@@ -410,7 +514,7 @@ namespace neogfx::game
         auto const j = iEngine->joints.find(aJoint);
         if (j == iEngine->joints.end())
             return;
-        iEngine->world.removeConstraint(j->second.get());
+        iEngine->world->removeConstraint(j->second.get());
         iEngine->joints.erase(j);
     }
 

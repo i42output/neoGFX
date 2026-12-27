@@ -21,7 +21,9 @@
 
 #include <cstring>
 
+#include <algorithm>
 #include <set>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -83,6 +85,9 @@ namespace neogfx::game
         {
             auto def = b3DefaultWorldDef();
             def.gravity = b3Vec3{ 0.0f, 0.0f, 0.0f };
+            // (a step spread over threads, by Box3D's own scheduler (it makes them): one for each of the processor's cores, as
+            // nearly as can be told (half its hardware threads: Box3D gains little from a core's second))
+            def.workerCount = std::clamp(std::thread::hardware_concurrency() / 2u, 1u, static_cast<unsigned int>(B3_MAX_WORKERS));
             world = b3CreateWorld(&def);
             b3World_SetCustomFilterCallback(world, &engine::filter, this);
         }

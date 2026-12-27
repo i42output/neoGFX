@@ -1039,6 +1039,29 @@ namespace shooter
         // gravity; the rifles noting that they touch something (see settle_rifle))
         if (iPhysics && iPhysics->engine() == aEngine)
             return;
+        // (the paper clips brought to rest first, their bodies gone (as each rests: see update_paper_clips), all but those falling
+        // or flying (faster than 0.1 m/s, or turning faster than 1 rad/s: their bodies kept, for the new engine): it starts with
+        // them still, and wakes only those disturbed; where each lies taken from its body before any rests, as each rests on what
+        // it lies on)
+        if (iPhysics && !iAwakePaperClips.empty())
+        {
+            auto const& bodies = iPhysics->ecs().component<neogfx::game::rigid_body>();
+            std::vector<std::size_t> resting;
+            for (auto const index : iAwakePaperClips)
+            {
+                auto& clip = iPaperClips[index];
+                if (clip.body == neogfx::game::null_entity)
+                    continue;
+                auto const& body = bodies.entity_record_no_lock(clip.body);
+                clip.position = body.position.as<scalar>();
+                clip.rotation = sg::scene_graph_3d::rotation_of(neogfx::game::to_transformation_matrix(body).as<scalar>());
+                if (body.velocity.magnitude() < 0.1f && body.spin.magnitude() < 1.0f)
+                    resting.push_back(index);
+            }
+            for (auto const index : resting)
+                rest_paper_clip(index);
+            std::erase_if(iAwakePaperClips, [&](std::size_t aClip) { return iPaperClips[aClip].body == neogfx::game::null_entity; });
+        }
         iPhysicsSink.clear();
         iPhysics.reset();
         iPhysics.emplace(ecs(), aEngine, PhysicsTimeStep);
@@ -1153,7 +1176,7 @@ namespace shooter
         // there are more than the floor holds lying flat (over 1000): then on those they'd overlap, flat, on the highest (three deep
         // at most); drawn
         // instanced (GPU instancing: see i_node::instances), a node for each colour, each clip one of its instances; none with a
-        // body until disturbed (see update_paper_clips; all of them, under PhysX on the GPU)
+        // body until disturbed (see update_paper_clips)
         if (iPaperClipMeshes.empty())
             iPaperClipMeshes = add_paper_clips(*iGraph);
         auto const& meshes = iPaperClipMeshes;
@@ -1379,23 +1402,6 @@ namespace shooter
         // (further than to wake them: not woken again at once) and none still awake lying on them, rested
         if (iPaperClips.empty())
             return;
-        // (PhysX on the GPU: every clip has a body, always, none rested: there, the many asleep cost little, and bodies made and gone
-        // as clips wake and rest would cost more (switched to another engine, they're rested as below, as they're still))
-        if (iPhysics->gpu())
-        {
-            if (iAwakePaperClips.size() != iPaperClips.size())
-            {
-                auto const before = iAwakePaperClips.size();
-                for (std::size_t clip = 0u; clip < iPaperClips.size(); ++clip)
-                    if (iPaperClips[clip].body == neogfx::game::null_entity)
-                        wake_paper_clip(clip);
-                // (made asleep (and those woken with them, their supports): placed at rest, they lie still until disturbed (all
-                // 10,000 awake at once, touching, take long to settle))
-                for (std::size_t k = before; k < iAwakePaperClips.size(); ++k)
-                    iPhysics->put_to_sleep(iPaperClips[iAwakePaperClips[k]].body);
-            }
-            return;
-        }
         auto& physics = iPhysics->ecs();
         auto& bodies = physics.component<neogfx::game::rigid_body>();
         // (what could move them: each an upright segment (a point, if it has no height) and how far from it it reaches)
