@@ -23,6 +23,7 @@
 
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 
 #include <neogfx/core/numerical.hpp>
@@ -67,6 +68,15 @@ namespace neogfx::game
         return sAvailable;
     }
 
+    // what an engine did in its last step, if it says (PhysX: see physics_world_3d::statistics)
+    struct physics_statistics
+    {
+        std::uint32_t activeBodies = 0u;    // (awake)
+        std::uint32_t cpuPairs = 0u;        // (pairs tested on the CPU: simulating on the GPU, only those it can't do itself)
+        std::uint32_t gpuContacts = 0u;     // (contacts made on the GPU)
+        scalar waitMs = 0.0;                // (milliseconds the stepping thread waited for it, smoothed)
+    };
+
     // A 3D physics world on an ECS (e.g. a scene_graph_canvas's, whose scene's colliders are then its static bodies), whichever
     // engine has it: the engine's system, made on the ECS (one world to an ECS, at a time: it takes its engine off the ECS as it
     // goes, the bodies staying, for the next), stepped
@@ -91,6 +101,10 @@ namespace neogfx::game
         // (a body put to sleep (e.g. one placed at rest, among many: none moving until disturbed): see engine_physics::put_to_sleep
         // (Jolt, Bullet, PhysX, Box3D) and simple_physics::put_to_sleep (neoGFX's own))
         void put_to_sleep(entity_id aEntity);
+        // how many time steps the last advance took
+        std::uint32_t steps() const;
+        // (of the last step; none, if the engine doesn't say)
+        std::optional<physics_statistics> statistics() const;
         i_ecs& ecs() const;
         scalar time_step() const;
         void set_gravity(vec3f const& aGravity);
@@ -115,6 +129,8 @@ namespace neogfx::game
         scalar iTimeStep;
         std::function<void(std::uint32_t)> iStep;
         std::function<void(entity_id)> iPutToSleep;
+        std::function<physics_statistics()> iStatistics;
+        std::uint32_t iSteps = 0u;
         neolib::i_event<entity_id, entity_id>* iCollision = nullptr;
         neolib::i_event<entity_id, entity_id, vec3 const&, scalar>* iContact = nullptr;
         scalar iOwed = 0.0;

@@ -249,9 +249,21 @@ namespace neogfx
         }
         value_type value() const
         {
+            return x_value();
+        }
+        value_type x_value() const
+        {
             if (units() == units::NoUnitsAsMaximumLength)
                 return std::numeric_limits<value_type>::infinity();
             return convert_units(scoped_units_context::current_context(), units(), basic_scoped_units<neogfx::units>::current_units(), unconverted_value());
+        }
+        value_type y_value() const
+        {
+            // (pixels, scaled pixels and "max" are the same for both axes)
+            if (units() == units::Pixels || units() == units::ScaledPixels || units() == units::NoUnitsAsMaximumLength)
+                return x_value();
+            return static_cast<value_type>(convert_units(scoped_units_context::current_context(), units(), basic_scoped_units<neogfx::units>::current_units(), 
+                size{ 0.0, static_cast<dimension>(unconverted_value()) }).cy);
         }
         value_type unconverted_value() const
         {

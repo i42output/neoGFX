@@ -742,6 +742,7 @@ namespace shooter
         };
         smooth(iPaperClipsMs, physicsStart - clipsStart);
         smooth(iPhysicsMs, physicsEnd - physicsStart);
+        iPhysicsSteps += (iPhysics->steps() - iPhysicsSteps) * 0.1;
         // (sparks: flying, falling and dying away)
         iSparks.advance(delta);
         iPlasmaSparks.advance(delta);
@@ -803,6 +804,9 @@ namespace shooter
         // (F4: lit physically, or per vertex)
         if (pressed(iLightingKey, key(neogfx::ScanCode_F4)))
             set_lighting_model(lighting_model() == neogfx::scene_lighting::PhysicallyBased ? neogfx::scene_lighting::PerVertex : neogfx::scene_lighting::PhysicallyBased);
+        // (F5: the paper clips drawn, or not (they're still simulated): to see what drawing them costs the physics (F3))
+        if (pressed(iHideClipsKey, key(neogfx::ScanCode_F5)))
+            iHideClips = !iHideClips;
         // (the letter keys by where they are, whatever the keyboard's layout calls them (scan codes: QWERTY's W, A, S and D; e.g.
         // AZERTY's Z, Q, S and D))
         auto const forwardKey = neogfx::ScanCode_W;
@@ -955,9 +959,9 @@ namespace shooter
                 hide(rig.flash);
         }
         // the paper clips, where they've been kicked to (their colour's node's instances; a node with none, its colour's clips none or
-        // the clips off, hidden: it would be drawn once, where it is)
+        // the clips off, hidden: it would be drawn once, where it is; or all, if they're not to be drawn (F5))
         for (auto node : iPaperClipNodes)
-            if (node != sg::invalid_index && g.node(node).instances().empty())
+            if (node != sg::invalid_index && (iHideClips || g.node(node).instances().empty()))
                 hide(node);
         // (only those awake move: the others lie as they are)
         for (auto const index : iAwakePaperClips)
@@ -2289,7 +2293,13 @@ namespace shooter
         // (PhysX on the GPU or the CPU: see physics_world_3d::gpu)
         bool const physX = iPhysics->engine() == neogfx::game::physics_engine::PhysX || iPhysics->engine() == neogfx::game::physics_engine::PhysXGpu;
         lines.push_back("physics " + (physX ? std::string{ iPhysics->gpu() ? "PhysX (GPU)" : "PhysX (CPU)" } : physics_engine_name(iPhysics->engine())) +
-            "   " + milliseconds(iPhysicsMs) + " ms");
+            "   " + milliseconds(iPhysicsMs) + " ms   steps " + milliseconds(iPhysicsSteps) +
+            (iPhysicsSteps > 0.05 ? "   " + milliseconds(iPhysicsMs / iPhysicsSteps) + " ms a step" : ""));
+        // (what the engine says it did in its last step: see physics_world_3d::statistics)
+        if (auto const did = iPhysics->statistics())
+            lines.push_back("last step   awake " + std::to_string(did->activeBodies) +
+                (iPhysics->gpu() ? "   GPU contacts " + std::to_string(did->gpuContacts) + "   pairs left to the CPU " : "   pairs ") + std::to_string(did->cpuPairs) +
+                "   waited " + milliseconds(did->waitMs) + " ms");
         // (the paper clips: how many have bodies, and how many of those are moving (not asleep: its engine reports a sleeping body's
         // velocities as zero), and their bookkeeping's time)
         if (!iPaperClips.empty())
@@ -2303,7 +2313,7 @@ namespace shooter
                     ++moving;
             }
             lines.push_back("paper clips " + std::to_string(iPaperClips.size()) + "   with bodies " + std::to_string(iAwakePaperClips.size()) +
-                "   moving " + std::to_string(moving) + "   " + milliseconds(iPaperClipsMs) + " ms");
+                "   moving " + std::to_string(moving) + "   " + milliseconds(iPaperClipsMs) + " ms" + (iHideClips ? "   not drawn (F5)" : "   (F5: don't draw them)"));
         }
         neogames::scene::paint_text_box(aGc, area, lines, neogfx::font{ neogfx::font{}, neogfx::font_style::Bold, 12.0 });
     }

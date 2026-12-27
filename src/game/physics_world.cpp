@@ -72,6 +72,7 @@ namespace neogfx::game
             physx_physics_3d::use_gpu(iEngine == physics_engine::PhysXGpu);
             use<physx_physics_3d, physx_physics_3d>();
             iGpu = iEcs.system<physx_physics_3d>().gpu();
+            iStatistics = [this]() { return iEcs.system<physx_physics_3d>().statistics(); };
             break;
 #endif
 #ifdef NEOGFX_PHYSICS_BOX3D
@@ -128,6 +129,18 @@ namespace neogfx::game
             iPutToSleep(aEntity);
     }
 
+    std::uint32_t physics_world_3d::steps() const
+    {
+        return iSteps;
+    }
+
+    std::optional<physics_statistics> physics_world_3d::statistics() const
+    {
+        if (iStatistics)
+            return iStatistics();
+        return {};
+    }
+
     i_ecs& physics_world_3d::ecs() const
     {
         return iEcs;
@@ -160,6 +173,7 @@ namespace neogfx::game
         iOwed += std::clamp(aSeconds, 0.0, aMaximum);
         auto const steps = static_cast<std::uint32_t>(iOwed / iTimeStep);
         iOwed -= steps * iTimeStep;
+        iSteps = steps;
         step(steps);
     }
 

@@ -276,6 +276,9 @@ namespace shooter
         bool iStatisticsKey = false;
         bool iLightingKey = false;                  // (F4: see scene_lighting)
         scalar iFrameMs = 0.0;                      // the time between frames (smoothed)
+        bool iHideClipsKey = false;                 // (F5: the paper clips not drawn, to see what drawing them costs)
+        bool iHideClips = false;
+        scalar iPhysicsSteps = 0.0;                 // the steps the physics took, each frame (smoothed; F3)
         scalar iPhysicsMs = 0.0;                    // the time the physics took, each frame (smoothed; F3)
         scalar iPaperClipsMs = 0.0;                 // the time the paper clips' bookkeeping took, each frame (smoothed; F3: see update_paper_clips)
         // the HUD's and the menus' fonts (Audiowide, as Hover Racer's)

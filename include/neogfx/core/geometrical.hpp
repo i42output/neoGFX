@@ -45,6 +45,25 @@ namespace neogfx
     using dimension_u32 = std::uint32_t;
     using coordinate_delta_u32 = std::uint32_t;
 
+    template <typename T>
+    class basic_length;
+
+    // converts a y coordinate or dimension (n.b. a length is converted for the y axis, e.g. its percentage is of the height)
+    template <typename T, typename T2>
+    constexpr T y_cast(const T2& aValue)
+    {
+        return static_cast<T>(aValue);
+    }
+
+    template <typename T, typename T2>
+    inline T y_cast(const basic_length<T2>& aLength)
+    {
+        if constexpr (std::is_arithmetic_v<T>)
+            return static_cast<T>(aLength.y_value());
+        else
+            return static_cast<T>(aLength);
+    }
+
     using xy = vec2;
     using xyz = vec3;
 
@@ -129,10 +148,14 @@ namespace neogfx
     public:
         constexpr basic_delta() : dx{}, dy{}, dz{} {}
         constexpr basic_delta(coordinate_type dx, coordinate_type dy, coordinate_type dz = {}) : dx{ dx }, dy{ dy }, dz{ dz } {}
+        template <typename T1, typename T2>
+        basic_delta(const basic_length<T1>& dx, const basic_length<T2>& dy) : dx{ static_cast<coordinate_type>(dx) }, dy{ y_cast<coordinate_type>(dy) }, dz{} {}
+        template <typename T>
+        basic_delta(coordinate_type dx, const basic_length<T>& dy) : dx{ dx }, dy{ y_cast<coordinate_type>(dy) }, dz{} {}
         constexpr explicit basic_delta(coordinate_type aSquareDelta) : dx{ aSquareDelta }, dy{ aSquareDelta }, dz{} {}
         template <typename CoordinateType2>
         constexpr basic_delta(const basic_delta<CoordinateType2>& aOther) :
-            dx{ static_cast<CoordinateType>(aOther.dx) }, dy{ static_cast<CoordinateType>(aOther.dy) }, dz{ static_cast<CoordinateType>(aOther.dz) } {}
+            dx{ static_cast<CoordinateType>(aOther.dx) }, dy{ y_cast<CoordinateType>(aOther.dy) }, dz{ static_cast<CoordinateType>(aOther.dz) } {}
         // operations
     public:
         basic_vector<coordinate_type, 2> to_vec2() const { return basic_vector<coordinate_type, 2>{ dx, dy }; }
@@ -261,10 +284,14 @@ namespace neogfx
         template <typename Scalar>
         constexpr basic_size(const basic_vector<Scalar, 3>& aOther) : cx{ static_cast<dimension_type>(aOther.x) }, cy{ static_cast<dimension_type>(aOther.y) }, cz{ static_cast<dimension_type>(aOther.z) } {}
         constexpr basic_size(dimension_type cx, dimension_type cy, dimension_type cz = {}) : cx{ cx }, cy{ cy }, cz{ cz } {}
+        template <typename T1, typename T2>
+        basic_size(const basic_length<T1>& cx, const basic_length<T2>& cy) : cx{ static_cast<dimension_type>(cx) }, cy{ y_cast<dimension_type>(cy) }, cz{} {}
+        template <typename T>
+        basic_size(dimension_type cx, const basic_length<T>& cy) : cx{ cx }, cy{ y_cast<dimension_type>(cy) }, cz{} {}
         constexpr explicit basic_size(dimension_type aSquareDimension) : cx{ aSquareDimension }, cy{ aSquareDimension }, cz{} {}
         template <typename CoordinateType2>
         constexpr basic_size(const basic_size<CoordinateType2>& aOther) :
-            cx{ static_cast<CoordinateType>(aOther.cx) }, cy{ static_cast<CoordinateType>(aOther.cy) }, cz{ static_cast<CoordinateType>(aOther.cz) } {}
+            cx{ static_cast<CoordinateType>(aOther.cx) }, cy{ y_cast<CoordinateType>(aOther.cy) }, cz{ static_cast<CoordinateType>(aOther.cz) } {}
         constexpr basic_size(const basic_delta<CoordinateType>& aOther) : cx{ aOther.dx }, cy{ aOther.dy }, cz{ aOther.dz } {}
         // operations
     public:
@@ -420,12 +447,16 @@ namespace neogfx
             z{} {}
         constexpr basic_point(CoordinateType x, CoordinateType y, CoordinateType z = {}) :
             x{ x }, y{ y }, z{ z } {}
+        template <typename T1, typename T2>
+        basic_point(const basic_length<T1>& x, const basic_length<T2>& y) : x{ static_cast<coordinate_type>(x) }, y{ y_cast<coordinate_type>(y) }, z{} {}
+        template <typename T>
+        basic_point(coordinate_type x, const basic_length<T>& y) : x{ x }, y{ y_cast<coordinate_type>(y) }, z{} {}
         explicit constexpr basic_point(CoordinateType xy) :
             x{ xy }, y{ xy }, z{} {}
         template <typename CoordinateType2>
         constexpr basic_point(const basic_point<CoordinateType2>& aOther) :
             x{ static_cast<CoordinateType>(aOther.x) },
-            y{ static_cast<CoordinateType>(aOther.y) },
+            y{ y_cast<CoordinateType>(aOther.y) },
             z{ static_cast<CoordinateType>(aOther.z) } {}
         constexpr basic_point(const basic_delta<CoordinateType>& aOther) :
             x{ aOther.dx }, y{ aOther.dy }, z{} {}

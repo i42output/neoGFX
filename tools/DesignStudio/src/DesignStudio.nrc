@@ -94,7 +94,7 @@
         main_window: {
             window: {
                 id: mainWindow
-                default_size: [ 1280dip 720dip ]
+                default_size: [ 75pct 75pct ]
                 status_bar: {
                     id: statusBar
                 }

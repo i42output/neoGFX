@@ -24,6 +24,7 @@
 #include <memory>
 
 #include <neogfx/game/engine_physics.hpp>
+#include <neogfx/game/physics_world.hpp>
 
 namespace neogfx::game
 {
@@ -42,6 +43,8 @@ namespace neogfx::game
         static void use_gpu(bool aUseGpu);
         // are its rigid bodies simulated on the GPU?
         bool gpu() const;
+        // (of its last step)
+        physics_statistics const& statistics() const;
     public:
         const system_id& id() const override;
         const i_string& name() const override;

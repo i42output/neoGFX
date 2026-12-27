@@ -20,6 +20,7 @@
 #include <neogfx/neogfx.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <set>
@@ -106,6 +107,7 @@ namespace neogfx::game
         physx::PxScene* scene = nullptr;
         physx::PxMaterial* material = nullptr;
         bool gpu = false;
+        physics_statistics statistics;
         std::unordered_map<entity_id, std::unique_ptr<body>> bodies;
         std::unordered_map<entity_id, physx::PxD6Joint*> joints;
         std::vector<engine_contact>* contacts = nullptr;
@@ -298,6 +300,11 @@ namespace neogfx::game
     bool physx_physics_3d::gpu() const
     {
         return iEngine->gpu;
+    }
+
+    physics_statistics const& physx_physics_3d::statistics() const
+    {
+        return iEngine->statistics;
     }
 
     const system_id& physx_physics_3d::id() const
@@ -496,7 +503,16 @@ namespace neogfx::game
         iEngine->contacts = &aContacts;
         iEngine->touching.clear();
         iEngine->scene->simulate(aTimeStep);
+        auto const waiting = std::chrono::steady_clock::now();
         iEngine->scene->fetchResults(true);
+        // (what it did, for whoever asks (see statistics): simulating on the GPU, PhysX's pairs are only those tested on the CPU)
+        auto& statistics = iEngine->statistics;
+        statistics.waitMs += (std::chrono::duration<scalar, std::milli>{ std::chrono::steady_clock::now() - waiting }.count() - statistics.waitMs) * 0.05;
+        physx::PxSimulationStatistics did;
+        iEngine->scene->getSimulationStatistics(did);
+        statistics.activeBodies = did.nbActiveDynamicBodies;
+        statistics.cpuPairs = did.nbDiscreteContactPairsTotal;
+        statistics.gpuContacts = static_cast<std::uint32_t>(did.gpuDynamicsMemoryConfigStatistics.rigidContactCount);
         iEngine->contacts = nullptr;
     }
 
