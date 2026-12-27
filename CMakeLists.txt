@@ -531,6 +531,8 @@ endif()
 if(NEOGFX_PHYSICS_PHYSX)
     _neogfx_physics_engine(physx src/game/physx_physics.cpp neogfx_physx::physx NEOGFX_PHYSICS_PHYSX
         $<$<BOOL:${NEOGFX_PHYSICS_PHYSX_GPU}>:NEOGFX_PHYSICS_PHYSX_GPU>)
+    # (its users too: PhysX on the GPU is one of the engines to choose from: see available_physics_engines)
+    target_compile_definitions(neogfx PUBLIC $<$<BOOL:${NEOGFX_PHYSICS_PHYSX_GPU}>:NEOGFX_PHYSICS_PHYSX_GPU>)
 endif()
 if(NEOGFX_PHYSICS_BOX2D)
     _neogfx_physics_engine(box2d src/game/box2d_physics.cpp box2d::box2d NEOGFX_PHYSICS_BOX2D)

@@ -19,6 +19,7 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <atomic>
 #include <cstring>
 #include <mutex>
 #include <set>
@@ -63,6 +64,13 @@ namespace neogfx::game
         // (a shape's simulation filter data's word2)
         constexpr physx::PxU32 FilterReportsContacts = 0x1u;
         constexpr physx::PxU32 FilterStatic = 0x2u;
+
+        // (contacts made this far apart: PhysX's own, 2 cm, is more than a small thing's size)
+        constexpr float ContactDistance = 0.005f;   // metres
+        // (a hull's vertices at most: simplified, if need be)
+        constexpr physx::PxU16 MostHullVertices = 44u;
+
+        std::atomic<bool> sUseGpu = false;  // (see physx_physics_3d::use_gpu)
 
         physx::PxFilterFlags filter_shader(physx::PxFilterObjectAttributes, physx::PxFilterData aFirst, physx::PxFilterObjectAttributes, physx::PxFilterData aSecond,
             physx::PxPairFlags& aPairFlags, const void*, physx::PxU32)
@@ -121,14 +129,18 @@ namespace neogfx::game
             }
             physx::PxSceneDesc sceneDesc{ physics->getTolerancesScale() };
             sceneDesc.gravity = physx::PxVec3{ 0.0f, 0.0f, 0.0f };
-            dispatcher = physx::PxDefaultCpuDispatcherCreate(static_cast<physx::PxU32>(std::max(1, static_cast<int>(std::thread::hardware_concurrency()) - 1)));
+            // (at least two: the thread stepping it only waits for them)
+            dispatcher = physx::PxDefaultCpuDispatcherCreate(static_cast<physx::PxU32>(std::max(2, static_cast<int>(std::thread::hardware_concurrency()) - 1)));
             sceneDesc.cpuDispatcher = dispatcher;
             sceneDesc.filterShader = filter_shader;
             sceneDesc.simulationEventCallback = this;
 #if defined(NEOGFX_PHYSICS_PHYSX_GPU)
-            // (on an NVIDIA GPU, if there is one)
-            physx::PxCudaContextManagerDesc cudaDesc;
-            cudaContextManager = PxCreateCudaContextManager(*sPhysX->foundation, cudaDesc, PxGetProfilerCallback());
+            // (on an NVIDIA GPU, if asked to (see use_gpu) and there is one)
+            if (sUseGpu)
+            {
+                physx::PxCudaContextManagerDesc cudaDesc;
+                cudaContextManager = PxCreateCudaContextManager(*sPhysX->foundation, cudaDesc, PxGetProfilerCallback());
+            }
             if (cudaContextManager != nullptr && !cudaContextManager->contextIsValid())
             {
                 cudaContextManager->release();
@@ -251,13 +263,13 @@ namespace neogfx::game
             desc.points.stride = sizeof(physx::PxVec3);
             desc.points.data = points.data();
             desc.flags = physx::PxConvexFlag::eCOMPUTE_CONVEX;
+            desc.vertexLimit = MostHullVertices;
             physx::PxCookingParams params{ physics->getTolerancesScale() };
             if (gpu)
             {
                 // (simulated on the GPU: its collisions too, which needs GPU data and at most 64 vertices and faces; else pairs
                 // with it are tested on the CPU)
                 params.buildGPUData = true;
-                desc.vertexLimit = 64u;
                 desc.polygonLimit = 64u;
             }
             return PxCreateConvexMesh(params, desc, physics->getPhysicsInsertionCallback());
@@ -276,6 +288,11 @@ namespace neogfx::game
         this->terminate();
         iEngine.reset();
         forget_bodies();
+    }
+
+    void physx_physics_3d::use_gpu(bool aUseGpu)
+    {
+        sUseGpu = aUseGpu;
     }
 
     bool physx_physics_3d::gpu() const
@@ -390,6 +407,7 @@ namespace neogfx::game
             return;
         }
         shape->setLocalPose(localPose);
+        shape->setContactOffset(ContactDistance);
         shape->setSimulationFilterData(physx::PxFilterData{ static_cast<physx::PxU32>(aBody.mask), static_cast<physx::PxU32>(aBody.mask >> 32u),
             (aBody.reportContacts ? FilterReportsContacts : 0u) | (aBody.type == engine_body_type::Static ? FilterStatic : 0u), 0u });
         if (aBody.type != engine_body_type::Static)

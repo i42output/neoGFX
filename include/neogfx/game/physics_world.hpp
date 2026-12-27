@@ -39,7 +39,8 @@ namespace neogfx::game
         Jolt    = 0x00000001,
         Bullet  = 0x00000002,
         PhysX   = 0x00000003,
-        Box3D   = 0x00000004
+        Box3D   = 0x00000004,
+        PhysXGpu = 0x00000005   // (PhysX, on an NVIDIA GPU, if there is one: see physx_physics_3d::use_gpu)
     };
 
     inline std::vector<physics_engine> const& available_physics_engines()
@@ -55,6 +56,9 @@ namespace neogfx::game
 #endif
 #ifdef NEOGFX_PHYSICS_PHYSX
             physics_engine::PhysX,
+#ifdef NEOGFX_PHYSICS_PHYSX_GPU
+            physics_engine::PhysXGpu,
+#endif
 #endif
 #ifdef NEOGFX_PHYSICS_BOX3D
             physics_engine::Box3D,

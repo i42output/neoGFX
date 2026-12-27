@@ -68,6 +68,8 @@ namespace neogfx::game
 #endif
 #ifdef NEOGFX_PHYSICS_PHYSX
         case physics_engine::PhysX:
+        case physics_engine::PhysXGpu:
+            physx_physics_3d::use_gpu(iEngine == physics_engine::PhysXGpu);
             use<physx_physics_3d, physx_physics_3d>();
             iGpu = iEcs.system<physx_physics_3d>().gpu();
             break;

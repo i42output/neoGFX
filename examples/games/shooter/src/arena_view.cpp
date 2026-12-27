@@ -267,6 +267,8 @@ namespace shooter
                 return "Bullet";
             case neogfx::game::physics_engine::PhysX:
                 return "PhysX";
+            case neogfx::game::physics_engine::PhysXGpu:
+                return "PhysX (GPU)";
             case neogfx::game::physics_engine::Box3D:
                 return "Box3D";
             default:
@@ -2285,8 +2287,8 @@ namespace shooter
             return oss.str();
         };
         // (PhysX on the GPU or the CPU: see physics_world_3d::gpu)
-        lines.push_back("physics " + physics_engine_name(iPhysics->engine()) +
-            (iPhysics->engine() == neogfx::game::physics_engine::PhysX ? (iPhysics->gpu() ? " (GPU)" : " (CPU)") : "") +
+        bool const physX = iPhysics->engine() == neogfx::game::physics_engine::PhysX || iPhysics->engine() == neogfx::game::physics_engine::PhysXGpu;
+        lines.push_back("physics " + (physX ? std::string{ iPhysics->gpu() ? "PhysX (GPU)" : "PhysX (CPU)" } : physics_engine_name(iPhysics->engine())) +
             "   " + milliseconds(iPhysicsMs) + " ms");
         // (the paper clips: how many have bodies, and how many of those are moving (not asleep: its engine reports a sleeping body's
         // velocities as zero), and their bookkeeping's time)
