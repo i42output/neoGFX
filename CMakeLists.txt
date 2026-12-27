@@ -22,6 +22,7 @@ option(NEOGFX_BUILD_TESTS "Build the neoGFX GUI test app" ON)
 option(NEOGFX_BUILD_EXAMPLES "Build the example apps (video_poker, chess, mod_tracker)" OFF)
 option(NEOGFX_AUTOMATION "Build the automation server (include/neogfx/app/automation.hpp), on this machine only, for driving and inspecting apps from outside, e.g. by an AI agent through tools/DesignStudio/mcp (Design Studio: --automation)" OFF)
 option(NEOGFX_DEBUG "Define NEOGFX_DEBUG (the Visual Studio projects define it in every configuration)" ON)
+option(NEOGFX_UNITY_BUILD "Compile neoGFX's source files in batches (faster clean builds; editing a source file recompiles its batch)" OFF)
 option(NEOGFX_PHYSICS_JOLT "Build jolt_physics_3d (requires Jolt Physics: CMake package Jolt)" OFF)
 option(NEOGFX_PHYSICS_BULLET "Build bullet_physics_3d (requires Bullet: CMake package Bullet)" OFF)
 option(NEOGFX_PHYSICS_PHYSX "Build physx_physics_3d (requires PhysX: NEOGFX_PHYSX_ROOT)" OFF)
@@ -414,6 +415,32 @@ foreach(_target IN ITEMS neogfx neogfx_widget)
     target_compile_definitions(${_target} PRIVATE GLEW_STATIC $<$<CONFIG:Debug>:DEBUG_HID>)
     target_compile_options(${_target} PRIVATE $<$<CXX_COMPILER_ID:MSVC>:/W4>)
 endforeach()
+
+# unity build (see BUILDING)
+if(NEOGFX_UNITY_BUILD)
+    # (fewer of the widget library's files at a time: they need the most memory to compile)
+    set_target_properties(neogfx PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 8)
+    set_target_properties(neogfx_widget PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 4)
+    # compiled on their own: native code and third-party implementations (their own macros and system headers),
+    # files whose file-local names clash with another's (audio_device.cpp with audio_clip.cpp, vulkan_texture.cpp with
+    # opengl_texture.cpp, font_manager.cpp with native_font.cpp) and the slowest files
+    set(_neogfx_not_unity ${NEOGFX_SOURCE_FILES})
+    list(FILTER _neogfx_not_unity INCLUDE REGEX "/(windows|linux|wayland|x11)_[^/]*$|/d3d12/|/vulkan_(surface|graphics_backend)\\.cpp$|/3rdparty/|/automation\\.cpp$")
+    set_source_files_properties(
+        ${_neogfx_not_unity}
+        src/audio/audio.cpp
+        src/audio/audio_device.cpp
+        src/gfx/image.cpp
+        src/gfx/native/native_rendering_context.cpp
+        src/gfx/native/vulkan/vulkan_texture.cpp
+        src/gfx/text/font_manager.cpp
+        src/gui/dialog/color_dialog.cpp
+        src/gui/dialog/font_dialog.cpp
+        src/gui/dialog/gradient_dialog.cpp
+        src/gui/widget/text_edit.cpp
+        src/gui/widget/widget.cpp
+        PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+endif()
 
 target_include_directories(neogfx PUBLIC
     $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>

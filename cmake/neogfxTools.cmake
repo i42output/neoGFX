@@ -87,6 +87,8 @@ function(neogfx_add_resources TARGET)
             WORKING_DIRECTORY "${_input_dir}"
             COMMENT "nrc ${_nrc_file}"
             VERBATIM)
+        # (every .res.cpp uses the same names, so they can't share a unity build's source file)
+        set_source_files_properties("${_res}" PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
         target_sources(${TARGET} PRIVATE "${_input}" "${_res}" "${_ui}")
     endforeach()
     target_include_directories(${TARGET} PRIVATE "${_out_dir}")

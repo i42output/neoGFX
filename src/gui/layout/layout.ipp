@@ -17,6 +17,8 @@
   along with this program.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#pragma once
+
 #include <unordered_map>
 #include <neolib/core/bresenham_counter.hpp>
 #include <neogfx/gui/layout/horizontal_layout.hpp>

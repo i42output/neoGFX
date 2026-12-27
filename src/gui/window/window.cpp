@@ -855,6 +855,14 @@ namespace neogfx
             surface().release_capture(surface().capturing_widget());
         if (iFocusedWidget != nullptr && removed(*iFocusedWidget))
             iFocusedWidget = nullptr;
+        // (a nested window is in the widget tree of the window hosting it, whose entered widget (the one the mouse is over) can be one 
+        // of ours, but our widgets tell only us when they are removed)
+        if (is_nested() && has_parent() && parent().has_root())
+        {
+            auto& hostingWindow = parent().root();
+            if (hostingWindow.has_entered_widget() && removed(hostingWindow.entered_widget()))
+                hostingWindow.widget_removed(aWidget);
+        }
         if (aWidget.has_parent_layout())
             layout_items(true);
     }
