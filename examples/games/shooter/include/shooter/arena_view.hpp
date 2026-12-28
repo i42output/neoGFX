@@ -131,9 +131,13 @@ namespace shooter
         // 250, 500, 1000 or 10,000), scattered afresh as the number is chosen, gone if none; bodies in the physics world only while
         // disturbed (see update_paper_clips): woken (a body made, where it lies) as something that could move it comes near, and
         // rested (its body gone) once it's still, with nothing near
+        struct paper_clip;
         void scatter_paper_clips();
         void set_paper_clips(std::size_t aCount);
         void update_paper_clips(scalar aDelta);
+        // each clip drawn as finely as its distance from the eye calls for
+        void detail_paper_clips();
+        neogfx::scene_graph::index paper_clip_node(paper_clip const& aClip) const;
         // a round (or a plasma bolt) fired from aFrom (its report: see iRifleSound, iPlasmaSound), the player's own (aOwn) as loud
         // as it gets
         void play_shot(vec3 const& aFrom, bool aOwn, bool aPlasma);
@@ -210,6 +214,7 @@ namespace shooter
             std::size_t colour;     // (its colour's node: see iPaperClipNodes)
             std::size_t instance;   // (which of that node's instances it is)
             std::size_t size;       // (its size: its scale, and its hull, see iPaperClipHulls)
+            bool fine = false;      // (drawn in full, near the eye, else simpler: see detail_paper_clips)
             neogfx::game::entity_id body = neogfx::game::null_entity;   // (while it's awake)
             vec3 position;          // (where it lies (awake: where it lay as it woke))
             neogfx::vec4 rotation;
@@ -237,8 +242,9 @@ namespace shooter
         std::vector<neogfx::audio_playback_id> iRifleVoices;
         neogfx::ref_ptr<neogfx::i_audio_clip> iPlasmaClip;
         neogfx::ref_ptr<neogfx::i_audio_sample> iPlasmaSound;  // (the plasma rifle's: none, and the rifle's played instead)
-        std::vector<neogfx::scene_graph::index> iPaperClipMeshes;  // (by colour: added once, as they're first scattered)
-        std::vector<neogfx::scene_graph::index> iPaperClipNodes;   // (by colour: drawn instanced, a clip for each instance)
+        std::vector<neogfx::scene_graph::index> iPaperClipMeshes;  // (by colour, in full, then by colour, simpler: added once, as they're first scattered)
+        std::vector<neogfx::scene_graph::index> iPaperClipNodes;   // (as iPaperClipMeshes: drawn instanced, a clip for each instance)
+        std::vector<std::vector<std::size_t>> iPaperClipInstances; // (by node: the clip each of its instances is)
         neolib::sink iPhysicsSink;
         std::vector<bool> iWasAliveFighter;                     // (by fighter: to see that it died)
         std::mt19937 iRandom{ 2026u };

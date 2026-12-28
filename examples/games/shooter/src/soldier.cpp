@@ -240,8 +240,9 @@ namespace shooter
             });
         }
 
-        // a wire of radius aRadius along a path in the xz plane (at y 0; its turns smooth, its points not doubled), its ends rounded
-        void wire(primitive_data& aData, std::vector<vec3> const& aPath, scalar aRadius, std::uint32_t aColumns = 10u)
+        // a wire of radius aRadius along a path in the xz plane (at y 0; its turns smooth, its points not doubled), its ends rounded (or, too
+        // far away to see, open)
+        void wire(primitive_data& aData, std::vector<vec3> const& aPath, scalar aRadius, std::uint32_t aColumns = 10u, bool aRoundEnds = true)
         {
             auto const count = static_cast<std::uint32_t>(aPath.size());
             add_grid(aData, count, aColumns, {}, [&](std::uint32_t r, std::uint32_t c)
@@ -252,6 +253,8 @@ namespace shooter
                 auto const radial = side * std::cos(theta) + vec3{ 0.0, std::sin(theta), 0.0 };
                 return grid_vertex{ aPath[r] + radial * aRadius, radial, 0.0 };
             });
+            if (!aRoundEnds)
+                return;
             for (auto const& end : { aPath.front(), aPath.back() })
                 superellipsoid(aData, end, vec3{ aRadius, aRadius, aRadius }, 1.0, {}, -std::numbers::pi / 2.0, std::numbers::pi / 2.0, 7u, aColumns);
         }
@@ -510,7 +513,7 @@ namespace shooter
         return assets;
     }
 
-    std::vector<sg::index> add_paper_clips(sg::scene_graph_3d& aGraph)
+    std::vector<sg::index> add_paper_clips(sg::scene_graph_3d& aGraph, bool aFar)
     {
         // the classic shape (a Gem): a wire bent back on itself three times (round the big loop's end, the other end, then the small
         // loop's), in units of its width: its legs along x, its loops' ends at x 0 (and a little in from it) and x 4; then scaled up
@@ -526,10 +529,10 @@ namespace shooter
         auto const bend = [&](scalar aX, scalar aY, scalar aRadius, scalar aFrom, scalar aTo)
         {
             // (between the legs it joins: their ends are already on the path)
-            constexpr int Steps = 12;
-            for (int step = 1; step < Steps; ++step)
+            int const steps = aFar ? 6 : 12;
+            for (int step = 1; step < steps; ++step)
             {
-                auto const angle = aFrom + (aTo - aFrom) * step / Steps;
+                auto const angle = aFrom + (aTo - aFrom) * step / steps;
                 path.push_back(vec3{ aX + aRadius * std::cos(angle), 0.0, aY + aRadius * std::sin(angle) });
             }
         };
@@ -548,7 +551,7 @@ namespace shooter
         auto const add = [&](color const& aColor, scalar aRoughness, scalar aMetallic, std::string const& aName)
         {
             mesh_data m;
-            wire(m[add_material(aGraph, aColor, aRoughness, aMetallic, aName)], path, Thickness * Width);
+            wire(m[add_material(aGraph, aColor, aRoughness, aMetallic, aName)], path, Thickness * Width, aFar ? 4u : 10u, !aFar);
             clips.push_back(add_mesh(aGraph, m, aName, false));
         };
         add(color{ 0xD4, 0xD8, 0xDE }, 0.18, 1.0, "paper clip steel");

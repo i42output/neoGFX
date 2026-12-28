@@ -21,10 +21,15 @@
 #include <neogfx/neogfx.hpp>
 
 #include <chrono>
+#include <condition_variable>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <regex>
+#include <set>
+#include <thread>
 
 #include <neogfx/app/i_resource_manager.hpp>
 #include <neogfx/app/file_dialog.hpp>
@@ -59,7 +64,7 @@ namespace neogfx::DesignStudio
         class asset_presentation_model : public basic_item_presentation_model<asset_model>
         {
         public:
-            std::function<optional_texture(asset_ref const&)> Thumbnail;
+            std::function<optional_texture(asset_ref const&, item_presentation_model_index const&)> Thumbnail;
         public:
             optional_size cell_image_size(item_presentation_model_index const&) const override
             {
@@ -69,7 +74,7 @@ namespace neogfx::DesignStudio
             {
                 if (!Thumbnail)
                     return {};
-                return Thumbnail(item_model().item(to_item_model_index(aIndex)));
+                return Thumbnail(item_model().item(to_item_model_index(aIndex)), aIndex);
             }
         };
     public:
@@ -83,11 +88,13 @@ namespace neogfx::DesignStudio
         std::optional<std::filesystem::path> assets_folder() const;
         std::optional<asset_ref> current() const;
         std::string name_of(asset_ref const& aAsset) const;
-        optional_texture thumbnail(asset_ref const& aAsset);
+        optional_texture thumbnail(asset_ref const& aAsset, item_presentation_model_index const& aIndex);
         std::string thumbnail_key(asset_ref const& aAsset) const;
         std::function<neogfx::image const*(scene_graph::index)> texture_of(scene_graph::i_scene_graph const& aScene);
         neogfx::image render_material(scene_graph::i_scene_graph const& aScene, scene_graph::index aMaterial, std::uint32_t aPixels);
-        neogfx::image render_from(scene_graph::scene_graph_model const& aModel, scene_graph::index aMaterial, std::uint32_t aPixels);
+        void request_thumbnail(std::string const& aKey, asset_ref const& aAsset, item_presentation_model_index const& aIndex, std::uint32_t aPixels);
+        void make_thumbnails();
+        void update_thumbnails();
         void update_buttons();
         void message(std::string const& aMessage);
     private:
@@ -123,6 +130,29 @@ namespace neogfx::DesignStudio
         asset_presentation_model iPresentationModel;
         std::map<std::string, texture> iThumbnails;
         std::map<std::string, std::optional<neogfx::image>> iImages;
+        // (a project's files' thumbnails are made by a thread (see make_thumbnails), as a file can take far longer than a frame to load:
+        // one at a time, and only while its row is visible (see update_thumbnails))
+        struct thumbnail_job
+        {
+            std::string key;
+            asset_kind kind;
+            std::string path;
+            item_presentation_model_index index;
+            std::uint32_t extent;               ///< (the thumbnail's, in pixels, square)
+            std::vector<std::uint8_t> pixels;   ///< (made: RGBA; empty if it couldn't be)
+            size extents;                       ///< (made: the pixels')
+        };
+        std::set<std::string> iFailedThumbnails;
+        std::deque<thumbnail_job> iWantedThumbnails;
+        std::string iMakingThumbnail;           ///< (the key of the one the thread has; empty if none)
+        std::optional<widget_timer> iThumbnailTimer;
+        bool iAwaitingThumbnails = false;
+        std::thread iThumbnailThread;
+        std::mutex iThumbnailMutex;             ///< (guards what follows)
+        std::condition_variable iThumbnailWake;
+        std::optional<thumbnail_job> iThumbnailToMake;
+        std::optional<thumbnail_job> iThumbnailMade;
+        bool iStopMakingThumbnails = false;
         std::string iDeleting;
         std::chrono::steady_clock::time_point iDeletingAt;
         sink iSink;

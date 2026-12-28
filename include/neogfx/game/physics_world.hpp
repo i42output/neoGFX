@@ -72,7 +72,8 @@ namespace neogfx::game
     struct physics_statistics
     {
         std::uint32_t activeBodies = 0u;    // (awake)
-        std::uint32_t cpuPairs = 0u;        // (pairs tested on the CPU: simulating on the GPU, only those it can't do itself)
+        std::uint32_t pairs = 0u;           // (pairs near enough to be tested)
+        std::uint32_t cpuPairs = 0u;        // (those tested on the CPU and touching: none, simulating on the GPU, unless it can't do them)
         std::uint32_t gpuContacts = 0u;     // (contacts made on the GPU)
         scalar waitMs = 0.0;                // (milliseconds the stepping thread waited for it, smoothed)
     };

@@ -277,7 +277,7 @@ namespace neogfx::game
                     destroy_body(entity);
                 }
                 create_body(wanted);
-                iBodies[entity] = tracked{ wanted, collider, true };
+                iBodies[entity] = tracked{ std::move(wanted), collider, true };
                 continue;
             }
             auto& known = existing->second;

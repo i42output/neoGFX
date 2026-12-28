@@ -134,6 +134,8 @@ namespace shooter
         // hit each other); the soldiers' feet have every one (so that they hit only what has none: the paper clips, which hit
         // everything)
         constexpr scalar PhysicsTimeStep = 1.0 / 120.0;
+        // (PhysX's on the GPU: longer, as a step costs it much the same however little is in it)
+        constexpr scalar GpuPhysicsTimeStep = 1.0 / 60.0;
         constexpr std::uint64_t SoldierMask = neogfx::game::scene_graph_canvas::SceneColliderMask | 0x1ull;
         constexpr std::uint64_t FeetMask = ~0x0ull;
         constexpr std::uint64_t PaperClipMask = 0x0ull;
@@ -166,6 +168,8 @@ namespace shooter
         // the clips, by where they lie: in squares (wider than the longest clip is long), so that those near a point are found
         // without looking at all of them
         constexpr scalar PaperClipSquare = 1.2;    // m
+        // (nearer the eye than this drawn in full: further, simpler, their wire then a few pixels thick)
+        constexpr scalar PaperClipDetailDistance = 6.0; // m
         scalar max_clip_reach(scalar aExtent)
         {
             return aExtent * PaperClipScales.back();
@@ -958,6 +962,7 @@ namespace shooter
             if (own || iFlashFor[i] <= 0.0)
                 hide(rig.flash);
         }
+        detail_paper_clips();
         // the paper clips, where they've been kicked to (their colour's node's instances; a node with none, its colour's clips none or
         // the clips off, hidden: it would be drawn once, where it is; or all, if they're not to be drawn (F5))
         for (auto node : iPaperClipNodes)
@@ -970,7 +975,7 @@ namespace shooter
             auto const& body = iPhysics->ecs().component<neogfx::game::rigid_body>().entity_record_no_lock(clip.body);
             auto const placement = neogfx::game::to_transformation_matrix(body).as<scalar>();
             auto const scale = PaperClipScales[clip.size];
-            g.node(iPaperClipNodes[clip.colour]).instances()[clip.instance] =
+            g.node(paper_clip_node(clip)).instances()[clip.instance] =
                 sg::i_node::trs_transform{ body.position.as<scalar>(), sg::scene_graph_3d::rotation_of(placement), vec3{ scale, scale, scale } };
         }
         // the camera: in the demo, the chase camera; in a game, the player's eye (and the view rifle in front of it)
@@ -1091,7 +1096,7 @@ namespace shooter
         }
         iPhysicsSink.clear();
         iPhysics.reset();
-        iPhysics.emplace(ecs(), aEngine, PhysicsTimeStep);
+        iPhysics.emplace(ecs(), aEngine, aEngine == neogfx::game::physics_engine::PhysXGpu ? GpuPhysicsTimeStep : PhysicsTimeStep);
         iPhysics->set_gravity(neogfx::vec3f{ 0.0f, -9.81f, 0.0f });
         iPhysics->enable_collision_response();
         iPhysicsSink += iPhysics->contact()([this](neogfx::game::entity_id aFirst, neogfx::game::entity_id aSecond, vec3 const&, scalar)
@@ -1205,8 +1210,13 @@ namespace shooter
         // instanced (GPU instancing: see i_node::instances), a node for each colour, each clip one of its instances; none with a
         // body until disturbed (see update_paper_clips)
         if (iPaperClipMeshes.empty())
+        {
             iPaperClipMeshes = add_paper_clips(*iGraph);
+            auto const simpler = add_paper_clips(*iGraph, true);
+            iPaperClipMeshes.insert(iPaperClipMeshes.end(), simpler.begin(), simpler.end());
+        }
         auto const& meshes = iPaperClipMeshes;
+        auto const colours = meshes.size() / 2u;
         auto const vertices = sg::mesh_positions(*iGraph, meshes[0]);
         iPaperClipExtent = 0.0;
         for (auto const& v : vertices)
@@ -1274,7 +1284,7 @@ namespace shooter
             // one disturbed would disturb more and more of them)
             if (height - *ground > 6.0 * iPaperClipThickness * PaperClipScales.back())
                 continue;
-            auto const colour = std::uniform_int_distribution<std::size_t>{ 0u, meshes.size() - 1u }(iRandom);
+            auto const colour = std::uniform_int_distribution<std::size_t>{ 0u, colours - 1u }(iRandom);
             auto const index = iPaperClips.size();
             paper_clip clip{ colour, instances[colour].size(), size };
             clip.position = vec3{ at.x, height, at.z };
@@ -1290,24 +1300,29 @@ namespace shooter
             instances[colour].push_back(sg::i_node::trs_transform{ clip.position, clip.rotation, vec3{ scale, scale, scale } });
             iPaperClips.push_back(std::move(clip));
         }
-        // (a node for each colour, added as it first has clips, kept as they're turned off and on again; one without instances is
+        // (two nodes for each colour, near and far (all far until posed: see detail_paper_clips), added as it first has clips, kept as they're turned off and on again; one without instances is
         // hidden (see pose): it would be drawn once, where it is)
         auto& roots = iGraph->scene(iGraph->active_scene()).nodes();
         iPaperClipNodes.resize(meshes.size(), sg::invalid_index);
-        for (std::size_t colour = 0u; colour < meshes.size(); ++colour)
+        for (std::size_t n = 0u; n < meshes.size(); ++n)
         {
-            if (iPaperClipNodes[colour] == sg::invalid_index)
+            auto const colour = n % colours;
+            if (iPaperClipNodes[n] == sg::invalid_index)
             {
                 if (instances[colour].empty())
                     continue;
-                iPaperClipNodes[colour] = iGraph->add_node("paper clips", sg::i_node::trs_transform{}, sg::invalid_index, meshes[colour]);
-                roots.push_back(iPaperClipNodes[colour]);
+                iPaperClipNodes[n] = iGraph->add_node("paper clips", sg::i_node::trs_transform{}, sg::invalid_index, meshes[n]);
+                roots.push_back(iPaperClipNodes[n]);
             }
-            auto& nodeInstances = iGraph->node(iPaperClipNodes[colour]).instances();
+            auto& nodeInstances = iGraph->node(iPaperClipNodes[n]).instances();
             nodeInstances.clear();
-            for (auto const& instance : instances[colour])
-                nodeInstances.push_back(instance);
+            if (n >= colours)
+                for (auto const& instance : instances[colour])
+                    nodeInstances.push_back(instance);
         }
+        iPaperClipInstances.assign(meshes.size(), {});
+        for (std::size_t index = 0u; index < iPaperClips.size(); ++index)
+            iPaperClipInstances[iPaperClips[index].colour + colours].push_back(index);
         iGraph->touch();
     }
 
@@ -1323,6 +1338,7 @@ namespace shooter
         iPaperClips.clear();
         iPaperClipGrid.clear();
         iAwakePaperClips.clear();
+        iPaperClipInstances.clear();
         for (auto node : iPaperClipNodes)
             if (node != sg::invalid_index)
                 iGraph->node(node).instances().clear();
@@ -1330,6 +1346,40 @@ namespace shooter
         if (aCount != 0u)
             scatter_paper_clips();
         iGraph->touch();
+    }
+
+    sg::index arena_view::paper_clip_node(paper_clip const& aClip) const
+    {
+        return iPaperClipNodes[aClip.colour + (aClip.fine ? 0u : iPaperClipNodes.size() / 2u)];
+    }
+
+    void arena_view::detail_paper_clips()
+    {
+        // (thousands of clips in full, in the view and in every shadow cascade, are tens of millions of triangles a frame) those that
+        // came near the eye, or left, moved to their colour's other node, the last of the instances there taking their place
+        for (std::size_t index = 0u; index < iPaperClips.size(); ++index)
+        {
+            auto& clip = iPaperClips[index];
+            auto const& at = (clip.body != neogfx::game::null_entity ? clip.previous : clip.position);
+            // (a little further to leave than to come, so as not to flicker between them)
+            bool const fine = (at - iEye).magnitude() < PaperClipDetailDistance * (clip.fine ? 1.1 : 1.0);
+            if (fine == clip.fine)
+                continue;
+            auto const colours = iPaperClipNodes.size() / 2u;
+            auto& from = iGraph->node(paper_clip_node(clip)).instances();
+            auto& fromClips = iPaperClipInstances[clip.colour + (clip.fine ? 0u : colours)];
+            auto const instance = from[clip.instance];
+            from[clip.instance] = from[from.size() - 1u];
+            fromClips[clip.instance] = fromClips.back();
+            iPaperClips[fromClips.back()].instance = clip.instance;
+            from.pop_back();
+            fromClips.pop_back();
+            clip.fine = fine;
+            auto& to = iGraph->node(paper_clip_node(clip)).instances();
+            clip.instance = to.size();
+            to.push_back(instance);
+            iPaperClipInstances[clip.colour + (clip.fine ? 0u : colours)].push_back(index);
+        }
     }
 
     void arena_view::wake_paper_clip(std::size_t aClip)
@@ -1374,7 +1424,7 @@ namespace shooter
         physics.destroy_entity(clip.body);
         clip.body = neogfx::game::null_entity;
         auto const scale = PaperClipScales[clip.size];
-        iGraph->node(iPaperClipNodes[clip.colour]).instances()[clip.instance] = sg::i_node::trs_transform{ clip.position, clip.rotation, vec3{ scale, scale, scale } };
+        iGraph->node(paper_clip_node(clip)).instances()[clip.instance] = sg::i_node::trs_transform{ clip.position, clip.rotation, vec3{ scale, scale, scale } };
         if (auto const cell = paper_clip_cell(clip.position); cell != clip.cell)
         {
             std::erase(iPaperClipGrid[clip.cell], aClip);
@@ -2298,7 +2348,8 @@ namespace shooter
         // (what the engine says it did in its last step: see physics_world_3d::statistics)
         if (auto const did = iPhysics->statistics())
             lines.push_back("last step   awake " + std::to_string(did->activeBodies) +
-                (iPhysics->gpu() ? "   GPU contacts " + std::to_string(did->gpuContacts) + "   pairs left to the CPU " : "   pairs ") + std::to_string(did->cpuPairs) +
+                "   pairs " + std::to_string(did->pairs) +
+                (iPhysics->gpu() ? "   GPU contacts " + std::to_string(did->gpuContacts) + "   touching on the CPU " + std::to_string(did->cpuPairs) : "") +
                 "   waited " + milliseconds(did->waitMs) + " ms");
         // (the paper clips: how many have bodies, and how many of those are moving (not asleep: its engine reports a sleeping body's
         // velocities as zero), and their bookkeeping's time)
@@ -2312,7 +2363,8 @@ namespace shooter
                 if (body.velocity.magnitude() > 1e-3f || body.spin.magnitude() > 1e-3f)
                     ++moving;
             }
-            lines.push_back("paper clips " + std::to_string(iPaperClips.size()) + "   with bodies " + std::to_string(iAwakePaperClips.size()) +
+            auto const fine = std::count_if(iPaperClips.begin(), iPaperClips.end(), [](auto const& aClip) { return aClip.fine; });
+            lines.push_back("paper clips " + std::to_string(iPaperClips.size()) + "   in full " + std::to_string(fine) + "   with bodies " + std::to_string(iAwakePaperClips.size()) +
                 "   moving " + std::to_string(moving) + "   " + milliseconds(iPaperClipsMs) + " ms" + (iHideClips ? "   not drawn (F5)" : "   (F5: don't draw them)"));
         }
         neogames::scene::paint_text_box(aGc, area, lines, neogfx::font{ neogfx::font{}, neogfx::font_style::Bold, 12.0 });

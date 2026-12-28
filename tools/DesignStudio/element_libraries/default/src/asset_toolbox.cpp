@@ -19,6 +19,8 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <neogfx/gfx/decode_image.hpp>
+
 #include "asset_toolbox.hpp"
 
 namespace neogfx::DesignStudio
@@ -50,10 +52,10 @@ namespace neogfx::DesignStudio
 
         // Triangles drawn (on the CPU: no GPU work for a list's thumbnails) into an image aSize pixels square: seen from above and to
         // one side (orthographic, fitted), lit from above left, two-sided, at twice the size then halved (anti-aliased); transparent
-        // where there is nothing.
-        neogfx::image render(std::vector<triangle> const& aTriangles, std::uint32_t aSize)
+        // where there is nothing. (The image's pixels: RGBA.)
+        std::vector<std::uint8_t> render_pixels(std::vector<triangle> const& aTriangles, std::uint32_t aSize)
         {
-            neogfx::image result{ size{ static_cast<scalar>(aSize), static_cast<scalar>(aSize) }, color{ 0, 0, 0, 0 } };
+            std::vector<std::uint8_t> result(static_cast<std::size_t>(aSize) * aSize * 4u);
             if (aTriangles.empty())
                 return result;
             auto const n = aSize * 2u;
@@ -130,7 +132,7 @@ namespace neogfx::DesignStudio
                             std::min(1.0, base.z * diffuse + specular), 1.0 };
                     }
             }
-            auto* const out = static_cast<std::uint8_t*>(result.pixels());
+            auto* const out = result.data();
             for (std::uint32_t y = 0u; y < aSize; ++y)
                 for (std::uint32_t x = 0u; x < aSize; ++x)
                 {
@@ -147,6 +149,19 @@ namespace neogfx::DesignStudio
                     p[3] = static_cast<std::uint8_t>(std::round(alpha * 255.0));
                 }
             return result;
+        }
+
+        neogfx::image to_image(std::vector<std::uint8_t> const& aPixels, size const& aExtents)
+        {
+            neogfx::image result;
+            result.resize(aExtents);
+            std::memcpy(result.pixels(), aPixels.data(), std::min(aPixels.size(), result.size()));
+            return result;
+        }
+
+        neogfx::image render(std::vector<triangle> const& aTriangles, std::uint32_t aSize)
+        {
+            return to_image(render_pixels(aTriangles, aSize), size{ static_cast<scalar>(aSize), static_cast<scalar>(aSize) });
         }
 
         // a sphere (for a material's thumbnail)
@@ -180,28 +195,6 @@ namespace neogfx::DesignStudio
                     return {};
                 auto const hash = std::hash<std::string_view>{}(std::string_view{ reinterpret_cast<char const*>(data.data()), data.size() });
                 std::string const uri = ":/neogfx/DesignStudio/assets/image/" + std::to_string(hash) + "_" + std::to_string(data.size());
-                service<i_resource_manager>().add_resource(uri, data.data(), data.size());
-                neogfx::image image{ string{ uri } };
-                if (image.error() || image.is_empty())
-                    return {};
-                return image;
-            }
-            catch (...)
-            {
-                return {};
-            }
-        }
-
-        // an image file (decoded; empty if it can't be)
-        std::optional<neogfx::image> file_image(std::filesystem::path const& aFile)
-        {
-            try
-            {
-                std::ifstream input{ aFile, std::ios::binary };
-                std::vector<char> data{ std::istreambuf_iterator<char>{ input }, std::istreambuf_iterator<char>{} };
-                if (data.empty())
-                    return {};
-                std::string const uri = ":/neogfx/DesignStudio/assets/file/" + std::to_string(std::hash<std::string>{}(aFile.string())) + "_" + std::to_string(data.size());
                 service<i_resource_manager>().add_resource(uri, data.data(), data.size());
                 neogfx::image image{ string{ uri } };
                 if (image.error() || image.is_empty())
@@ -249,6 +242,102 @@ namespace neogfx::DesignStudio
                 result.push_back(t);
             }
             return result;
+        }
+
+        // What follows is called on the thumbnails' thread, so uses nothing that isn't its own (e.g. not the resource manager, which
+        // neogfx::image's own decoding does)
+
+        // an image file's thumbnail's pixels: the image, made smaller (its longer side no more than twice aSize)
+        std::vector<std::uint8_t> image_file_pixels(std::string const& aPath, std::uint32_t aSize, size& aExtents)
+        {
+            std::ifstream input{ aPath, std::ios::binary };
+            std::vector<char> const data{ std::istreambuf_iterator<char>{ input }, std::istreambuf_iterator<char>{} };
+            std::vector<std::uint8_t> pixels;
+            if (data.empty() || !decode_image(data.data(), data.size(), pixels, aExtents))
+                return {};
+            auto const w = static_cast<std::size_t>(aExtents.cx), h = static_cast<std::size_t>(aExtents.cy), longest = std::max(w, h);
+            auto const limit = static_cast<std::size_t>(aSize) * 2u;
+            if (longest <= limit)
+                return pixels;
+            auto const w2 = std::max<std::size_t>(1u, w * limit / longest), h2 = std::max<std::size_t>(1u, h * limit / longest);
+            std::vector<std::uint8_t> result(w2 * h2 * 4u);
+            for (std::size_t y = 0u; y < h2; ++y)
+                for (std::size_t x = 0u; x < w2; ++x)
+                {
+                    // (the average of the pixels it covers, weighted by their alpha)
+                    std::uint64_t sum[4] = {}, count = 0u;
+                    for (auto y1 = y * h / h2; y1 < std::max((y + 1u) * h / h2, y * h / h2 + 1u); ++y1)
+                        for (auto x1 = x * w / w2; x1 < std::max((x + 1u) * w / w2, x * w / w2 + 1u); ++x1, ++count)
+                        {
+                            auto const* const p = &pixels[(y1 * w + x1) * 4u];
+                            for (std::size_t c = 0u; c < 3u; ++c)
+                                sum[c] += static_cast<std::uint64_t>(p[c]) * p[3];
+                            sum[3] += p[3];
+                        }
+                    auto* const p = &result[(y * w2 + x) * 4u];
+                    for (std::size_t c = 0u; c < 3u; ++c)
+                        p[c] = static_cast<std::uint8_t>(sum[3] != 0u ? sum[c] / sum[3] : 0u);
+                    p[3] = static_cast<std::uint8_t>(sum[3] / count);
+                }
+            aExtents = size{ static_cast<scalar>(w2), static_cast<scalar>(h2) };
+            return result;
+        }
+
+        // a material file's thumbnail's pixels: its material, on a sphere
+        std::vector<std::uint8_t> material_file_pixels(std::string const& aPath, std::uint32_t aSize)
+        {
+            neogfx::file::gltf const file{ aPath };
+            auto const& model = file.model();
+            vec4 color{ 1.0, 1.0, 1.0, 1.0 };
+            std::optional<neogfx::image> texture;
+            if (model.material_count() > 0u)
+            {
+                auto const& material = model.material(0u).pbr_metallic_roughness();
+                auto const& factor = material.base_color_factor();
+                color = vec4{ std::pow(factor[0], 1.0 / 2.2), std::pow(factor[1], 1.0 / 2.2), std::pow(factor[2], 1.0 / 2.2), 1.0 };
+                if (material.base_color_texture().has_texture())
+                {
+                    auto const index = material.base_color_texture().texture();
+                    std::vector<std::byte> data;
+                    std::vector<std::uint8_t> pixels;
+                    size extents;
+                    if (index < model.texture_count() && model.texture(index).has_source() &&
+                        scene_graph::image_data(model, model.texture(index).source(), data) && !data.empty() &&
+                        decode_image(data.data(), data.size(), pixels, extents))
+                        texture.emplace(to_image(pixels, extents));
+                }
+            }
+            return render_pixels(sphere(color, texture ? &*texture : nullptr), aSize);
+        }
+
+        // a model file's thumbnail's pixels: all its meshes, untextured
+        std::vector<std::uint8_t> model_file_pixels(std::string const& aPath, std::uint32_t aSize)
+        {
+            neogfx::file::gltf const file{ aPath };
+            auto const& model = file.model();
+            std::vector<triangle> triangles;
+            auto const world = scene_graph::world_transformations(model, model.has_default_scene() ? model.default_scene() : 0u);
+            for (scene_graph::index n = 0u; n < model.node_count() && n < world.size(); ++n)
+            {
+                if (!world[n] || !model.node(n).has_mesh())
+                    continue;
+                for (auto t : mesh_triangles(model, model.node(n).mesh(), {}, 50000u))
+                {
+                    for (std::uint32_t c = 0u; c < 3u; ++c)
+                    {
+                        auto const p = *world[n] * vec4{ t.p[c].x, t.p[c].y, t.p[c].z, 1.0 };
+                        auto const q = *world[n] * vec4{ t.n[c].x, t.n[c].y, t.n[c].z, 0.0 };
+                        t.p[c] = vec3{ p.x, p.y, p.z };
+                        t.n[c] = vec3{ q.x, q.y, q.z };
+                    }
+                    triangles.push_back(t);
+                }
+            }
+            if (triangles.empty())
+                for (scene_graph::index m = 0u; m < model.mesh_count(); ++m)
+                    for (auto const& t : mesh_triangles(model, m, {}, 50000u))
+                        triangles.push_back(t);
+            return render_pixels(triangles, aSize);
         }
     }
 
@@ -336,7 +425,7 @@ namespace neogfx::DesignStudio
         iModel.set_column_name(0u, "Asset"_t);
         iPresentationModel.set_item_model(iModel);
         iPresentationModel.set_column_read_only(0u);
-        iPresentationModel.Thumbnail = [this](asset_ref const& aAsset) { return thumbnail(aAsset); };
+        iPresentationModel.Thumbnail = [this](asset_ref const& aAsset, item_presentation_model_index const& aIndex) { return thumbnail(aAsset, aIndex); };
         iList.set_presentation_model(iPresentationModel);
         iList.enable_drag_drop_source();
         iScene.set_on();
@@ -380,6 +469,15 @@ namespace neogfx::DesignStudio
 
     asset_toolbox::~asset_toolbox()
     {
+        if (iThumbnailThread.joinable())
+        {
+            {
+                std::lock_guard<std::mutex> lock{ iThumbnailMutex };
+                iStopMakingThumbnails = true;
+            }
+            iThumbnailWake.notify_all();
+            iThumbnailThread.join(); // (at most the file it is on)
+        }
         dragged_asset() = nullptr;
         scene_assets_changed() = nullptr;
     }
@@ -388,6 +486,7 @@ namespace neogfx::DesignStudio
     void asset_toolbox::refresh()
     {
         auto const previous = current();
+        iWantedThumbnails.clear(); // (their rows' indices are for the old list; those still shown are asked for again when painted)
         iModel.clear();
         auto const kind = this->kind();
         if (iScene.is_on())
@@ -502,8 +601,8 @@ namespace neogfx::DesignStudio
         return {};
     }
 
-    // (thumbnails: made when first shown, kept by what they show)
-    optional_texture asset_toolbox::thumbnail(asset_ref const& aAsset)
+    // (thumbnails: made when first shown (a project's on a thread, shown once made), kept by what they show)
+    optional_texture asset_toolbox::thumbnail(asset_ref const& aAsset, item_presentation_model_index const& aIndex)
     {
         auto const key = thumbnail_key(aAsset);
         if (key.empty())
@@ -511,16 +610,19 @@ namespace neogfx::DesignStudio
         auto existing = iThumbnails.find(key);
         if (existing != iThumbnails.end())
             return existing->second;
+        std::uint32_t const pixels = static_cast<std::uint32_t>(std::ceil(40.0 * dpi_scale_factor()));
+        if (aAsset.inProject)
+        {
+            request_thumbnail(key, aAsset, aIndex, pixels);
+            return {};
+        }
         std::optional<texture> made;
         try
         {
-            std::uint32_t const pixels = static_cast<std::uint32_t>(std::ceil(40.0 * dpi_scale_factor()));
             if (aAsset.kind == asset_kind::Texture)
             {
                 auto const image = [&]() -> std::optional<neogfx::image>
                 {
-                    if (aAsset.inProject)
-                        return asset_thumbnails::file_image(aAsset.path);
                     if (auto const editor = scene_editor::active(); editor && aAsset.index < editor->scene().texture_count() &&
                         editor->scene().texture(aAsset.index).has_source())
                         return asset_thumbnails::scene_image(editor->scene(), editor->scene().texture(aAsset.index).source());
@@ -528,12 +630,6 @@ namespace neogfx::DesignStudio
                 }();
                 if (image)
                     made = texture{ *image };
-            }
-            else if (aAsset.inProject)
-            {
-                neogfx::file::gltf file{ aAsset.path };
-                scene_graph::scene_graph_model const model{ file.model() };
-                made = texture{ render_from(model, aAsset.kind == asset_kind::Material ? 0u : scene_graph::invalid_index, pixels) };
             }
             else if (auto const editor = scene_editor::active())
             {
@@ -550,6 +646,95 @@ namespace neogfx::DesignStudio
         if (!made)
             return {};
         return iThumbnails.emplace(key, *made).first->second;
+    }
+
+    void asset_toolbox::request_thumbnail(std::string const& aKey, asset_ref const& aAsset, item_presentation_model_index const& aIndex, std::uint32_t aPixels)
+    {
+        if (iMakingThumbnail == aKey || iFailedThumbnails.find(aKey) != iFailedThumbnails.end() ||
+            std::any_of(iWantedThumbnails.begin(), iWantedThumbnails.end(), [&](thumbnail_job const& aJob) { return aJob.key == aKey; }))
+            return;
+        iWantedThumbnails.push_back(thumbnail_job{ aKey, aAsset.kind, aAsset.path, aIndex, aPixels, {}, {} });
+        if (!iAwaitingThumbnails)
+        {
+            iAwaitingThumbnails = true;
+            iThumbnailTimer.emplace(*this, [this](widget_timer& aTimer)
+            {
+                update_thumbnails();
+                if (iAwaitingThumbnails)
+                    aTimer.again();
+            }, std::chrono::milliseconds{ 10 });
+        }
+    }
+
+    // (the one made taken from the thumbnails' thread and the next given to it)
+    void asset_toolbox::update_thumbnails()
+    {
+        std::optional<thumbnail_job> made;
+        {
+            std::lock_guard<std::mutex> lock{ iThumbnailMutex };
+            made.swap(iThumbnailMade);
+        }
+        if (made)
+        {
+            iMakingThumbnail.clear();
+            if (made->pixels.empty())
+                iFailedThumbnails.insert(made->key);
+            else
+                iThumbnails.emplace(made->key, texture{ asset_thumbnails::to_image(made->pixels, made->extents) });
+            iList.update();
+        }
+        // (rows no longer visible don't need one: they ask again when they next are)
+        std::erase_if(iWantedThumbnails, [this](thumbnail_job const& aJob) { return !iList.is_valid(aJob.index) || !iList.is_visible(aJob.index, true); });
+        if (iMakingThumbnail.empty() && !iWantedThumbnails.empty())
+        {
+            iMakingThumbnail = iWantedThumbnails.front().key;
+            {
+                std::lock_guard<std::mutex> lock{ iThumbnailMutex };
+                iThumbnailToMake = std::move(iWantedThumbnails.front());
+            }
+            iWantedThumbnails.pop_front();
+            if (!iThumbnailThread.joinable())
+                iThumbnailThread = std::thread{ [this]() { make_thumbnails(); } };
+            iThumbnailWake.notify_one();
+        }
+        iAwaitingThumbnails = !iMakingThumbnail.empty();
+    }
+
+    // (the thumbnails' thread)
+    void asset_toolbox::make_thumbnails()
+    {
+        std::unique_lock<std::mutex> lock{ iThumbnailMutex };
+        for (;;)
+        {
+            iThumbnailWake.wait(lock, [this]() { return iStopMakingThumbnails || iThumbnailToMake; });
+            if (iStopMakingThumbnails)
+                return;
+            auto job = std::move(*iThumbnailToMake);
+            iThumbnailToMake.reset();
+            lock.unlock();
+            try
+            {
+                job.extents = size{ static_cast<scalar>(job.extent), static_cast<scalar>(job.extent) };
+                switch (job.kind)
+                {
+                case asset_kind::Texture:
+                    job.pixels = asset_thumbnails::image_file_pixels(job.path, job.extent, job.extents);
+                    break;
+                case asset_kind::Material:
+                    job.pixels = asset_thumbnails::material_file_pixels(job.path, job.extent);
+                    break;
+                case asset_kind::Mesh:
+                    job.pixels = asset_thumbnails::model_file_pixels(job.path, job.extent);
+                    break;
+                }
+            }
+            catch (...)
+            {
+                job.pixels.clear();
+            }
+            lock.lock();
+            iThumbnailMade = std::move(job);
+        }
     }
 
     std::string asset_toolbox::thumbnail_key(asset_ref const& aAsset) const
@@ -631,37 +816,6 @@ namespace neogfx::DesignStudio
                 texture = texture_of(aScene)(material.pbr_metallic_roughness().base_color_texture().texture());
         }
         return asset_thumbnails::render(asset_thumbnails::sphere(color, texture), aPixels);
-    }
-
-    // (a file's thumbnail: its material (on a sphere), or all its meshes)
-    neogfx::image asset_toolbox::render_from(scene_graph::scene_graph_model const& aModel, scene_graph::index aMaterial, std::uint32_t aPixels)
-    {
-        if (aMaterial != scene_graph::invalid_index)
-            return render_material(aModel, aMaterial, aPixels);
-        std::vector<asset_thumbnails::triangle> triangles;
-        auto const world = scene_graph::world_transformations(aModel, aModel.has_default_scene() ? aModel.default_scene() : 0u);
-        for (scene_graph::index n = 0u; n < aModel.node_count() && n < world.size(); ++n)
-        {
-            if (!world[n] || !aModel.node(n).has_mesh())
-                continue;
-            for (auto t : asset_thumbnails::mesh_triangles(aModel, aModel.node(n).mesh(), texture_of(aModel), 50000u))
-            {
-                for (std::uint32_t c = 0u; c < 3u; ++c)
-                {
-                    auto const p = *world[n] * vec4{ t.p[c].x, t.p[c].y, t.p[c].z, 1.0 };
-                    auto const q = *world[n] * vec4{ t.n[c].x, t.n[c].y, t.n[c].z, 0.0 };
-                    t.p[c] = vec3{ p.x, p.y, p.z };
-                    t.n[c] = vec3{ q.x, q.y, q.z };
-                }
-                t.texture = nullptr; // (the model's images are gone with it)
-                triangles.push_back(t);
-            }
-        }
-        if (triangles.empty())
-            for (scene_graph::index m = 0u; m < aModel.mesh_count(); ++m)
-                for (auto t : asset_thumbnails::mesh_triangles(aModel, m, {}, 50000u))
-                    triangles.push_back(t);
-        return asset_thumbnails::render(triangles, aPixels);
     }
 
     void asset_toolbox::update_buttons()

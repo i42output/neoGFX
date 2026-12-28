@@ -286,7 +286,10 @@ namespace neogfx::game
             return;
         }
         auto& pool = physics_thread_pool();
+        // (the last's, for its capacity: taken, not used where it is, as the work may come here again, on this thread)
+        thread_local std::vector<std::future<void>> spare;
         std::vector<std::future<void>> done;
+        done.swap(spare);
         done.reserve(aCount - 1u);
         for (std::size_t i = 1u; i < aCount; ++i)
         {
@@ -299,6 +302,8 @@ namespace neogfx::game
         aWork(0u);
         for (auto& d : done)
             d.get();
+        done.clear();
+        spare.swap(done);
     }
 
     // (3D) A pair's last penetration (see colliders_penetration), if they're the same colliders and haven't moved against each

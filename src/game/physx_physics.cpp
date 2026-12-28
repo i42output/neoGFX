@@ -68,6 +68,13 @@ namespace neogfx::game
 
         // (contacts made this far apart: PhysX's own, 2 cm, is more than a small thing's size)
         constexpr float ContactDistance = 0.005f;   // metres
+        // (for the GPU, where a step costs much the same however little is in it, so is best long (e.g. 1/60 s): the bodies that aren't
+        // hulls (e.g. a ragdoll's) made contacts further apart, as they go further in a step, and joined ones solved with more
+        // iterations (every one, while any of those is awake))
+        constexpr float GpuContactDistance = 0.06f; // metres
+        constexpr physx::PxU32 GpuJointIterations = 8u;
+        // (and those overlapping parted no faster than this: small ones, squeezed together, would be thrown through the floor)
+        constexpr float GpuPartingSpeed = 1.0f;     // metres a second
         // (a hull's vertices at most: simplified, if need be)
         constexpr physx::PxU16 MostHullVertices = 44u;
 
@@ -106,6 +113,7 @@ namespace neogfx::game
 #endif
         physx::PxScene* scene = nullptr;
         physx::PxMaterial* material = nullptr;
+        bool const forGpu = sUseGpu;    // (asked to simulate on the GPU, whether or not there is one)
         bool gpu = false;
         physics_statistics statistics;
         std::unordered_map<entity_id, std::unique_ptr<body>> bodies;
@@ -136,9 +144,12 @@ namespace neogfx::game
             sceneDesc.cpuDispatcher = dispatcher;
             sceneDesc.filterShader = filter_shader;
             sceneDesc.simulationEventCallback = this;
+            // (keeps joints together over longer steps than PhysX's usual solver)
+            if (forGpu)
+                sceneDesc.solverType = physx::PxSolverType::eTGS;
 #if defined(NEOGFX_PHYSICS_PHYSX_GPU)
             // (on an NVIDIA GPU, if asked to (see use_gpu) and there is one)
-            if (sUseGpu)
+            if (forGpu)
             {
                 physx::PxCudaContextManagerDesc cudaDesc;
                 cudaContextManager = PxCreateCudaContextManager(*sPhysX->foundation, cudaDesc, PxGetProfilerCallback());
@@ -337,6 +348,8 @@ namespace neogfx::game
                 dynamic->setRigidBodyFlag(physx::PxRigidBodyFlag::eKINEMATIC, true);
             dynamic->setLinearDamping(0.0f);
             dynamic->setAngularDamping(0.0f);
+            if (iEngine->forGpu)
+                dynamic->setMaxDepenetrationVelocity(GpuPartingSpeed);
             actor = dynamic;
         }
         // its shape
@@ -414,7 +427,7 @@ namespace neogfx::game
             return;
         }
         shape->setLocalPose(localPose);
-        shape->setContactOffset(ContactDistance);
+        shape->setContactOffset(iEngine->forGpu && aBody.type == engine_body_type::Dynamic && s.type != engine_shape::kind::Convex ? GpuContactDistance : ContactDistance);
         shape->setSimulationFilterData(physx::PxFilterData{ static_cast<physx::PxU32>(aBody.mask), static_cast<physx::PxU32>(aBody.mask >> 32u),
             (aBody.reportContacts ? FilterReportsContacts : 0u) | (aBody.type == engine_body_type::Static ? FilterStatic : 0u), 0u });
         if (aBody.type != engine_body_type::Static)
@@ -505,13 +518,15 @@ namespace neogfx::game
         iEngine->scene->simulate(aTimeStep);
         auto const waiting = std::chrono::steady_clock::now();
         iEngine->scene->fetchResults(true);
-        // (what it did, for whoever asks (see statistics): simulating on the GPU, PhysX's pairs are only those tested on the CPU)
+        // (what it did, for whoever asks (see statistics): PhysX's pairs are those tested on the GPU and the CPU, its pairs with
+        // contacts only those tested on the CPU)
         auto& statistics = iEngine->statistics;
         statistics.waitMs += (std::chrono::duration<scalar, std::milli>{ std::chrono::steady_clock::now() - waiting }.count() - statistics.waitMs) * 0.05;
         physx::PxSimulationStatistics did;
         iEngine->scene->getSimulationStatistics(did);
         statistics.activeBodies = did.nbActiveDynamicBodies;
-        statistics.cpuPairs = did.nbDiscreteContactPairsTotal;
+        statistics.pairs = did.nbDiscreteContactPairsTotal;
+        statistics.cpuPairs = did.nbDiscreteContactPairsWithContacts;
         statistics.gpuContacts = static_cast<std::uint32_t>(did.gpuDynamicsMemoryConfigStatistics.rigidContactCount);
         iEngine->contacts = nullptr;
     }
@@ -577,6 +592,10 @@ namespace neogfx::game
             second->second->actor, joint_frame(aJoint.secondPoint, aJoint.secondAxes));
         if (joint == nullptr)
             return;
+        if (iEngine->forGpu)
+            for (auto* actor : { first->second->actor, second->second->actor })
+                if (auto* dynamic = actor->is<physx::PxRigidDynamic>())
+                    dynamic->setSolverIterationCounts(GpuJointIterations, 1u);
         // (its bodies collide, as any do, unless their masks share a bit)
         joint->setConstraintFlag(physx::PxConstraintFlag::eCOLLISION_ENABLED, true);
         physx::PxReal const greatest = physx::PxPi * 0.99f;

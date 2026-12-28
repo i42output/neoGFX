@@ -428,12 +428,13 @@ namespace neogfx::game
             }
 
             // the points of a body that touch what it's pressed into (a direction: a unit vector), in the world: its capsule's ends, its
-            // box's corners, its hull's points (each rounded: as far along the direction as its radius)
-            inline std::vector<vec3f> extremities(body const& aBody, vec3f const& aDirection)
+            // box's corners, its hull's points (each rounded: as far along the direction as its radius); put in points, in place of what
+            // was there (the caller's, kept from call to call for its capacity)
+            inline void extremities(body const& aBody, vec3f const& aDirection, std::vector<vec3f>& points)
             {
                 auto const origin = aBody.origin();
                 auto const& s = aBody.shape;
-                std::vector<vec3f> points;
+                points.clear();
                 switch (s.type)
                 {
                 case engine_shape::kind::Sphere:
@@ -463,13 +464,13 @@ namespace neogfx::game
                 auto const radius = s.type == engine_shape::kind::Cylinder ? 0.0f : s.radius;
                 for (auto& p : points)
                     p = origin + rotate(aBody.q, p) + aDirection * radius;
-                return points;
             }
 
             // the deepest of them
             inline vec3f deepest(body const& aBody, vec3f const& aDirection)
             {
-                auto const points = extremities(aBody, aDirection);
+                thread_local std::vector<vec3f> points;
+                extremities(aBody, aDirection, points);
                 return *std::max_element(points.begin(), points.end(), [&](vec3f const& a, vec3f const& b) { return a.dot(aDirection) < b.dot(aDirection); });
             }
 
@@ -534,6 +535,7 @@ namespace neogfx::game
                 // (how deep a point is in a plane)
                 auto const depth = [&](plane const& aPlane, vec3f const& aPoint) { return (aPlane.point - aPoint).dot(aPlane.normal); };
                 auto const dt = aH / static_cast<float>(aSubsteps);
+                thread_local std::vector<vec3f> points;     // (see extremities)
                 // (as deep in what they touch as they start: moved out of it first, a move, not a speed (else they'd be flung out);
                 // their joints kept together as they're moved (a few times over), so that a body moved out of something (e.g. made
                 // inside it: a rifle dropped by the body it's dropped in) takes the bodies joined to it with it, rather than leaving
@@ -542,10 +544,13 @@ namespace neogfx::game
                 {
                     bool apart = false;
                     for (auto const& p : aPlanes)
-                        for (std::size_t k = 0u, count = extremities(aBodies[p.body], p.normal).size(); k < count; ++k)
+                    {
+                        extremities(aBodies[p.body], p.normal, points);
+                        for (std::size_t k = 0u, count = points.size(); k < count; ++k)
                         {
                             auto& b = aBodies[p.body];
-                            auto const point = extremities(b, p.normal * -1.0f)[k];
+                            extremities(b, p.normal * -1.0f, points);
+                            auto const point = points[k];
                             auto const d = depth(p, point);
                             if (d > 0.0f)
                             {
@@ -553,6 +558,7 @@ namespace neogfx::game
                                 apart = apart || d > 0.01f;  // (deeper than resting on it: put in it)
                             }
                         }
+                    }
                     if (!apart)
                         break;
                     for (auto const& j : aJoints)
@@ -580,25 +586,29 @@ namespace neogfx::game
                         for (auto const& j : aJoints)
                             solve_point(aBodies[j.first], aBodies[j.second], j.made, dt);
                         for (auto const& p : aPlanes)
-                            for (std::size_t k = 0u, count = extremities(aBodies[p.body], p.normal).size(); k < count; ++k)
                         {
-                            // (each point in it pushed out of it, where it is now (the others having been); out of a soft one no
-                            // faster than SoftDepenetration)
-                            auto& b = aBodies[p.body];
-                            auto const point = extremities(b, p.normal * -1.0f)[k];
-                            auto d = depth(p, point);
-                            if (d <= 0.0f)
-                                continue;
-                            if (p.soft)
-                                d = std::min(d, SoftDepenetration * dt);
-                            move_apart(b, nullptr, point - b.x, vec3f{}, p.normal * d, 0.0f, dt);
-                            // (static friction: where it touches, slipping slowly (less than StaticSlip) this substep, held still)
-                            auto const r = point - b.x;
-                            auto const before = b.x0 + rotate(b.q0, rotate(conjugate(b.q), r));
-                            auto slip = point - before;
-                            slip = slip - p.normal * slip.dot(p.normal);
-                            if (slip.magnitude() < StaticSlip * dt && slip.magnitude() > 1e-9f)
-                                move_apart(b, nullptr, r, vec3f{}, slip * -1.0f, 0.0f, dt);
+                            extremities(aBodies[p.body], p.normal, points);
+                            for (std::size_t k = 0u, count = points.size(); k < count; ++k)
+                            {
+                                // (each point in it pushed out of it, where it is now (the others having been); out of a soft one no
+                                // faster than SoftDepenetration)
+                                auto& b = aBodies[p.body];
+                                extremities(b, p.normal * -1.0f, points);
+                                auto const point = points[k];
+                                auto d = depth(p, point);
+                                if (d <= 0.0f)
+                                    continue;
+                                if (p.soft)
+                                    d = std::min(d, SoftDepenetration * dt);
+                                move_apart(b, nullptr, point - b.x, vec3f{}, p.normal * d, 0.0f, dt);
+                                // (static friction: where it touches, slipping slowly (less than StaticSlip) this substep, held still)
+                                auto const r = point - b.x;
+                                auto const before = b.x0 + rotate(b.q0, rotate(conjugate(b.q), r));
+                                auto slip = point - before;
+                                slip = slip - p.normal * slip.dot(p.normal);
+                                if (slip.magnitude() < StaticSlip * dt && slip.magnitude() > 1e-9f)
+                                    move_apart(b, nullptr, r, vec3f{}, slip * -1.0f, 0.0f, dt);
+                            }
                         }
                     }
                     for (auto& b : aBodies)
@@ -615,7 +625,7 @@ namespace neogfx::game
                         solve_velocities(aBodies[j.first], aBodies[j.second], j.made, dt);
                     for (auto const& p : aPlanes)
                     {
-                        auto const points = extremities(aBodies[p.body], p.normal * -1.0f);
+                        extremities(aBodies[p.body], p.normal * -1.0f, points);
                         bool touched = false;
                         for (auto const& point : points)
                             if (depth(p, point) > -0.002f)
@@ -895,7 +905,8 @@ namespace neogfx::game
                 std::scoped_lock lock{ requestedMutex };
                 toSleep.swap(requested);
             }
-            std::vector<entity_id> fellAsleep;
+            thread_local std::vector<entity_id> fellAsleep;
+            fellAsleep.clear();
             for (auto& rigidBody : aPhysics.iRigidBodies.component_data())
             {
                 auto const entity = aPhysics.iRigidBodies.entity(rigidBody);
@@ -926,24 +937,29 @@ namespace neogfx::game
             // (what those that fell asleep rested on: what they touched this step or the last)
             if (!fellAsleep.empty())
             {
-                std::unordered_map<entity_id, std::vector<entity_id>> partners;
-                for (auto const& entity : fellAsleep)
-                    partners[entity];
+                // (each with each thing it touched, in order, once)
+                thread_local std::vector<std::pair<entity_id, entity_id>> partners;
+                partners.clear();
+                std::sort(fellAsleep.begin(), fellAsleep.end());
+                auto const fell = [&](entity_id aEntity) { return std::binary_search(fellAsleep.begin(), fellAsleep.end(), aEntity); };
                 for (auto const* list : std::array<std::vector<contact> const*, 2u>{ &aContacts, &contactsBefore })
                     for (auto const& c : *list)
                     {
-                        if (auto p = partners.find(c.first); p != partners.end())
-                            p->second.push_back(c.second);
-                        if (auto p = partners.find(c.second); p != partners.end())
-                            p->second.push_back(c.first);
+                        if (fell(c.first))
+                            partners.emplace_back(c.first, c.second);
+                        if (fell(c.second))
+                            partners.emplace_back(c.second, c.first);
                     }
-                for (auto& [entity, others] : partners)
+                std::sort(partners.begin(), partners.end());
+                partners.erase(std::unique(partners.begin(), partners.end()), partners.end());
+                auto next = partners.begin();
+                for (auto const entity : fellAsleep)
                 {
                     auto& list = supports[entity];
                     list.clear();
-                    std::sort(others.begin(), others.end());
-                    others.erase(std::unique(others.begin(), others.end()), others.end());
-                    for (auto const other : others)
+                    for (; next != partners.end() && next->first == entity; ++next)
+                    {
+                        auto const other = next->second;
                         if (aPhysics.iColliders.has_entity_record_no_lock(other))
                         {
                             auto const& collider = aPhysics.iColliders.entity_record_no_lock(other);
@@ -952,6 +968,7 @@ namespace neogfx::game
                                 position = aPhysics.iRigidBodies.entity_record_no_lock(other).position;
                             list.push_back(support{ other, collider.mask, collider.hull.size(), position });
                         }
+                    }
                 }
             }
             contactsBefore = aContacts;
@@ -1141,7 +1158,8 @@ namespace neogfx::game
                 iCollisionDetector.apply();
                 if (iResponse)
                 {
-                    std::vector<contact> contacts;
+                    thread_local std::vector<contact> contacts;     // (its capacity and iContacts' swapped, each step)
+                    contacts.clear();
                     {
                         std::scoped_lock lock2{ iContactsMutex };
                         contacts.swap(iContacts);
@@ -1390,7 +1408,8 @@ namespace neogfx::game
             if (aPoints.size() < 3u)
                 return;
             auto const turn = [](flat const& o, flat const& a, flat const& b) { return (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x); };
-            std::vector<flat> hull(2u * aPoints.size());
+            thread_local std::vector<flat> hull;    // (swapped with aPoints, below: their capacities too)
+            hull.resize(2u * aPoints.size());
             std::size_t k = 0u;
             for (std::size_t i = 0u; i < aPoints.size(); ++i)
             {
@@ -2005,10 +2024,13 @@ namespace neogfx::game
                 std::sort(islands.begin(), islands.end(), [](auto const& l, auto const& r) { return l.second - l.first > r.second - r.first; });
                 thread_local std::vector<std::vector<std::size_t>> partsHere;
                 auto& work = partsHere;
-                work.resize(parts);
+                // (never fewer: those over keep their capacity)
+                if (work.size() < parts)
+                    work.resize(parts);
                 for (auto& w : work)
                     w.clear();
-                std::vector<std::size_t> load(parts, 0u);
+                thread_local std::vector<std::size_t> load;
+                load.assign(parts, 0u);
                 for (std::size_t i = 0u; i < islands.size(); ++i)
                 {
                     auto const least = static_cast<std::size_t>(std::distance(load.begin(), std::min_element(load.begin(), load.end())));
@@ -2124,7 +2146,7 @@ namespace neogfx::game
                 b.set_origin(placement.translation, placement.rotation);
             }
             j.index[aEntity] = j.bodies.size();
-            j.bodies.push_back(b);
+            j.bodies.push_back(std::move(b));
             return j.bodies.size() - 1u;
         };
         for (auto const& joint : joints.component_data())

@@ -145,6 +145,7 @@ namespace neogfx
         neogfx::focus_policy focus_policy() const override;
         void focus_gained(focus_reason aFocusReason) override;
     protected:
+        bool mouse_wheel_scrolled(mouse_wheel aWheel, const point& aPosition, delta aDelta, key_modifier aKeyModifier) override;
         void mouse_button_clicked(mouse_button aButton, const point& aPosition, key_modifier aKeyModifier) override;
         void mouse_button_double_clicked(mouse_button aButton, const point& aPosition, key_modifier aKeyModifier) override;
         void mouse_button_released(mouse_button aButton, const point& aPosition) override;
@@ -231,9 +232,17 @@ namespace neogfx
         ref_ptr<i_item_selection_model> iSelectionModel;
         bool iUpdatingModels;
         optional_item_presentation_model_index iItemToMakeVisible;
+        bool iCurrentVisibleBeforeSort = false;
         bool iHotTracking;
         bool iIgnoreNextMouseMove;
         std::optional<widget_timer> iMouseTracker;
+        struct wheel_scroll
+        {
+            i_scrollbar::value_type unaligned; // where the wheel alone would have scrolled to
+            i_scrollbar::value_type target; // where it is scrolling to instead, so that an item is entirely visible
+            bool down;
+        };
+        std::optional<wheel_scroll> iWheelScroll;
         optional_item_presentation_model_index iEditing;
         std::shared_ptr<i_item_editor> iEditor;
         bool iBeginningEdit;

@@ -46,6 +46,7 @@
 #include <neolib/io/uri.hpp>
 
 #include <neogfx/gfx/image.hpp>
+#include <neogfx/gfx/decode_image.hpp>
 #include <neogfx/app/resource_manager.hpp>
 
 // included last as libjpeg's headers define macros (e.g. LOCAL, GLOBAL, FAR)
@@ -144,7 +145,7 @@ namespace neogfx
         iSampling{ aSampling }
     {
         resize(aSize);
-        for (coordinate y = 0.0; y < aSize.cx; ++y)
+        for (coordinate y = 0.0; y < aSize.cy; ++y)
             for (coordinate x = 0.0; x < aSize.cx; ++x)
                 set_pixel(point{ x, y }, aColor);
     }
@@ -500,37 +501,37 @@ namespace neogfx
         }
     }
 
-    bool image::load_png()
+    namespace
     {
-        png_image image;
-        std::memset(&image, 0, (sizeof image));
-        image.version = PNG_IMAGE_VERSION;
-        if (png_image_begin_read_from_memory(&image, resource().data(), resource().size()) != 0)
+        bool decode_png(void const* aData, std::size_t aSize, std::vector<std::uint8_t>& aPixels, neogfx::size& aExtents, std::string& aError)
         {
-            image.format = PNG_FORMAT_RGBA;
-            iData.resize(PNG_IMAGE_SIZE(image));
-            if (png_image_finish_read(&image, NULL, data(), 0, NULL) != 0)
+            png_image image;
+            std::memset(&image, 0, (sizeof image));
+            image.version = PNG_IMAGE_VERSION;
+            if (png_image_begin_read_from_memory(&image, aData, aSize) != 0)
             {
-                iSize = neogfx::size(image.width, image.height);
-                png_image_free(&image);
-                return true;
+                image.format = PNG_FORMAT_RGBA;
+                aPixels.resize(PNG_IMAGE_SIZE(image));
+                if (png_image_finish_read(&image, NULL, aPixels.data(), 0, NULL) != 0)
+                {
+                    aExtents = neogfx::size(image.width, image.height);
+                    png_image_free(&image);
+                    return true;
+                }
+                else
+                {
+                    png_image_free(&image);
+                    aError = image.message;
+                    return false;
+                }
             }
             else
             {
-                png_image_free(&image);
-                iError = image.message;
+                aError = image.message;
                 return false;
             }
         }
-        else
-        {
-            iError = image.message;
-            return false;
-        }
-    }
 
-    namespace
-    {
         struct jpeg_error_handler
         {
             jpeg_error_mgr base;
@@ -549,55 +550,84 @@ namespace neogfx
         {
             // warnings (e.g. a truncated file) are not written to stderr
         }
+
+        bool decode_jpeg(void const* aData, std::size_t aSize, std::vector<std::uint8_t>& aPixels, neogfx::size& aExtents, std::string& aError)
+        {
+            // libjpeg reports errors by calling error_exit which must not return so it longjmps back here: no automatic
+            // objects with non-trivial destructors may be alive in this function between setjmp and longjmp.
+            jpeg_decompress_struct info = {};
+            jpeg_error_handler error = {};
+            info.err = jpeg_std_error(&error.base);
+            error.base.error_exit = jpeg_error_exit;
+            error.base.output_message = jpeg_output_message;
+            if (setjmp(error.jump) != 0)
+            {
+                jpeg_destroy_decompress(&info);
+                aError = error.message;
+                return false;
+            }
+            jpeg_create_decompress(&info);
+            if (aSize > std::numeric_limits<unsigned long>::max())
+            {
+                jpeg_destroy_decompress(&info);
+                aError = "JPEG image too large";
+                return false;
+            }
+            jpeg_mem_src(&info, static_cast<const unsigned char*>(aData), static_cast<unsigned long>(aSize));
+            jpeg_read_header(&info, TRUE);
+            info.out_color_space = JCS_EXT_RGBA; // libjpeg-turbo extension (grayscale and YCbCr/RGB sources; not CMYK)
+            jpeg_start_decompress(&info);
+            std::size_t const stride = static_cast<std::size_t>(info.output_width) * 4u;
+            JSAMPLE* pixels = nullptr;
+            try
+            {
+                aPixels.resize(stride * info.output_height);
+                pixels = static_cast<JSAMPLE*>(aPixels.data());
+            }
+            catch (...)
+            {
+                jpeg_destroy_decompress(&info);
+                throw;
+            }
+            while (info.output_scanline < info.output_height)
+            {
+                JSAMPROW row = pixels + stride * info.output_scanline;
+                jpeg_read_scanlines(&info, &row, 1);
+            }
+            jpeg_finish_decompress(&info);
+            aExtents = neogfx::size(info.output_width, info.output_height);
+            jpeg_destroy_decompress(&info);
+            return true;
+        }
+    }
+
+    bool decode_image(void const* aData, std::size_t aSize, std::vector<std::uint8_t>& aPixels, neogfx::size& aExtents)
+    {
+        auto const* const magic = static_cast<std::uint8_t const*>(aData);
+        std::string error;
+        if (aSize >= 4u && magic[0] == 0x89 && magic[1] == 'P' && magic[2] == 'N' && magic[3] == 'G')
+            return decode_png(aData, aSize, aPixels, aExtents, error);
+        if (aSize >= 4u && magic[0] == 0xFF && magic[1] == 0xD8 && magic[2] == 0xFF)
+            return decode_jpeg(aData, aSize, aPixels, aExtents, error);
+        return false;
+    }
+
+    bool image::load_png()
+    {
+        std::string error;
+        if (decode_png(resource().data(), resource().size(), iData.as_std_vector(), iSize, error))
+            return true;
+        iError = error;
+        return false;
     }
 
     bool image::load_jpeg()
     {
-        // libjpeg reports errors by calling error_exit which must not return so it longjmps back here: no automatic
-        // objects with non-trivial destructors may be alive in this function between setjmp and longjmp.
-        jpeg_decompress_struct info = {};
-        jpeg_error_handler error = {};
-        info.err = jpeg_std_error(&error.base);
-        error.base.error_exit = jpeg_error_exit;
-        error.base.output_message = jpeg_output_message;
-        if (setjmp(error.jump) != 0)
-        {
-            jpeg_destroy_decompress(&info);
-            iError = error.message;
-            return false;
-        }
-        jpeg_create_decompress(&info);
-        if (resource().size() > std::numeric_limits<unsigned long>::max())
-        {
-            jpeg_destroy_decompress(&info);
-            iError = "JPEG image too large";
-            return false;
-        }
-        jpeg_mem_src(&info, static_cast<const unsigned char*>(resource().data()), static_cast<unsigned long>(resource().size()));
-        jpeg_read_header(&info, TRUE);
-        info.out_color_space = JCS_EXT_RGBA; // libjpeg-turbo extension (grayscale and YCbCr/RGB sources; not CMYK)
-        jpeg_start_decompress(&info);
-        std::size_t const stride = static_cast<std::size_t>(info.output_width) * 4u;
-        JSAMPLE* pixels = nullptr;
-        try
-        {
-            iData.resize(stride * info.output_height);
-            pixels = static_cast<JSAMPLE*>(data());
-        }
-        catch (...)
-        {
-            jpeg_destroy_decompress(&info);
-            throw;
-        }
-        while (info.output_scanline < info.output_height)
-        {
-            JSAMPROW row = pixels + stride * info.output_scanline;
-            jpeg_read_scanlines(&info, &row, 1);
-        }
-        jpeg_finish_decompress(&info);
-        iSize = neogfx::size(info.output_width, info.output_height);
-        jpeg_destroy_decompress(&info);
-        return true;
+        std::string error;
+        if (decode_jpeg(resource().data(), resource().size(), iData.as_std_vector(), iSize, error))
+            return true;
+        iError = error;
+        return false;
     }
 
     bool image::load_svg()

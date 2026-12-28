@@ -58,6 +58,102 @@ namespace neogfx
             dimension height = 0.0;
         };
         thread_local painting_row_height tPaintingRowHeight;
+
+        // where scrolling from aPosition by a page should scroll to: by no more whole items than fit in the view (e.g. three if three 
+        // and a half are visible), so that the first item not entirely visible (in the direction of scrolling) becomes so
+        i_scrollbar::value_type whole_item_page_position(item_view const& aView, i_scrollbar::value_type aPosition, bool aScrollDown)
+        {
+            scoped_units su{ aView, units::Pixels };
+            auto const& model = aView.presentation_model();
+            auto const page = aView.vertical_scrollbar().page();
+            auto const row_at = [&](double aRowPosition) { return model.item_at(std::max(aRowPosition, 0.0), aView).first; };
+            auto const row_top = [&](auto aRow) { return model.item_position(item_presentation_model_index{ aRow, 0u }, aView); };
+            auto const row_bottom = [&](auto aRow) { return row_top(aRow) + model.item_height(item_presentation_model_index{ aRow, 0u }, aView); };
+            double const pixel = 1.0; // (scrollbar positions are whole pixels, items' needn't be)
+            double const epsilon = 0.001;
+            if (aScrollDown)
+            {
+                // (an item taller than the view is scrolled through a page at a time)
+                auto const next = row_top(row_at(aPosition + page + pixel + epsilon));
+                auto const furthest = (next >= aPosition + pixel ? next : aPosition + page);
+                if (furthest >= aView.vertical_scrollbar().maximum_position())
+                    return furthest;
+                auto const position = row_top(row_at(furthest + page + epsilon)) - page;
+                return position >= aPosition + pixel ? position : furthest;
+            }
+            else
+            {
+                auto const next = row_bottom(row_at(aPosition - pixel - epsilon)) - page;
+                auto const furthest = (next <= aPosition - pixel ? next : aPosition - page);
+                if (furthest <= aView.vertical_scrollbar().minimum())
+                    return furthest;
+                auto const row = row_at(furthest);
+                auto const position = (row_top(row) >= furthest - epsilon ? row_top(row) : row_bottom(row));
+                return position <= aPosition - pixel ? position : furthest;
+            }
+        }
+
+        // where a click on an item view's vertical scrollbar that scrolls it from aFrom to aTo should scroll it to instead, so that 
+        // the item scrolled to (at the bottom of the view if scrolling down, at the top if scrolling up) is entirely visible: a 
+        // click on a button scrolls to the next item that isn't; a click beside the thumb scrolls by as many whole items as fit
+        i_scrollbar::value_type whole_item_scroll_position(item_view const& aView, i_scrollbar::value_type aFrom, i_scrollbar::value_type aTo)
+        {
+            if (!aView.has_presentation_model() || aView.presentation_model().rows() == 0)
+                return aTo;
+            scoped_units su{ aView, units::Pixels };
+            auto const& model = aView.presentation_model();
+            auto const& scrollbar = aView.vertical_scrollbar();
+            auto const page = scrollbar.page();
+            auto const row_at = [&](double aPosition) { return model.item_at(aPosition, aView).first; };
+            auto const row_top = [&](auto aRow) { return model.item_position(item_presentation_model_index{ aRow, 0u }, aView); };
+            auto const row_height = [&](auto aRow) { return model.item_height(item_presentation_model_index{ aRow, 0u }, aView); };
+            double const tolerance = 1.0; // (scrollbar positions are whole pixels, items' needn't be)
+            switch (scrollbar.clicked_element())
+            {
+            case scrollbar_element::DownButton:
+                {
+                    auto const row = row_at(aFrom + page + tolerance);
+                    if (row_height(row) <= page)
+                        return row_top(row) + row_height(row) - page;
+                }
+                break;
+            case scrollbar_element::UpButton:
+                {
+                    auto const row = row_at(std::max(aFrom - tolerance, 0.0));
+                    if (row_height(row) <= page)
+                        return row_top(row);
+                }
+                break;
+            case scrollbar_element::PageDownArea:
+                return whole_item_page_position(aView, aFrom, true);
+            case scrollbar_element::PageUpArea:
+                return whole_item_page_position(aView, aFrom, false);
+            default:
+                break;
+            }
+            return aTo; // (e.g. the item is taller than the view)
+        }
+
+        // the first position at or beyond aPosition at which the item at the bottom of the view if scrolling down, at the top if 
+        // scrolling up, is entirely visible
+        i_scrollbar::value_type whole_item_position(item_view const& aView, i_scrollbar::value_type aPosition, bool aScrolledDown)
+        {
+            if (!aView.has_presentation_model() || aView.presentation_model().rows() == 0)
+                return aPosition;
+            scoped_units su{ aView, units::Pixels };
+            auto const& model = aView.presentation_model();
+            auto const page = aView.vertical_scrollbar().page();
+            double const tolerance = 1.001; // (scrollbar positions are whole pixels, items' needn't be)
+            auto const row = model.item_at(aScrolledDown ? std::max(aPosition + page - tolerance, 0.0) : aPosition, aView).first;
+            item_presentation_model_index const index{ row, 0u };
+            auto const top = model.item_position(index, aView);
+            auto const height = model.item_height(index, aView);
+            if (height > page)
+                return aPosition;
+            return aScrolledDown ? std::max(top + height - page, aPosition) : top;
+        }
+
+        thread_local bool tScrollingToWholeItem = false;
     }
 
     item_view::item_view(frame_style aFrameStyle, neogfx::scrollbar_style aScrollbarStyle) :
@@ -597,6 +693,49 @@ namespace neogfx
         }
     }
 
+    bool item_view::mouse_wheel_scrolled(mouse_wheel aWheel, const point& aPosition, delta aDelta, key_modifier aKeyModifier)
+    {
+        bool const swapSenses = service<i_keyboard>().is_key_pressed(ScanCode_LSHIFT) || service<i_keyboard>().is_key_pressed(ScanCode_RSHIFT);
+        auto const verticalSense = swapSenses ? mouse_wheel::Horizontal : mouse_wheel::Vertical;
+        auto& scrollbar = vertical_scrollbar();
+        // (as scrollable_widget scrolls, except that the glide is to where an item is entirely visible)
+        auto const notches = (swapSenses ? aDelta.dx : -aDelta.dy) / 120.0;
+        if ((aWheel & verticalSense) == mouse_wheel::None || !scrollbar.visible() || notches == 0.0 ||
+            !has_presentation_model() || presentation_model().rows() == 0)
+            return base_type::mouse_wheel_scrolled(aWheel, aPosition, aDelta, aKeyModifier);
+        bool const down = (notches > 0.0);
+        auto const minimum = scrollbar.minimum();
+        auto const maximum = std::ceil(scrollbar.maximum_position()); // (scrollbar positions are whole pixels)
+        auto const current = (iWheelScroll && scrollbar.gliding() ? std::clamp(iWheelScroll->target, minimum, maximum) : scrollbar.position());
+        if (current == (down ? maximum : minimum))
+            return base_type::mouse_wheel_scrolled(aWheel, aPosition, aDelta, aKeyModifier); // (nowhere to go)
+        // movements smaller than a notch (e.g. a touchpad's, a high resolution wheel's) add up while gliding, rather than each scrolling
+        // by at least an item (which one does if not gliding: the wheel moving always scrolls)
+        bool const addUp = (std::abs(notches) < 1.0 && iWheelScroll && scrollbar.gliding() && iWheelScroll->target == current && iWheelScroll->down == down);
+        auto const maxSteps = 6.0; // todo: configurable
+        auto const distance = std::min(maxSteps * scrollbar.step(), std::max(scrollbar.page() - scrollbar.step(), scrollbar.step()));
+        auto unaligned = (addUp ? iWheelScroll->unaligned : current);
+        auto target = current;
+        for (auto remaining = std::abs(notches); remaining > 0.0; remaining -= 1.0) // (notches can be coalesced)
+        {
+            auto const least = (addUp ? 0.0 : 3.0); // (enough pixels to reach the next item, whatever the rounding)
+            auto const movement = std::max(distance * std::min(remaining, 1.0), least);
+            unaligned = std::clamp(unaligned + (down ? movement : -movement), minimum, maximum);
+            auto const wholeItem = whole_item_position(*this, std::ceil(unaligned), down);
+            auto const page = whole_item_page_position(*this, target, down); // (no notch scrolls further than a page does)
+            target = std::clamp(std::ceil(down ? std::min(wholeItem, page) : std::max(wholeItem, page)), minimum, maximum);
+            if (remaining > 1.0)
+                unaligned = target;
+        }
+        iWheelScroll = wheel_scroll{ unaligned, target, down };
+        if (target != current)
+            scrollbar.glide(target - current);
+        auto const passOn = static_cast<mouse_wheel>(aWheel & ~verticalSense);
+        if (passOn != mouse_wheel::None)
+            return base_type::mouse_wheel_scrolled(passOn, aPosition, aDelta, aKeyModifier);
+        return true;
+    }
+
     void item_view::mouse_button_clicked(mouse_button aButton, const point& aPosition, key_modifier aKeyModifier)
     {
         base_type::mouse_button_clicked(aButton, aPosition, aKeyModifier);
@@ -1106,9 +1245,12 @@ namespace neogfx
     void item_view::current_index_changed(const optional_item_presentation_model_index& aCurrentIndex, const optional_item_presentation_model_index& aPreviousIndex)
     {
         bool needUpdate = true;
+        // (sorting clears the current index then sets it again: that mustn't undo scrolling the current item out of view)
+        if (aCurrentIndex == std::nullopt && aPreviousIndex != std::nullopt && selection_model().sorting())
+            iCurrentVisibleBeforeSort = is_valid(*aPreviousIndex) && is_visible(*aPreviousIndex);
         if (aCurrentIndex != std::nullopt)
         {
-            if (make_visible(*aCurrentIndex))
+            if ((!selection_model().sorting() || iCurrentVisibleBeforeSort) && make_visible(*aCurrentIndex))
                 needUpdate = false;
             if (!selection_model().sorting() && !selection_model().filtering())
             {
@@ -1231,7 +1373,9 @@ namespace neogfx
             changed = horizontal_scrollbar().set_position(currentScrollPos.x + (cellRect.left() - displayRect.left())) || changed;
         else if (cellRect.right() > displayRect.right() && cellRect.width() <= displayRect.width())
             changed = horizontal_scrollbar().set_position(currentScrollPos.x + (cellRect.right() - displayRect.right())) || changed;
-        if (!is_visible(aItemIndex))
+        // (a cell bigger than the view can only ever be partially visible: don't keep scrolling back to it)
+        bool const tooBig = (cellRect.width() > displayRect.width() || cellRect.height() > displayRect.height());
+        if (!is_visible(aItemIndex, tooBig))
             iItemToMakeVisible = aItemIndex;
         return changed;
     }
@@ -1697,6 +1841,13 @@ namespace neogfx
             if ((aAspect & (style_aspect::Geometry | style_aspect::Font)) != style_aspect::None)
                 if (selection_model().has_current_index())
                     make_visible(selection_model().current_index());
+        });
+        iSink += vertical_scrollbar().Position.changed_from_to([this](i_scrollbar::value_type const& aFrom, i_scrollbar::value_type const& aTo)
+        {
+            if (tScrollingToWholeItem || vertical_scrollbar().clicked_element() == scrollbar_element::None)
+                return;
+            neolib::scoped_flag sf{ tScrollingToWholeItem };
+            vertical_scrollbar().set_position(whole_item_scroll_position(*this, aFrom, aTo));
         });
     }
 

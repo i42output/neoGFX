@@ -227,7 +227,9 @@ namespace neogfx::game
                 return touching();
         }
         // EPA: the polytope's face nearest the origin, expanded until it is the Minkowski difference's surface
-        std::vector<vec3> points{ simplex.begin(), simplex.end() };
+        // (its points, faces and horizon: kept from call to call (each thread's own), for their capacity)
+        thread_local std::vector<vec3> points;
+        points.assign(simplex.begin(), simplex.end());
         auto const centre = (points[0] + points[1] + points[2] + points[3]) / 4.0;
         struct face
         {
@@ -235,7 +237,8 @@ namespace neogfx::game
             vec3 normal;
             scalar distance;
         };
-        std::vector<face> faces;
+        thread_local std::vector<face> faces;
+        faces.clear();
         auto const add_face = [&](std::size_t aA, std::size_t aB, std::size_t aC)
         {
             auto normal = cross3(points[aB] - points[aA], points[aC] - points[aA]);
@@ -269,7 +272,8 @@ namespace neogfx::game
             if (dot3(p, normal) - distance < 1e-9 + 1e-6 * distance)
                 return best;
             // the faces the new point sees go; the edges round them (the horizon) are joined to it
-            std::vector<std::pair<std::size_t, std::size_t>> horizon;
+            thread_local std::vector<std::pair<std::size_t, std::size_t>> horizon;
+            horizon.clear();
             auto const edge = [&](std::size_t aFrom, std::size_t aTo)
             {
                 auto const reverse = std::find(horizon.begin(), horizon.end(), std::make_pair(aTo, aFrom));

@@ -246,12 +246,14 @@ namespace neogfx::game
             aParts = std::max<std::size_t>(std::min(aParts, (entities.size() + 255u) / 256u), 1u);
             thread_local std::vector<std::vector<std::pair<entity_id, entity_id>>> pairsHere;
             auto& pairs = pairsHere;    // (named: the threads see this thread's)
-            pairs.resize(aParts);
+            // (never fewer: those over keep their capacity)
+            if (pairs.size() < aParts)
+                pairs.resize(aParts);
             aParallel(aParts, [&](std::size_t aPart)
             {
                 auto& found = pairs[aPart];
                 found.clear();
-                std::vector<entity_id> hits;
+                thread_local std::vector<entity_id> hits;   // (each thread's own)
                 for (auto index = entities.size() * aPart / aParts; index < entities.size() * (aPart + 1u) / aParts; ++index)
                 {
                     auto const candidate = entities[index];
@@ -275,8 +277,8 @@ namespace neogfx::game
                             found.emplace_back(candidate, hit);
                 }
             });
-            for (auto const& found : pairs)
-                for (auto const& [candidate, hit] : found)
+            for (std::size_t part = 0u; part < aParts; ++part)
+                for (auto const& [candidate, hit] : pairs[part])
                     if (!iInfos.entity_record_no_lock(candidate).destroyed && !iInfos.entity_record_no_lock(hit).destroyed)
                         aCollisionAction(candidate, hit);
         }
