@@ -27,6 +27,44 @@ Python, JavaScript and Lua have objects: `b = neogfx.push_button(layout, "OK")`,
 * **By name**: `neogfx_object_on_call(button, "clicked", "on_clicked")` has the program's function of that name called, with no arguments: `neogfx_event_value`, `neogfx_event_text`, ... say what happened. For linked programs (C, Ada).
 * **In turn**: `object_listen(button, "clicked")`, then `next_event(-1)` waits for the next event of those listened to (any language, neoscript included).
 
+## Classes of your own
+In Python, JavaScript and Lua a program's classes can derive from neoGFX's:
+
+```python
+class counter(neogfx.push_button):
+    def __init__(self, parent):
+        super().__init__(parent, "0")       # makes the push button: with its arguments
+        self.count = 0
+    def on_clicked(self):                   # a method named on_<event> is the event's handler
+        self.count += 1
+        self.text = str(self.count)
+```
+```js
+class counter extends neogfx.push_button {
+    count = 0;
+    constructor(parent) { super(parent, "0"); }
+    on_clicked() { this.text = `${++this.count}`; }
+}
+```
+```lua
+local counter = neogfx.push_button:subclass("counter")
+function counter:init(parent)
+    neogfx.push_button.init(self, parent, "0")
+    self.count = 0
+end
+function counter:on_clicked()
+    self.count = self.count + 1
+    self.text = tostring(self.count)
+end
+```
+
+* An object of a program's class is used as any other: as a parent, as an argument, and by `event_object`.
+* A widget that draws itself derives from `canvas`: it draws and calls `present` when it changes, and in `on_resized` (`widget`, like `object`, `layout`, `button` and `item_view`, is what others are kinds of: there are none of it alone).
+* A handler given to the event as well (`button.clicked(f)`) is also called. A method is a handler if the class has it when the object is made.
+* Python: a base's property can be overridden with a property. Lua: a base's method is called by its class (`counter.on_clicked(self)`); an object of a program's class can be given fields, one of neoGFX's own cannot.
+
+`subclass.py`, `subclass.js` and `subclass.lua` in `testing/neos_test_app` are examples.
+
 ## Threads
 neos runs a program on a thread of its own, and neoGFX has another, the GUI thread: the plugin does what the program asks there and waits for it, so a program that is busy does not stop its windows from being drawn, moved or resized. Drawing on a canvas and placing a scene's nodes are not waited for; an error in one is raised by the next call that is.
 

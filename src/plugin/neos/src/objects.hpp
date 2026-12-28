@@ -107,6 +107,7 @@ namespace neogfx::neos_runtime
         std::shared_ptr<session> owner;
         // (the program's threads: under sMutex)
         std::map<std::string, std::vector<function_ptr>> handlers;
+        std::shared_ptr<void> kept;             ///< (see keep_with)
         std::set<std::string> listened;
         std::set<std::string> connected;
         std::atomic<bool> open = false;                     // (a window that has not been closed: any thread)
@@ -263,11 +264,13 @@ namespace neogfx::neos_runtime
         {
             return [o, &w, id, s, aEvent, aType, aOther]()
             {
-                o->sink += w.mouse_event([id, s, aEvent, aType, aOther](neogfx::mouse_event const& e)
+                o->sink += w.mouse_event([&w, id, s, aEvent, aType, aOther](neogfx::mouse_event const& e)
                 {
                     if (e.type() != aType && e.type() != aOther)
                         return;
-                    std::vector<value> arguments{ e.position().x, e.position().y };
+                    // (the event's position is the window's: the widget's own is given, as its contents are drawn)
+                    auto const position = w.to_client_coordinates(e.position());
+                    std::vector<value> arguments{ position.x, position.y };
                     bool const move = aType == mouse_event_type::Moved;
                     if (!move)
                         arguments.push_back(static_cast<std::int64_t>(e.mouse_button()));

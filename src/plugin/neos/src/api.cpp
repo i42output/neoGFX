@@ -103,6 +103,8 @@ namespace neogfx::neos_runtime
         void paint(canvas_state const& aCanvas, i_widget const& aWidget, i_graphics_context& aGc)
         {
             auto const all = aWidget.client_rect(false);
+            // (what is drawn outside the canvas is not seen)
+            scoped_scissor const clip{ aGc, aWidget.default_clip_rect().intersection(all) };
             aGc.fill_rect(all, aCanvas.background);
             for (auto const& d : aCanvas.shown)
             {
@@ -173,7 +175,10 @@ namespace neogfx::neos_runtime
                 return;
             // (the program's functions are the program's thread's)
             for (auto const& o : aObjects)
+            {
                 o->handlers.clear();
+                o->kept = nullptr;
+            }
             auto const gone = [&aObjects]()
             {
                 for (auto i = aObjects.rbegin(); i != aObjects.rend(); ++i)
@@ -287,6 +292,11 @@ namespace neogfx::neos_runtime
         connect(o, aEvent);
         std::lock_guard<std::mutex> lock{ sMutex };
         o->handlers[aEvent].push_back(std::move(aHandler));
+    }
+
+    void keep_with(int aObject, std::shared_ptr<void> aKept)
+    {
+        find(aObject)->kept = std::move(aKept);
     }
 
     std::string object_class(int aObject)

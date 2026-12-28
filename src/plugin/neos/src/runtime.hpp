@@ -157,6 +157,8 @@ namespace neogfx::neos_runtime
 
     // object_on (not in api.def: only the languages with functions as values have it)
     void on(int aObject, std::string const& aEvent, function_ptr aHandler);
+    // keep something of the program's language's (e.g. its own object for the object) until the object is destroyed
+    void keep_with(int aObject, std::shared_ptr<void> aKept);
 
     // --- the description of the API (for the languages that call by name: see api.cpp)
 

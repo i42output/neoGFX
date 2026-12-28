@@ -11,7 +11,9 @@
 neogfx = {}
 
 local objects = setmetatable({}, { __mode = "v" })
+local kept = {} -- (the objects of the program's classes: kept until they are destroyed)
 local classes = {}
+local class_key = {} -- (where an object has its class: no field of a program's)
 
 local function raw(...)
     local args = table.pack(...)
@@ -23,57 +25,105 @@ local function raw(...)
     return table.unpack(args, 1, args.n)
 end
 
-local function find(class, kind, name)
-    while class do
-        local found = class[kind][name]
-        if found then
-            return found
-        end
-        class = class.base
-    end
+local function handle_of(self)
+    return rawget(self, "handle") or error("a " .. rawget(self, class_key).name .. "'s init has not called its base class's init", 3)
 end
 
 local metatable = {
     __index = function(self, name)
-        local class = rawget(self, "class")
-        local get = find(class, "get", name)
-        if get then
-            return get(self.handle)
+        local class = rawget(self, class_key)
+        while class do
+            local method = rawget(class.methods, name)
+            if method ~= nil then
+                return method
+            end
+            local get = class.get[name]
+            if get then
+                return get(handle_of(self))
+            end
+            class = class.base
         end
-        return find(class, "methods", name)
     end,
     __newindex = function(self, name, value)
-        local set = find(rawget(self, "class"), "set", name)
-        if not set then
-            error("a " .. rawget(self, "class").name .. " has no '" .. tostring(name) .. "' that can be set", 2)
+        local class = rawget(self, class_key)
+        local derived = class.derived
+        while class do
+            local set = class.set[name]
+            if set then
+                return set(handle_of(self), value)
+            end
+            class = class.base
         end
-        set(self.handle, value)
+        if not derived then
+            error("a " .. rawget(self, class_key).name .. " has no '" .. tostring(name) .. "' that can be set", 2)
+        end
+        rawset(self, name, value) -- (a field of a program's class's object)
     end,
-    __eq = function(a, b) return a.handle == b.handle end,
-    __tostring = function(self) return "neogfx." .. rawget(self, "class").name .. " " .. self.handle end
+    __eq = function(a, b) return rawequal(a, b) or a.handle == b.handle end,
+    __tostring = function(self) return "neogfx." .. rawget(self, class_key).name .. " " .. tostring(rawget(self, "handle")) end
 }
 
-local function class(name, base, new)
-    local c = { name = name, base = classes[base], get = {}, set = {}, methods = {} }
-    classes[name] = c
-    if new then
-        neogfx[name] = function(...)
-            local handle = new(raw(...))
-            local self = setmetatable({ handle = handle, class = c }, metatable)
-            objects[handle] = self
+-- a class: what it is called to make an object of it (neogfx.push_button(parent, "OK")), and has its methods
+local function make_class(name, base)
+    local c = { name = name, base = base, get = {}, set = {}, events = {} }
+    c.methods = setmetatable({}, {
+        __index = base and base.methods,
+        __call = function(_, ...)
+            local self = setmetatable({ [class_key] = c }, metatable)
+            self:init(...)
+            handle_of(self)
             return self
+        end,
+        __tostring = function() return "class neogfx." .. name end
+    })
+    -- a class of the program's that extends this one: its methods are defined in it (function counter:shout() ... end); its init, if it 
+    -- has one, calls this one's with the object and this one's arguments (neogfx.push_button.init(self, parent, "OK")); its methods named 
+    -- on_<event>, e.g. on_clicked, are the events' handlers
+    c.methods.subclass = function(_, name)
+        local d = make_class(name or c.name, c)
+        d.derived = true
+        return d.methods
+    end
+    return c
+end
+
+local function class(name, base, new)
+    local c = make_class(name, classes[base])
+    classes[name] = c
+    neogfx[name] = c.methods
+    c.methods.init = function(self, ...)
+        if not new then
+            error("cannot make a '" .. name .. "' (it is what others are kinds of)", 3)
+        elseif rawget(self, "handle") then
+            error("the " .. rawget(self, class_key).name .. " has been made already", 2)
+        end
+        local handle = new(raw(...))
+        rawset(self, "handle", handle)
+        objects[handle] = self
+        local k = rawget(self, class_key)
+        if k.derived then
+            kept[handle] = self
+            while k do
+                for _, event in ipairs(k.events) do
+                    if self["on_" .. event] then
+                        neogfx_on(handle, event, function(...) return self["on_" .. event](self, ...) end)
+                    end
+                end
+                k = k.base
+            end
         end
     end
     return c
 end
 
 local function method(f)
-    return function(self, ...) return f(self.handle, raw(...)) end
+    return function(self, ...) return f(handle_of(self), raw(...)) end
 end
 
-local function event(name)
+local function event(c, name)
+    c.events[#c.events + 1] = name
     return function(self, handler)
-        neogfx_on(self.handle, name, handler)
+        neogfx_on(handle_of(self), name, handler)
         return handler
     end
 end
@@ -82,7 +132,10 @@ local c
 
 c = class("object", "none", nil)
 -- Destroy the object, and those in it.
-c.methods.destroy = method(neogfx_object_destroy) -- ()
+c.methods.destroy = function(self)
+    neogfx_object_destroy(handle_of(self))
+    kept[self.handle] = nil
+end
 -- Whether the object exists.
 c.get.exists = neogfx_object_exists
 -- Queue an event of the object's for next_event.
@@ -96,7 +149,7 @@ c.methods.on_call = method(neogfx_object_on_call) -- (event, function)
 c = class("timer", "object", neogfx_timer_new)
 c.methods.start = method(neogfx_timer_start) -- ()
 c.methods.stop = method(neogfx_timer_stop) -- ()
-c.methods.tick = event("tick") -- handler(seconds)
+c.methods.tick = event(c, "tick") -- handler(seconds)
 
 -- A menu: of a window's menu bar, or in another menu.
 -- neogfx.menu(parent, title)
@@ -113,7 +166,7 @@ c = class("action", "object", neogfx_action_new)
 c.get.enabled = neogfx_action_enabled
 c.set.enabled = neogfx_action_set_enabled
 c.methods.set_enabled = method(neogfx_action_set_enabled) -- (enabled)
-c.methods.triggered = event("triggered") -- handler()
+c.methods.triggered = event(c, "triggered") -- handler()
 
 c = class("layout", "object", nil)
 c.methods.set_spacing = method(neogfx_layout_set_spacing) -- (x, y)
@@ -173,12 +226,12 @@ c.methods.set_foreground_color = method(neogfx_widget_set_foreground_color) -- (
 -- A font: its family, its size (points) and its style ("bold", "italic", "bold italic" or "").
 c.methods.set_font = method(neogfx_widget_set_font) -- (family, size, style)
 c.methods.focus = method(neogfx_widget_focus) -- ()
-c.methods.resized = event("resized") -- handler(width, height)
-c.methods.mouse_down = event("mouse_down") -- handler(x, y, button)
-c.methods.mouse_up = event("mouse_up") -- handler(x, y, button)
-c.methods.mouse_move = event("mouse_move") -- handler(x, y)
-c.methods.key_down = event("key_down") -- handler(scan_code)
-c.methods.key_up = event("key_up") -- handler(scan_code)
+c.methods.resized = event(c, "resized") -- handler(width, height)
+c.methods.mouse_down = event(c, "mouse_down") -- handler(x, y, button)
+c.methods.mouse_up = event(c, "mouse_up") -- handler(x, y, button)
+c.methods.mouse_move = event(c, "mouse_move") -- handler(x, y)
+c.methods.key_down = event(c, "key_down") -- handler(scan_code)
+c.methods.key_up = event(c, "key_up") -- handler(scan_code)
 
 -- neogfx.window(title, width, height)
 c = class("window", "widget", neogfx_window_new)
@@ -187,7 +240,7 @@ c.set.title = neogfx_window_set_title
 c.methods.set_title = method(neogfx_window_set_title) -- (title)
 c.get.is_open = neogfx_window_is_open
 c.methods.close = method(neogfx_window_close) -- ()
-c.methods.closed = event("closed") -- handler()
+c.methods.closed = event(c, "closed") -- handler()
 
 -- A dialog, of the window parent (0: none). buttons: those of its button box, separated by commas ("ok", "cancel", "yes", "no",
 -- "close", "apply").
@@ -222,8 +275,8 @@ c.set.checked = neogfx_button_set_checked
 c.methods.set_checked = method(neogfx_button_set_checked) -- (checked)
 c.set.image = neogfx_button_set_image
 c.methods.set_image = method(neogfx_button_set_image) -- (path)
-c.methods.clicked = event("clicked") -- handler()
-c.methods.toggled = event("toggled") -- handler(checked)
+c.methods.clicked = event(c, "clicked") -- handler()
+c.methods.toggled = event(c, "toggled") -- handler(checked)
 
 -- neogfx.push_button(parent, text)
 c = class("push_button", "button", neogfx_push_button_new)
@@ -247,7 +300,7 @@ c = class("color_widget", "button", neogfx_color_widget_new)
 c.get.color = neogfx_color_widget_color
 c.set.color = neogfx_color_widget_set_color
 c.methods.set_color = method(neogfx_color_widget_set_color) -- (color)
-c.methods.color_changed = event("color_changed") -- handler(color)
+c.methods.color_changed = event(c, "color_changed") -- handler(color)
 
 -- neogfx.slider(parent, minimum, maximum, value)
 c = class("slider", "widget", neogfx_slider_new)
@@ -257,7 +310,7 @@ c.methods.set_value = method(neogfx_slider_set_value) -- (value)
 c.methods.set_range = method(neogfx_slider_set_range) -- (minimum, maximum)
 c.set.step = neogfx_slider_set_step
 c.methods.set_step = method(neogfx_slider_set_step) -- (step)
-c.methods.value_changed = event("value_changed") -- handler(value)
+c.methods.value_changed = event(c, "value_changed") -- handler(value)
 
 -- neogfx.spin_box(parent, minimum, maximum, value)
 c = class("spin_box", "widget", neogfx_spin_box_new)
@@ -267,7 +320,7 @@ c.methods.set_value = method(neogfx_spin_box_set_value) -- (value)
 c.methods.set_range = method(neogfx_spin_box_set_range) -- (minimum, maximum)
 c.set.step = neogfx_spin_box_set_step
 c.methods.set_step = method(neogfx_spin_box_set_step) -- (step)
-c.methods.value_changed = event("value_changed") -- handler(value)
+c.methods.value_changed = event(c, "value_changed") -- handler(value)
 
 -- A slider and a spin box with the same value.
 -- neogfx.slider_box(parent, minimum, maximum, value)
@@ -278,7 +331,7 @@ c.methods.set_value = method(neogfx_slider_box_set_value) -- (value)
 c.methods.set_range = method(neogfx_slider_box_set_range) -- (minimum, maximum)
 c.set.step = neogfx_slider_box_set_step
 c.methods.set_step = method(neogfx_slider_box_set_step) -- (step)
-c.methods.value_changed = event("value_changed") -- handler(value)
+c.methods.value_changed = event(c, "value_changed") -- handler(value)
 
 -- neogfx.progress_bar(parent, minimum, maximum, value)
 c = class("progress_bar", "widget", neogfx_progress_bar_new)
@@ -295,7 +348,7 @@ c.methods.set_text = method(neogfx_text_edit_set_text) -- (text)
 c.get.read_only = neogfx_text_edit_read_only
 c.set.read_only = neogfx_text_edit_set_read_only
 c.methods.set_read_only = method(neogfx_text_edit_set_read_only) -- (read_only)
-c.methods.text_changed = event("text_changed") -- handler(text)
+c.methods.text_changed = event(c, "text_changed") -- handler(text)
 
 -- neogfx.line_edit(parent, text)
 c = class("line_edit", "text_edit", neogfx_line_edit_new)
@@ -306,13 +359,13 @@ c = class("text_field", "widget", neogfx_text_field_new)
 c.get.text = neogfx_text_field_text
 c.set.text = neogfx_text_field_set_text
 c.methods.set_text = method(neogfx_text_field_set_text) -- (text)
-c.methods.text_changed = event("text_changed") -- handler(text)
+c.methods.text_changed = event(c, "text_changed") -- handler(text)
 
 -- A terminal: what is typed in it is its event input; what is output to it can have ANSI escape sequences.
 -- neogfx.terminal(parent)
 c = class("terminal", "widget", neogfx_terminal_new)
 c.methods.output = method(neogfx_terminal_output) -- (text)
-c.methods.input = event("input") -- handler(text)
+c.methods.input = event(c, "input") -- handler(text)
 
 -- neogfx.drop_list(parent)
 c = class("drop_list", "widget", neogfx_drop_list_new)
@@ -323,7 +376,7 @@ c.get.count = neogfx_drop_list_count
 c.get.selected = neogfx_drop_list_selected
 c.set.selected = neogfx_drop_list_set_selected
 c.methods.set_selected = method(neogfx_drop_list_set_selected) -- (selected)
-c.methods.selection_changed = event("selection_changed") -- handler(index)
+c.methods.selection_changed = event(c, "selection_changed") -- handler(index)
 
 c = class("item_view", "widget", nil)
 -- Add an item, at the end: its text, or that of its cells separated by tabs. The result is the item.
@@ -338,8 +391,8 @@ c.set.selected = neogfx_item_view_set_selected
 c.methods.set_selected = method(neogfx_item_view_set_selected) -- (selected)
 -- Whether the cells of a column can be edited.
 c.methods.set_column_editable = method(neogfx_item_view_set_column_editable) -- (column, editable)
-c.methods.selection_changed = event("selection_changed") -- handler(item)
-c.methods.activated = event("activated") -- handler(item, column)
+c.methods.selection_changed = event(c, "selection_changed") -- handler(item)
+c.methods.activated = event(c, "activated") -- handler(item, column)
 
 -- Views of items (-1: no item). A list's or a table's item is its row; a tree's is a number that stays the item's.
 -- neogfx.list_view(parent)
@@ -359,7 +412,7 @@ c.methods.expand = method(neogfx_tree_view_expand) -- (item, expanded)
 -- neogfx.font_widget(parent)
 c = class("font_widget", "widget", neogfx_font_widget_new)
 c.methods.select = method(neogfx_font_widget_select) -- (family, size, style)
-c.methods.font_changed = event("font_changed") -- handler(family, size, style)
+c.methods.font_changed = event(c, "font_changed") -- handler(family, size, style)
 
 -- A gradient editor: the gradient's colours, separated by commas.
 -- neogfx.gradient_widget(parent, colors)
@@ -367,7 +420,7 @@ c = class("gradient_widget", "widget", neogfx_gradient_widget_new)
 c.get.colors = neogfx_gradient_widget_colors
 c.set.colors = neogfx_gradient_widget_set_colors
 c.methods.set_colors = method(neogfx_gradient_widget_set_colors) -- (colors)
-c.methods.gradient_changed = event("gradient_changed") -- handler(colors)
+c.methods.gradient_changed = event(c, "gradient_changed") -- handler(colors)
 
 -- neogfx.group_box(parent, text)
 c = class("group_box", "widget", neogfx_group_box_new)
@@ -434,7 +487,7 @@ c.methods.clear_series = method(neogfx_graph_clear_series) -- (series)
 -- neogfx.web_view(parent, url)
 c = class("web_view", "widget", neogfx_web_view_new)
 c.methods.load = method(neogfx_web_view_load) -- (url)
-c.methods.navigated = event("navigated") -- handler(url)
+c.methods.navigated = event(c, "navigated") -- handler(url)
 
 -- A canvas to draw on. What is drawn is kept: clear starts a new picture, the draw_ and fill_ functions add to it, and present shows it.
 -- neogfx.canvas(parent)

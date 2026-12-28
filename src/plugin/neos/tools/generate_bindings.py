@@ -184,12 +184,21 @@ def javascript():
     out += "    const raw = args => args.map(a => a instanceof object ? a.handle : a);\n"
     out += "    // (a new object's handle, from its class's constructor to those of the classes that it extends)\n"
     out += "    class made { constructor(handle) { this.handle = handle; } }\n"
-    out += "    const make = (args, f) => args[0] instanceof made ? args[0] : new made(f(...raw(args)));\n\n"
+    out += "    const make = (args, f) => args[0] instanceof made ? args[0] : new made(f(...raw(args)));\n"
+    out += "    // (a program's class that extends one of these: its methods named on_<event>, e.g. on_clicked, are the events' handlers)\n"
+    out += "    const connect = self => {\n"
+    out += "        if (classes.has(self.constructor))\n"
+    out += "            return;\n"
+    out += "        for (let c = self.constructor; c !== null; c = Object.getPrototypeOf(c))\n"
+    out += "            for (const event of classes.get(c) ?? [])\n"
+    out += "                if (typeof self[\"on_\" + event] === \"function\")\n"
+    out += "                    neogfx_on(self.handle, event, (...args) => self[\"on_\" + event](...args));\n"
+    out += "    };\n\n"
     for name, base in CLASSES.items():
         extends = "" if base == "none" else f" extends {base}"
         out += f"    class {name}{extends} {{\n"
         if name == "object":
-            out += "        constructor(made) { this.handle = made.handle; objects.set(this.handle, this); }\n"
+            out += "        constructor(made) { this.handle = made.handle; objects.set(this.handle, this); connect(this); }\n"
         methods = own_functions(name)
         setters = {f.method[4:]: f for f in methods if f.method.startswith("set_") and len(f.parameters) == 2}
         properties = {f.method for f in methods if f.is_property}
@@ -215,6 +224,9 @@ def javascript():
             out += f"        // event: handler({given})\n"
             out += f"        {event}(handler) {{ neogfx_on(this.handle, \"{event}\", handler); return handler; }}\n"
         out += "    }\n\n"
+    out += "    // (each class's events)\n    const classes = new Map([\n"
+    out += ",\n".join(f"        [{name}, [{', '.join(chr(34) + e[1] + chr(34) for e in own_events(name))}]]" for name in CLASSES)
+    out += "\n    ]);\n\n"
     out += "    return {\n        " + ", ".join(CLASSES) + ",\n"
     for f in FUNCTIONS:
         if f.owner:
@@ -235,7 +247,9 @@ def lua():
     out += """neogfx = {}
 
 local objects = setmetatable({}, { __mode = "v" })
+local kept = {} -- (the objects of the program's classes: kept until they are destroyed)
 local classes = {}
+local class_key = {} -- (where an object has its class: no field of a program's)
 
 local function raw(...)
     local args = table.pack(...)
@@ -247,57 +261,105 @@ local function raw(...)
     return table.unpack(args, 1, args.n)
 end
 
-local function find(class, kind, name)
-    while class do
-        local found = class[kind][name]
-        if found then
-            return found
-        end
-        class = class.base
-    end
+local function handle_of(self)
+    return rawget(self, "handle") or error("a " .. rawget(self, class_key).name .. "'s init has not called its base class's init", 3)
 end
 
 local metatable = {
     __index = function(self, name)
-        local class = rawget(self, "class")
-        local get = find(class, "get", name)
-        if get then
-            return get(self.handle)
+        local class = rawget(self, class_key)
+        while class do
+            local method = rawget(class.methods, name)
+            if method ~= nil then
+                return method
+            end
+            local get = class.get[name]
+            if get then
+                return get(handle_of(self))
+            end
+            class = class.base
         end
-        return find(class, "methods", name)
     end,
     __newindex = function(self, name, value)
-        local set = find(rawget(self, "class"), "set", name)
-        if not set then
-            error("a " .. rawget(self, "class").name .. " has no '" .. tostring(name) .. "' that can be set", 2)
+        local class = rawget(self, class_key)
+        local derived = class.derived
+        while class do
+            local set = class.set[name]
+            if set then
+                return set(handle_of(self), value)
+            end
+            class = class.base
         end
-        set(self.handle, value)
+        if not derived then
+            error("a " .. rawget(self, class_key).name .. " has no '" .. tostring(name) .. "' that can be set", 2)
+        end
+        rawset(self, name, value) -- (a field of a program's class's object)
     end,
-    __eq = function(a, b) return a.handle == b.handle end,
-    __tostring = function(self) return "neogfx." .. rawget(self, "class").name .. " " .. self.handle end
+    __eq = function(a, b) return rawequal(a, b) or a.handle == b.handle end,
+    __tostring = function(self) return "neogfx." .. rawget(self, class_key).name .. " " .. tostring(rawget(self, "handle")) end
 }
 
-local function class(name, base, new)
-    local c = { name = name, base = classes[base], get = {}, set = {}, methods = {} }
-    classes[name] = c
-    if new then
-        neogfx[name] = function(...)
-            local handle = new(raw(...))
-            local self = setmetatable({ handle = handle, class = c }, metatable)
-            objects[handle] = self
+-- a class: what it is called to make an object of it (neogfx.push_button(parent, "OK")), and has its methods
+local function make_class(name, base)
+    local c = { name = name, base = base, get = {}, set = {}, events = {} }
+    c.methods = setmetatable({}, {
+        __index = base and base.methods,
+        __call = function(_, ...)
+            local self = setmetatable({ [class_key] = c }, metatable)
+            self:init(...)
+            handle_of(self)
             return self
+        end,
+        __tostring = function() return "class neogfx." .. name end
+    })
+    -- a class of the program's that extends this one: its methods are defined in it (function counter:shout() ... end); its init, if it 
+    -- has one, calls this one's with the object and this one's arguments (neogfx.push_button.init(self, parent, "OK")); its methods named 
+    -- on_<event>, e.g. on_clicked, are the events' handlers
+    c.methods.subclass = function(_, name)
+        local d = make_class(name or c.name, c)
+        d.derived = true
+        return d.methods
+    end
+    return c
+end
+
+local function class(name, base, new)
+    local c = make_class(name, classes[base])
+    classes[name] = c
+    neogfx[name] = c.methods
+    c.methods.init = function(self, ...)
+        if not new then
+            error("cannot make a '" .. name .. "' (it is what others are kinds of)", 3)
+        elseif rawget(self, "handle") then
+            error("the " .. rawget(self, class_key).name .. " has been made already", 2)
+        end
+        local handle = new(raw(...))
+        rawset(self, "handle", handle)
+        objects[handle] = self
+        local k = rawget(self, class_key)
+        if k.derived then
+            kept[handle] = self
+            while k do
+                for _, event in ipairs(k.events) do
+                    if self["on_" .. event] then
+                        neogfx_on(handle, event, function(...) return self["on_" .. event](self, ...) end)
+                    end
+                end
+                k = k.base
+            end
         end
     end
     return c
 end
 
 local function method(f)
-    return function(self, ...) return f(self.handle, raw(...)) end
+    return function(self, ...) return f(handle_of(self), raw(...)) end
 end
 
-local function event(name)
+local function event(c, name)
+    c.events[#c.events + 1] = name
     return function(self, handler)
-        neogfx_on(self.handle, name, handler)
+        neogfx_on(handle_of(self), name, handler)
         return handler
     end
 end
@@ -318,12 +380,14 @@ local c
             out += comments(f, "--")
             if f.is_property:
                 out += f"c.get.{f.method} = neogfx_{f.name}\n"
+            elif f.name == "object_destroy":
+                out += "c.methods.destroy = function(self)\n    neogfx_object_destroy(handle_of(self))\n    kept[self.handle] = nil\nend\n"
             else:
                 if f.method.startswith("set_") and len(f.parameters) == 2:
                     out += f"c.set.{f.method[4:]} = neogfx_{f.name}\n"
                 out += f"c.methods.{f.method} = method(neogfx_{f.name}) -- ({', '.join(p.name for p in f.parameters[1:])})\n"
         for _, e, parameters in own_events(name):
-            out += f"c.methods.{e} = event(\"{e}\") -- handler({', '.join(p.name for p in parameters)})\n"
+            out += f"c.methods.{e} = event(c, \"{e}\") -- handler({', '.join(p.name for p in parameters)})\n"
         out += "\n"
     for f in FUNCTIONS:
         if f.owner:
@@ -387,7 +451,8 @@ def python():
                 out += f"    def {f.method}({signature(f, 1)}) -> {types[f.result]}: ...\n"
         for owner, event, parameters in own_events(name):
             empty = False
-            out += f"    # event: handler({', '.join(p.name for p in parameters)})\n"
+            given = ", ".join(p.name for p in parameters)
+            out += f"    # event: handler({given}) (or a subclass's method: on_{event}({', '.join(['self'] + [p.name for p in parameters])}))\n"
             out += f"    def {event}(self, handler: _{owner}_{event}) -> _{owner}_{event}: ...\n"
         if empty:
             out += "    ...\n"

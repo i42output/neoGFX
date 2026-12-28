@@ -14,9 +14,18 @@ var neogfx = (() => {
     // (a new object's handle, from its class's constructor to those of the classes that it extends)
     class made { constructor(handle) { this.handle = handle; } }
     const make = (args, f) => args[0] instanceof made ? args[0] : new made(f(...raw(args)));
+    // (a program's class that extends one of these: its methods named on_<event>, e.g. on_clicked, are the events' handlers)
+    const connect = self => {
+        if (classes.has(self.constructor))
+            return;
+        for (let c = self.constructor; c !== null; c = Object.getPrototypeOf(c))
+            for (const event of classes.get(c) ?? [])
+                if (typeof self["on_" + event] === "function")
+                    neogfx_on(self.handle, event, (...args) => self["on_" + event](...args));
+    };
 
     class object {
-        constructor(made) { this.handle = made.handle; objects.set(this.handle, this); }
+        constructor(made) { this.handle = made.handle; objects.set(this.handle, this); connect(this); }
         // Destroy the object, and those in it.
         destroy(...args /*  */) { neogfx_object_destroy(this.handle, ...raw(args)); objects.delete(this.handle); }
         // Whether the object exists.
@@ -486,6 +495,64 @@ var neogfx = (() => {
         set lighting(value) { neogfx_scene_set_lighting(this.handle, value); }
         set_lighting(...args /* lighting */) { neogfx_scene_set_lighting(this.handle, ...raw(args)); }
     }
+
+    // (each class's events)
+    const classes = new Map([
+        [object, []],
+        [timer, ["tick"]],
+        [menu, []],
+        [context_menu, []],
+        [action, ["triggered"]],
+        [layout, []],
+        [vertical_layout, []],
+        [horizontal_layout, []],
+        [grid_layout, []],
+        [flow_layout, []],
+        [stack_layout, []],
+        [border_layout, []],
+        [border_area, []],
+        [widget, ["resized", "mouse_down", "mouse_up", "mouse_move", "key_down", "key_up"]],
+        [window, ["closed"]],
+        [dialog, []],
+        [label, []],
+        [text_widget, []],
+        [button, ["clicked", "toggled"]],
+        [push_button, []],
+        [flashing_button, []],
+        [check_box, []],
+        [radio_button, []],
+        [color_widget, ["color_changed"]],
+        [slider, ["value_changed"]],
+        [spin_box, ["value_changed"]],
+        [slider_box, ["value_changed"]],
+        [progress_bar, []],
+        [text_edit, ["text_changed"]],
+        [line_edit, []],
+        [text_field, ["text_changed"]],
+        [terminal, ["input"]],
+        [drop_list, ["selection_changed"]],
+        [item_view, ["selection_changed", "activated"]],
+        [list_view, []],
+        [table_view, []],
+        [tree_view, []],
+        [font_widget, ["font_changed"]],
+        [gradient_widget, ["gradient_changed"]],
+        [group_box, []],
+        [frame, []],
+        [scroll_area, []],
+        [splitter, []],
+        [dock, []],
+        [dockable, []],
+        [toolbar, []],
+        [status_bar, []],
+        [tab_container, []],
+        [tab_page, []],
+        [image, []],
+        [graph, []],
+        [web_view, ["navigated"]],
+        [canvas, []],
+        [scene, []]
+    ]);
 
     return {
         object, timer, menu, context_menu, action, layout, vertical_layout, horizontal_layout, grid_layout, flow_layout, stack_layout, border_layout, border_area, widget, window, dialog, label, text_widget, button, push_button, flashing_button, check_box, radio_button, color_widget, slider, spin_box, slider_box, progress_bar, text_edit, line_edit, text_field, terminal, drop_list, item_view, list_view, table_view, tree_view, font_widget, gradient_widget, group_box, frame, scroll_area, splitter, dock, dockable, toolbar, status_bar, tab_container, tab_page, image, graph, web_view, canvas, scene,
