@@ -17,6 +17,7 @@ set(CMAKE_INSTALL_CMAKEDIR "${CMAKE_INSTALL_LIBDIR}/cmake/${PROJECT_NAME}")
 # options
 option(NEOGFX_BUILD_DESIGN_STUDIO "Build neoGFX Design Studio and its default element library (requires libssh)" ON)
 option(NEOGFX_BUILD_NEOS_ELEMENT_LIBRARY "Build Design Studio's neos element library (requires neos)" OFF)
+option(NEOGFX_BUILD_NEOS_PLUGIN "Build the neoGFX neos runtime plugin, neos.runtime.neogfx: neoGFX for the programs that neos runs (requires neos)" OFF)
 option(NEOGFX_BUILD_WEB_VIEW_PLUGIN "Build the web_view plugin and neogfx_cef (requires CEF)" OFF)
 option(NEOGFX_BUILD_TESTS "Build the neoGFX GUI test app" ON)
 option(NEOGFX_BUILD_EXAMPLES "Build the example apps (video_poker, chess, mod_tracker)" OFF)
@@ -62,6 +63,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 
 # helpers
 include(cmake/neogfxTools.cmake)
+include(cmake/neogfxNeos.cmake)
 
 # plugin (module) libraries: <name><suffix>, no "lib" prefix or debug postfix, installed with the programs
 function(neogfx_add_plugin TARGET OUTPUT_NAME SUFFIX)
@@ -569,8 +571,14 @@ endif()
 if(NEOGFX_BUILD_WEB_VIEW_PLUGIN)
     add_subdirectory(src/plugin/web_view)
 endif()
+if(NEOGFX_BUILD_NEOS_PLUGIN)
+    add_subdirectory(src/plugin/neos)
+endif()
 if(NEOGFX_BUILD_TESTS)
     add_subdirectory(testing/gui_test_app)
+    if(NEOGFX_BUILD_NEOS_PLUGIN)
+        add_subdirectory(testing/neos_test_app)
+    endif()
 endif()
 if(NEOGFX_BUILD_EXAMPLES)
     add_subdirectory(examples)
@@ -592,5 +600,6 @@ install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/neogfxConfigVersion.cmake"
     cmake/neogfxDependencies.cmake
     cmake/neogfxTools.cmake
+    cmake/neogfxNeos.cmake
     DESTINATION "${CMAKE_INSTALL_CMAKEDIR}")
 install(FILES LICENSE LICENSES DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/licenses/${PROJECT_NAME}")

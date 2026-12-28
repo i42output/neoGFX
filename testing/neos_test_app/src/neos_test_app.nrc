@@ -1,0 +1,10 @@
+{
+    namespace: neos_test_app
+
+    resource: {
+        files: [
+            resources/script.py
+            resources/script.neo
+        ]
+    }
+}

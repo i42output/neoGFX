@@ -32,6 +32,7 @@ namespace neogfx
     {
     public:
         resource_manager();
+        ~resource_manager();
         static resource_manager& instance();
     public:
         void merge(i_resource_manager& aResourceManager) override;

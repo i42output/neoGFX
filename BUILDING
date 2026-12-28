@@ -28,6 +28,7 @@ Options (default):
 
 * NEOGFX_BUILD_DESIGN_STUDIO (ON): neoGFX Design Studio and its default element library
 * NEOGFX_BUILD_NEOS_ELEMENT_LIBRARY (OFF): Design Studio's neos element library (needs neos: CMake package, or headers and library)
+* NEOGFX_BUILD_NEOS_PLUGIN (OFF): the neoGFX neos runtime plugin (neos.runtime.neogfx: neoGFX for the programs that neos runs, see src/plugin/neos/bindings/README.md) and, with NEOGFX_BUILD_TESTS, its test programs (needs neos, as above; install neos to the same prefix)
 * NEOGFX_BUILD_WEB_VIEW_PLUGIN (OFF): the web_view plugin and neogfx_cef (needs CEF)
 * NEOGFX_BUILD_TESTS (ON): the GUI test app
 * NEOGFX_BUILD_EXAMPLES (OFF): the example apps (video_poker, chess, mod_tracker)

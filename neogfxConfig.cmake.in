@@ -23,4 +23,7 @@ include("${CMAKE_CURRENT_LIST_DIR}/neogfxTargets.cmake")
 # neogfx_add_resources() (nrc) and neogfx_add_source_strings() (src2string)
 include("${CMAKE_CURRENT_LIST_DIR}/neogfxTools.cmake")
 
+# neogfx_find_neos() and neogfx_neos_host() (apps that run neos programs)
+include("${CMAKE_CURRENT_LIST_DIR}/neogfxNeos.cmake")
+
 check_required_components(neogfx)

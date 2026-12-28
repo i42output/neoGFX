@@ -1,0 +1,11 @@
+# neoGFX neos test programs: a neoGFX app that runs scripts embedded in it (neos_test_app), and programs that neos
+# runs, in each language (cube.*: cube.py is the fullest; widgets.py has every widget)
+add_executable(neos_test_app src/main.cpp)
+neogfx_gui_executable(neos_test_app)
+neogfx_add_resources(neos_test_app src/neos_test_app.nrc)
+target_link_libraries(neos_test_app PRIVATE neogfx::neogfx)
+neogfx_neos_host(neos_test_app)
+# (the plugin is loaded when a script first uses it, from where neos is installed)
+add_dependencies(neos_test_app neos_runtime_neogfx)
+install(TARGETS neos_test_app RUNTIME DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/${PROJECT_NAME}/test")
+install(FILES cube.adb cube.c cube.js cube.lua cube.neo cube.py widgets.py DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/${PROJECT_NAME}/test")

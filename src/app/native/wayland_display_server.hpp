@@ -38,6 +38,7 @@ struct wl_pointer;
 struct wl_keyboard;
 struct wl_output;
 struct wl_surface;
+struct wl_buffer;
 struct wl_data_device_manager;
 struct wl_data_device;
 struct wl_data_offer;

@@ -1,0 +1,290 @@
+// neogfx.neo
+//
+// neogfx C++ App/Game Engine
+// Copyright (c) 2026 Leigh Johnston.  All Rights Reserved.
+//
+// Made by tools/generate_bindings.py from src/api.def: do not edit.
+//
+// neoscript package: neogfx (the neoGFX neos runtime plugin, neos.runtime.neogfx)
+
+namespace neogfx
+{
+    // The plugin's version.
+    import fn version() -> string;
+    // Start neoGFX: the app's name and its command line options, separated by spaces (e.g. "--gl", "--software"). Optional: neoGFX starts
+    // when it is first used. In a neoGFX app that runs the program the app is the one there is, and this does nothing.
+    import proc init(name : in string; options : in string);
+    // Whether a neoGFX app is running the program (its windows are then the app's).
+    import fn hosted() -> bool;
+    // Run until the program's windows have all been closed, or quit is called, calling the events' handlers. The result is quit's code.
+    import fn exec() -> i32;
+    // End exec.
+    import proc quit(code : in i32);
+    // Call the handlers of the events that have happened, first waiting (up to timeout milliseconds) for one if there is none. False when
+    // exec would end.
+    import fn process_events(timeout : i32) -> bool;
+    // Take the next event of those listened to (see object_listen), waiting (up to timeout milliseconds; -1: until there is one, or exec
+    // would end) if there is none. True if there was one: event_object, event_name, ... describe it.
+    import fn next_event(timeout : i32) -> bool;
+    // Whether the program has windows open and quit has not been called (what ends exec).
+    import fn running() -> bool;
+    // The event being handled: the object whose it is.
+    import fn event_object() -> i32;
+    // The event being handled: its name (e.g. "clicked").
+    import fn event_name() -> string;
+    // The event being handled: its number (its first parameter that is a number or a bool; 0 if none).
+    import fn event_value() -> f64;
+    // The event being handled: its text (its first parameter that is a string; "" if none).
+    import fn event_text() -> string;
+    // The event being handled: its first parameter (e.g. a mouse event's x).
+    import fn event_x() -> f64;
+    // The event being handled: its second parameter (e.g. a mouse event's y).
+    import fn event_y() -> f64;
+    // The event being handled: its third parameter (e.g. a mouse event's button: 1 left, 2 right, 4 middle).
+    import fn event_z() -> f64;
+    // The seconds since the plugin was loaded.
+    import fn time() -> f64;
+    // Show a message and wait for it to be dismissed.
+    import proc message_box(title : in string; text : in string);
+    // Ask a yes or no question: true if yes.
+    import fn question(title : string; text : string) -> bool;
+    // Ask for a file to open: its path ("" if cancelled).
+    import fn open_file(title : string) -> string;
+    // Ask for a file to save to: its path ("" if cancelled).
+    import fn save_file(title : string) -> string;
+    // Ask for a folder: its path ("" if cancelled).
+    import fn choose_folder(title : string) -> string;
+    // Ask for a colour, starting with color: "#RRGGBB" ("" if cancelled).
+    import fn choose_color(color : string) -> string;
+    // Ask for a font: its family, size and style, separated by commas ("" if cancelled).
+    import fn choose_font() -> string;
+    // Destroy the object, and those in it.
+    import proc object_destroy(self : in i32);
+    // Whether the object exists.
+    import fn object_exists(self : i32) -> bool;
+    // Queue an event of the object's for next_event.
+    import proc object_listen(self : in i32; event : in string);
+    // Call a function of the program's by its name (with no arguments: see event_value, ...) when an event of the object's happens. The
+    // program must be a linked one (see bindings/README.md).
+    import proc object_on_call(self : in i32; event : in string; function : in string);
+    // A timer that ticks (its event: tick) every interval milliseconds.
+    import fn timer_new(interval : i32) -> i32;
+    import proc timer_start(self : in i32);
+    import proc timer_stop(self : in i32);
+    // A menu: of a window's menu bar, or in another menu.
+    import fn menu_new(parent : i32; title : string) -> i32;
+    import proc menu_add_separator(self : in i32);
+    // A menu that is shown when the widget is clicked with the right mouse button.
+    import fn context_menu_new(widget : i32) -> i32;
+    // Something to do (its event: triggered): an item of a menu, or a button of a toolbar.
+    import fn action_new(parent : i32; text : string; image : string) -> i32;
+    import fn action_enabled(self : i32) -> bool;
+    import proc action_set_enabled(self : in i32; enabled : in bool);
+    import proc layout_set_spacing(self : in i32; x : in f64; y : in f64);
+    // The space around the layout's contents.
+    import proc layout_set_padding(self : in i32; left : in f64; top : in f64; right : in f64; bottom : in f64);
+    // Add a space that takes up what is left over.
+    import proc layout_add_spacer(self : in i32);
+    // Layouts: in a window, a group box, a tab page, another widget or another layout.
+    import fn vertical_layout_new(parent : i32) -> i32;
+    import fn horizontal_layout_new(parent : i32) -> i32;
+    // Its cells are filled along each row in turn.
+    import fn grid_layout_new(parent : i32; rows : i32; columns : i32) -> i32;
+    import fn flow_layout_new(parent : i32) -> i32;
+    // Each of its contents fills it: those that are visible are drawn over each other.
+    import fn stack_layout_new(parent : i32) -> i32;
+    // A layout with an area on each side and one in the centre.
+    import fn border_layout_new(parent : i32) -> i32;
+    // An area of a border layout: "top", "left", "center", "right" or "bottom".
+    import fn border_area_new(border_layout : i32; position : string) -> i32;
+    import fn widget_visible(self : i32) -> bool;
+    import proc widget_set_visible(self : in i32; visible : in bool);
+    import fn widget_enabled(self : i32) -> bool;
+    import proc widget_set_enabled(self : in i32; enabled : in bool);
+    import fn widget_width(self : i32) -> f64;
+    import fn widget_height(self : i32) -> f64;
+    import fn widget_opacity(self : i32) -> f64;
+    import proc widget_set_opacity(self : in i32; opacity : in f64);
+    import proc widget_set_minimum_size(self : in i32; width : in f64; height : in f64);
+    import proc widget_set_maximum_size(self : in i32; width : in f64; height : in f64);
+    import proc widget_set_fixed_size(self : in i32; width : in f64; height : in f64);
+    // How much of the space left over the widget takes, relative to those beside it.
+    import proc widget_set_weight(self : in i32; horizontal : in f64; vertical : in f64);
+    // Colours are "#RRGGBB", "#RRGGBBAA" or names (e.g. "Orange").
+    import proc widget_set_background_color(self : in i32; color : in string);
+    import proc widget_set_foreground_color(self : in i32; color : in string);
+    // A font: its family, its size (points) and its style ("bold", "italic", "bold italic" or "").
+    import proc widget_set_font(self : in i32; family : in string; size : in f64; style : in string);
+    import proc widget_focus(self : in i32);
+    import fn window_new(title : string; width : f64; height : f64) -> i32;
+    import fn window_title(self : i32) -> string;
+    import proc window_set_title(self : in i32; title : in string);
+    import fn window_is_open(self : i32) -> bool;
+    import proc window_close(self : in i32);
+    // A dialog, of the window parent (0: none). buttons: those of its button box, separated by commas ("ok", "cancel", "yes", "no",
+    // "close", "apply").
+    import fn dialog_new(parent : i32; title : string; width : f64; height : f64; buttons : string) -> i32;
+    // Show the dialog and wait for it, calling the events' handlers: true if it was accepted (e.g. with its OK button).
+    import fn dialog_run(self : i32) -> bool;
+    import proc dialog_accept(self : in i32);
+    import proc dialog_reject(self : in i32);
+    import fn label_new(parent : i32; text : string) -> i32;
+    import fn label_text(self : i32) -> string;
+    import proc label_set_text(self : in i32; text : in string);
+    import proc label_set_image(self : in i32; path : in string);
+    // Text alone (a label is text and a picture).
+    import fn text_widget_new(parent : i32; text : string) -> i32;
+    import fn text_widget_text(self : i32) -> string;
+    import proc text_widget_set_text(self : in i32; text : in string);
+    import fn push_button_new(parent : i32; text : string) -> i32;
+    import fn check_box_new(parent : i32; text : string; checked : bool) -> i32;
+    import fn radio_button_new(parent : i32; text : string; checked : bool) -> i32;
+    import fn button_text(self : i32) -> string;
+    import proc button_set_text(self : in i32; text : in string);
+    import fn button_checked(self : i32) -> bool;
+    import proc button_set_checked(self : in i32; checked : in bool);
+    import proc button_set_image(self : in i32; path : in string);
+    // A button that can flash.
+    import fn flashing_button_new(parent : i32; text : string) -> i32;
+    import fn flashing_button_blinking(self : i32) -> bool;
+    import proc flashing_button_set_blinking(self : in i32; blinking : in bool);
+    // A button that shows a colour, and asks for another when it is clicked.
+    import fn color_widget_new(parent : i32; color : string) -> i32;
+    import fn color_widget_color(self : i32) -> string;
+    import proc color_widget_set_color(self : in i32; color : in string);
+    import fn slider_new(parent : i32; minimum : f64; maximum : f64; value : f64) -> i32;
+    import fn slider_value(self : i32) -> f64;
+    import proc slider_set_value(self : in i32; value : in f64);
+    import proc slider_set_range(self : in i32; minimum : in f64; maximum : in f64);
+    import proc slider_set_step(self : in i32; step : in f64);
+    import fn spin_box_new(parent : i32; minimum : f64; maximum : f64; value : f64) -> i32;
+    import fn spin_box_value(self : i32) -> f64;
+    import proc spin_box_set_value(self : in i32; value : in f64);
+    import proc spin_box_set_range(self : in i32; minimum : in f64; maximum : in f64);
+    import proc spin_box_set_step(self : in i32; step : in f64);
+    // A slider and a spin box with the same value.
+    import fn slider_box_new(parent : i32; minimum : f64; maximum : f64; value : f64) -> i32;
+    import fn slider_box_value(self : i32) -> f64;
+    import proc slider_box_set_value(self : in i32; value : in f64);
+    import proc slider_box_set_range(self : in i32; minimum : in f64; maximum : in f64);
+    import proc slider_box_set_step(self : in i32; step : in f64);
+    import fn progress_bar_new(parent : i32; minimum : f64; maximum : f64; value : f64) -> i32;
+    import fn progress_bar_value(self : i32) -> f64;
+    import proc progress_bar_set_value(self : in i32; value : in f64);
+    import proc progress_bar_set_range(self : in i32; minimum : in f64; maximum : in f64);
+    import fn text_edit_new(parent : i32; text : string) -> i32;
+    import fn line_edit_new(parent : i32; text : string) -> i32;
+    import fn text_edit_text(self : i32) -> string;
+    import proc text_edit_set_text(self : in i32; text : in string);
+    import fn text_edit_read_only(self : i32) -> bool;
+    import proc text_edit_set_read_only(self : in i32; read_only : in bool);
+    // A line edit with a label and a hint.
+    import fn text_field_new(parent : i32; label : string; hint : string) -> i32;
+    import fn text_field_text(self : i32) -> string;
+    import proc text_field_set_text(self : in i32; text : in string);
+    // A terminal: what is typed in it is its event input; what is output to it can have ANSI escape sequences.
+    import fn terminal_new(parent : i32) -> i32;
+    import proc terminal_output(self : in i32; text : in string);
+    import fn drop_list_new(parent : i32) -> i32;
+    import proc drop_list_add_item(self : in i32; text : in string);
+    import proc drop_list_clear(self : in i32);
+    import fn drop_list_count(self : i32) -> i32;
+    // The index of the item selected (-1: none).
+    import fn drop_list_selected(self : i32) -> i32;
+    import proc drop_list_set_selected(self : in i32; selected : in i32);
+    // Views of items (-1: no item). A list's or a table's item is its row; a tree's is a number that stays the item's.
+    import fn list_view_new(parent : i32) -> i32;
+    // A table: its columns' names, separated by commas.
+    import fn table_view_new(parent : i32; columns : string) -> i32;
+    import fn tree_view_new(parent : i32) -> i32;
+    // Add an item, at the end: its text, or that of its cells separated by tabs. The result is the item.
+    import fn item_view_add_item(self : i32; text : string) -> i32;
+    import proc item_view_remove_item(self : in i32; item : in i32);
+    import proc item_view_clear(self : in i32);
+    import fn item_view_count(self : i32) -> i32;
+    import fn item_view_cell(self : i32; item : i32; column : i32) -> string;
+    import proc item_view_set_cell(self : in i32; item : in i32; column : in i32; text : in string);
+    import fn item_view_selected(self : i32) -> i32;
+    import proc item_view_set_selected(self : in i32; selected : in i32);
+    // Whether the cells of a column can be edited.
+    import proc item_view_set_column_editable(self : in i32; column : in i32; editable : in bool);
+    // Add an item in another.
+    import fn tree_view_add_child(self : i32; item : i32; text : string) -> i32;
+    import proc tree_view_expand(self : in i32; item : in i32; expanded : in bool);
+    // A font chooser. A font is its family, its size (points) and its style ("bold", "italic", "bold italic" or "").
+    import fn font_widget_new(parent : i32) -> i32;
+    import proc font_widget_select(self : in i32; family : in string; size : in f64; style : in string);
+    // A gradient editor: the gradient's colours, separated by commas.
+    import fn gradient_widget_new(parent : i32; colors : string) -> i32;
+    import fn gradient_widget_colors(self : i32) -> string;
+    import proc gradient_widget_set_colors(self : in i32; colors : in string);
+    import fn group_box_new(parent : i32; text : string) -> i32;
+    import fn group_box_text(self : i32) -> string;
+    import proc group_box_set_text(self : in i32; text : in string);
+    // A frame around what is put in it.
+    import fn frame_new(parent : i32) -> i32;
+    // What is put in it scrolls, if it does not fit.
+    import fn scroll_area_new(parent : i32) -> i32;
+    // What is put in it is resized by dragging what separates it.
+    import fn splitter_new(parent : i32; vertical : bool) -> i32;
+    // A dock, at an edge of a window ("left", "right", "top" or "bottom"): its width (or height).
+    import fn dock_new(window : i32; area : string; size : f64) -> i32;
+    // What is put in a dock: it can be dragged to another, or out of them all.
+    import fn dockable_new(dock : i32; title : string) -> i32;
+    // A toolbar: in a window it is under the menu bar. Its buttons are actions (see action_new).
+    import fn toolbar_new(parent : i32) -> i32;
+    // Add a button for a menu's action.
+    import proc toolbar_add_action(self : in i32; action : in i32);
+    import proc toolbar_add_separator(self : in i32);
+    // A window's status bar.
+    import fn status_bar_new(window : i32) -> i32;
+    // Its message ("": none).
+    import proc status_bar_set_message(self : in i32; message : in string);
+    import fn tab_container_new(parent : i32) -> i32;
+    import fn tab_page_new(container : i32; text : string) -> i32;
+    import proc tab_page_select(self : in i32);
+    // A picture: the path of a PNG or JPEG file.
+    import fn image_new(parent : i32; path : string) -> i32;
+    import proc image_set_path(self : in i32; path : in string);
+    // A line graph.
+    import fn graph_new(parent : i32) -> i32;
+    // Add a series: its name and its colour. The result is the series.
+    import fn graph_add_series(self : i32; name : string; color : string) -> i32;
+    import proc graph_add_point(self : in i32; series : in i32; x : in f64; y : in f64);
+    import proc graph_clear_series(self : in i32; series : in i32);
+    // A web page (needs neoGFX's web_view plugin).
+    import fn web_view_new(parent : i32; url : string) -> i32;
+    import proc web_view_load(self : in i32; url : in string);
+    // A canvas to draw on. What is drawn is kept: clear starts a new picture, the draw_ and fill_ functions add to it, and present shows it.
+    import fn canvas_new(parent : i32) -> i32;
+    import proc canvas_clear(self : in i32; color : in string);
+    import proc canvas_draw_line(self : in i32; x1 : in f64; y1 : in f64; x2 : in f64; y2 : in f64; color : in string; line_width : in f64);
+    import proc canvas_draw_rect(self : in i32; x : in f64; y : in f64; width : in f64; height : in f64; color : in string; line_width : in f64);
+    import proc canvas_fill_rect(self : in i32; x : in f64; y : in f64; width : in f64; height : in f64; color : in string);
+    import proc canvas_draw_circle(self : in i32; x : in f64; y : in f64; radius : in f64; color : in string; line_width : in f64);
+    import proc canvas_fill_circle(self : in i32; x : in f64; y : in f64; radius : in f64; color : in string);
+    import proc canvas_fill_triangle(self : in i32; x1 : in f64; y1 : in f64; x2 : in f64; y2 : in f64; x3 : in f64; y3 : in f64; color : in string);
+    import proc canvas_draw_text(self : in i32; x : in f64; y : in f64; text : in string; color : in string);
+    import proc canvas_present(self : in i32);
+    // A canvas that shows a 3D scene of nodes: x right, y up, z towards the viewer. The left mouse button orbits the camera, the right one
+    // pans it and the wheel moves it in and out.
+    import fn scene_new(parent : i32) -> i32;
+    // Add an empty node (to turn or move others by), in the node parent (0: none). The result is the node.
+    import fn scene_add_node(self : i32; parent : i32) -> i32;
+    // Add a box, in the node parent (0: none): its colour, or those of its six faces (+x, -x, +y, -y, +z, -z) separated by commas. The
+    // result is its node.
+    import fn scene_add_box(self : i32; width : f64; height : f64; depth : f64; colors : string; parent : i32) -> i32;
+    // Add a glTF file's (.gltf, .glb) scene, in the node parent (0: none). The result is its node.
+    import fn scene_add_model(self : i32; path : string; parent : i32) -> i32;
+    import proc scene_set_position(self : in i32; node : in i32; x : in f64; y : in f64; z : in f64);
+    // Turn a node: about x, then y, then z (radians).
+    import proc scene_set_rotation(self : in i32; node : in i32; x : in f64; y : in f64; z : in f64);
+    import proc scene_set_scale(self : in i32; node : in i32; x : in f64; y : in f64; z : in f64);
+    // Keep a node turning, about each axis (radians a second; all 0: stop), with no more to do.
+    import proc scene_set_spin(self : in i32; node : in i32; x : in f64; y : in f64; z : in f64);
+    // Where the camera is, and what it looks at.
+    import proc scene_set_camera(self : in i32; x : in f64; y : in f64; z : in f64; target_x : in f64; target_y : in f64; target_z : in f64);
+    // The direction towards the light.
+    import proc scene_set_light(self : in i32; x : in f64; y : in f64; z : in f64);
+    import proc scene_set_lighting(self : in i32; lighting : in bool);
+}

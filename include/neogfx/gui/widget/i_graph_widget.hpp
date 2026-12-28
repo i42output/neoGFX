@@ -447,6 +447,8 @@ namespace neogfx
         virtual void set_view(series_index aIndex) = 0;
         virtual void set_view(x_type const& xMin, x_type const& xMax, y_type const& yMin, y_type const& yMax) = 0;
     public:
+        // (a series' appearance: that given for it (see add_series), else the default)
+        [[nodiscard]] virtual i_graph_series_appearance const& series_appearance(i_series const& aSeries) const = 0;
         [[nodiscard]] virtual i_graph_series_appearance const& default_series_appearance() const = 0;
         virtual void set_default_series_appearance(i_optional<i_graph_series_appearance> const& aSeriesAppearance = optional<graph_series_appearance>{}) = 0;
         // helpers

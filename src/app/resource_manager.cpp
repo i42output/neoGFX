@@ -37,6 +37,12 @@ namespace neogfx
             allocate_service_provider();
     }
     
+    resource_manager::~resource_manager()
+    {
+        // (a resource's destructor calls cleanup: not while the resources that it goes through are being destroyed)
+        clean();
+    }
+
     resource_manager& resource_manager::instance()
     {
         static resource_manager sInstance;

@@ -381,7 +381,7 @@ namespace neogfx
             if (plotArea.cx <= 0.0 || plotArea.cy <= 0.0)
                 return;
 
-            auto const& appearance = aWidget.default_series_appearance();
+            auto const& appearance = aWidget.series_appearance(aSeries);
             auto const linePen = appearance.pen().has_value() ?
                 appearance.pen().value() :
                 pen{ aWidget.palette_color(color_role::Text), 1.0_dip };
@@ -1139,6 +1139,13 @@ namespace neogfx
             this->update();
         }
     public:
+        [[nodiscard]] graph_series_appearance const& series_appearance(i_series const& aSeries) const final
+        {
+            for (auto const& e : iSeriesAppearanceMap)
+                if (static_cast<i_series const*>(&*e.first) == &aSeries)
+                    return *e.second;
+            return default_series_appearance();
+        }
         [[nodiscard]] graph_series_appearance const& default_series_appearance() const final
         {
             if (iDefaultSeriesAppearance.has_value())

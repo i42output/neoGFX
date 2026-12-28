@@ -1,0 +1,418 @@
+// api.def
+// The neoGFX neos runtime plugin's API: the one description of it that the plugin (its table of functions, its Python module and what
+// it links to the other languages) and the languages' bindings (bindings/, made by tools/generate_bindings.py) are both made from.
+//
+// NEOGFX_NEOS_CLASS(name, base)
+//     a class of object. An object is known to the other languages by its handle (an int; 0: none).
+// NEOGFX_NEOS_EVENT(class, name, parameters)
+//     an event of a class's (and its descendants') objects, and what its handlers are given.
+// NEOGFX_NEOS_API(result, name, (parameters), optional)
+//     a function: bool, int, double and char const* only; the last "optional" of its parameters can be left out where the language
+//     lets them be (they are then false, 0 or ""). Named <class>_<function>: <class>_new makes an object of the class; the others are
+//     its methods, their first parameter the object; those with no other parameter and a result are properties (but not run), as are
+//     <name> and set_<name>. A function named after no class is the module's.
+//     The comment above one is copied into the bindings. After editing this file run tools/generate_bindings.py.
+
+#if !defined(NEOGFX_NEOS_CLASS)
+#define NEOGFX_NEOS_CLASS(name, base)
+#endif
+#if !defined(NEOGFX_NEOS_EVENT)
+#define NEOGFX_NEOS_EVENT(class, name, parameters)
+#endif
+#if !defined(NEOGFX_NEOS_API)
+#define NEOGFX_NEOS_API(result, name, parameters, optional)
+#endif
+
+NEOGFX_NEOS_CLASS(object, none)
+NEOGFX_NEOS_CLASS(timer, object)
+NEOGFX_NEOS_CLASS(menu, object)
+NEOGFX_NEOS_CLASS(context_menu, menu)
+NEOGFX_NEOS_CLASS(action, object)
+NEOGFX_NEOS_CLASS(layout, object)
+NEOGFX_NEOS_CLASS(vertical_layout, layout)
+NEOGFX_NEOS_CLASS(horizontal_layout, layout)
+NEOGFX_NEOS_CLASS(grid_layout, layout)
+NEOGFX_NEOS_CLASS(flow_layout, layout)
+NEOGFX_NEOS_CLASS(stack_layout, layout)
+NEOGFX_NEOS_CLASS(border_layout, layout)
+NEOGFX_NEOS_CLASS(border_area, layout)
+NEOGFX_NEOS_CLASS(widget, object)
+NEOGFX_NEOS_CLASS(window, widget)
+NEOGFX_NEOS_CLASS(dialog, window)
+NEOGFX_NEOS_CLASS(label, widget)
+NEOGFX_NEOS_CLASS(text_widget, widget)
+NEOGFX_NEOS_CLASS(button, widget)
+NEOGFX_NEOS_CLASS(push_button, button)
+NEOGFX_NEOS_CLASS(flashing_button, push_button)
+NEOGFX_NEOS_CLASS(check_box, button)
+NEOGFX_NEOS_CLASS(radio_button, button)
+NEOGFX_NEOS_CLASS(color_widget, button)
+NEOGFX_NEOS_CLASS(slider, widget)
+NEOGFX_NEOS_CLASS(spin_box, widget)
+NEOGFX_NEOS_CLASS(slider_box, widget)
+NEOGFX_NEOS_CLASS(progress_bar, widget)
+NEOGFX_NEOS_CLASS(text_edit, widget)
+NEOGFX_NEOS_CLASS(line_edit, text_edit)
+NEOGFX_NEOS_CLASS(text_field, widget)
+NEOGFX_NEOS_CLASS(terminal, widget)
+NEOGFX_NEOS_CLASS(drop_list, widget)
+NEOGFX_NEOS_CLASS(item_view, widget)
+NEOGFX_NEOS_CLASS(list_view, item_view)
+NEOGFX_NEOS_CLASS(table_view, item_view)
+NEOGFX_NEOS_CLASS(tree_view, item_view)
+NEOGFX_NEOS_CLASS(font_widget, widget)
+NEOGFX_NEOS_CLASS(gradient_widget, widget)
+NEOGFX_NEOS_CLASS(group_box, widget)
+NEOGFX_NEOS_CLASS(frame, widget)
+NEOGFX_NEOS_CLASS(scroll_area, widget)
+NEOGFX_NEOS_CLASS(splitter, widget)
+NEOGFX_NEOS_CLASS(dock, widget)
+NEOGFX_NEOS_CLASS(dockable, widget)
+NEOGFX_NEOS_CLASS(toolbar, widget)
+NEOGFX_NEOS_CLASS(status_bar, widget)
+NEOGFX_NEOS_CLASS(tab_container, widget)
+NEOGFX_NEOS_CLASS(tab_page, widget)
+NEOGFX_NEOS_CLASS(image, widget)
+NEOGFX_NEOS_CLASS(graph, widget)
+NEOGFX_NEOS_CLASS(web_view, widget)
+NEOGFX_NEOS_CLASS(canvas, widget)
+NEOGFX_NEOS_CLASS(scene, widget)
+
+NEOGFX_NEOS_EVENT(timer, tick, (double seconds))
+NEOGFX_NEOS_EVENT(action, triggered, ())
+NEOGFX_NEOS_EVENT(window, closed, ())
+NEOGFX_NEOS_EVENT(widget, resized, (double width, double height))
+NEOGFX_NEOS_EVENT(widget, mouse_down, (double x, double y, int button))
+NEOGFX_NEOS_EVENT(widget, mouse_up, (double x, double y, int button))
+NEOGFX_NEOS_EVENT(widget, mouse_move, (double x, double y))
+NEOGFX_NEOS_EVENT(widget, key_down, (int scan_code))
+NEOGFX_NEOS_EVENT(widget, key_up, (int scan_code))
+NEOGFX_NEOS_EVENT(button, clicked, ())
+NEOGFX_NEOS_EVENT(button, toggled, (bool checked))
+NEOGFX_NEOS_EVENT(slider, value_changed, (double value))
+NEOGFX_NEOS_EVENT(spin_box, value_changed, (double value))
+NEOGFX_NEOS_EVENT(text_edit, text_changed, (char const* text))
+NEOGFX_NEOS_EVENT(drop_list, selection_changed, (int index))
+NEOGFX_NEOS_EVENT(slider_box, value_changed, (double value))
+NEOGFX_NEOS_EVENT(text_field, text_changed, (char const* text))
+NEOGFX_NEOS_EVENT(terminal, input, (char const* text))
+NEOGFX_NEOS_EVENT(item_view, selection_changed, (int item))
+NEOGFX_NEOS_EVENT(item_view, activated, (int item, int column))
+NEOGFX_NEOS_EVENT(color_widget, color_changed, (char const* color))
+NEOGFX_NEOS_EVENT(font_widget, font_changed, (char const* family, double size, char const* style))
+NEOGFX_NEOS_EVENT(gradient_widget, gradient_changed, (char const* colors))
+NEOGFX_NEOS_EVENT(web_view, navigated, (char const* url))
+
+// The plugin's version.
+NEOGFX_NEOS_API(char const*, version, (), 0)
+// Start neoGFX: the app's name and its command line options, separated by spaces (e.g. "--gl", "--software"). Optional: neoGFX starts
+// when it is first used. In a neoGFX app that runs the program the app is the one there is, and this does nothing.
+NEOGFX_NEOS_API(void, init, (char const* name, char const* options), 2)
+// Whether a neoGFX app is running the program (its windows are then the app's).
+NEOGFX_NEOS_API(bool, hosted, (), 0)
+// Run until the program's windows have all been closed, or quit is called, calling the events' handlers. The result is quit's code.
+NEOGFX_NEOS_API(int, exec, (), 0)
+// End exec.
+NEOGFX_NEOS_API(void, quit, (int code), 1)
+// Call the handlers of the events that have happened, first waiting (up to timeout milliseconds) for one if there is none. False when
+// exec would end.
+NEOGFX_NEOS_API(bool, process_events, (int timeout), 1)
+// Take the next event of those listened to (see object_listen), waiting (up to timeout milliseconds; -1: until there is one, or exec
+// would end) if there is none. True if there was one: event_object, event_name, ... describe it.
+NEOGFX_NEOS_API(bool, next_event, (int timeout), 1)
+// Whether the program has windows open and quit has not been called (what ends exec).
+NEOGFX_NEOS_API(bool, running, (), 0)
+// The event being handled: the object whose it is.
+NEOGFX_NEOS_API(int, event_object, (), 0)
+// The event being handled: its name (e.g. "clicked").
+NEOGFX_NEOS_API(char const*, event_name, (), 0)
+// The event being handled: its number (its first parameter that is a number or a bool; 0 if none).
+NEOGFX_NEOS_API(double, event_value, (), 0)
+// The event being handled: its text (its first parameter that is a string; "" if none).
+NEOGFX_NEOS_API(char const*, event_text, (), 0)
+// The event being handled: its first parameter (e.g. a mouse event's x).
+NEOGFX_NEOS_API(double, event_x, (), 0)
+// The event being handled: its second parameter (e.g. a mouse event's y).
+NEOGFX_NEOS_API(double, event_y, (), 0)
+// The event being handled: its third parameter (e.g. a mouse event's button: 1 left, 2 right, 4 middle).
+NEOGFX_NEOS_API(double, event_z, (), 0)
+// The seconds since the plugin was loaded.
+NEOGFX_NEOS_API(double, time, (), 0)
+// Show a message and wait for it to be dismissed.
+NEOGFX_NEOS_API(void, message_box, (char const* title, char const* text), 0)
+// Ask a yes or no question: true if yes.
+NEOGFX_NEOS_API(bool, question, (char const* title, char const* text), 0)
+// Ask for a file to open: its path ("" if cancelled).
+NEOGFX_NEOS_API(char const*, open_file, (char const* title), 1)
+// Ask for a file to save to: its path ("" if cancelled).
+NEOGFX_NEOS_API(char const*, save_file, (char const* title), 1)
+// Ask for a folder: its path ("" if cancelled).
+NEOGFX_NEOS_API(char const*, choose_folder, (char const* title), 1)
+// Ask for a colour, starting with color: "#RRGGBB" ("" if cancelled).
+NEOGFX_NEOS_API(char const*, choose_color, (char const* color), 1)
+// Ask for a font: its family, size and style, separated by commas ("" if cancelled).
+NEOGFX_NEOS_API(char const*, choose_font, (), 0)
+
+// Destroy the object, and those in it.
+NEOGFX_NEOS_API(void, object_destroy, (int self), 0)
+// Whether the object exists.
+NEOGFX_NEOS_API(bool, object_exists, (int self), 0)
+// Queue an event of the object's for next_event.
+NEOGFX_NEOS_API(void, object_listen, (int self, char const* event), 0)
+// Call a function of the program's by its name (with no arguments: see event_value, ...) when an event of the object's happens. The
+// program must be a linked one (see bindings/README.md).
+NEOGFX_NEOS_API(void, object_on_call, (int self, char const* event, char const* function), 0)
+
+// A timer that ticks (its event: tick) every interval milliseconds.
+NEOGFX_NEOS_API(int, timer_new, (int interval), 0)
+NEOGFX_NEOS_API(void, timer_start, (int self), 0)
+NEOGFX_NEOS_API(void, timer_stop, (int self), 0)
+
+// A menu: of a window's menu bar, or in another menu.
+NEOGFX_NEOS_API(int, menu_new, (int parent, char const* title), 0)
+NEOGFX_NEOS_API(void, menu_add_separator, (int self), 0)
+// A menu that is shown when the widget is clicked with the right mouse button.
+NEOGFX_NEOS_API(int, context_menu_new, (int widget), 0)
+// Something to do (its event: triggered): an item of a menu, or a button of a toolbar.
+NEOGFX_NEOS_API(int, action_new, (int parent, char const* text, char const* image), 1)
+NEOGFX_NEOS_API(bool, action_enabled, (int self), 0)
+NEOGFX_NEOS_API(void, action_set_enabled, (int self, bool enabled), 0)
+
+NEOGFX_NEOS_API(void, layout_set_spacing, (int self, double x, double y), 0)
+// The space around the layout's contents.
+NEOGFX_NEOS_API(void, layout_set_padding, (int self, double left, double top, double right, double bottom), 0)
+// Add a space that takes up what is left over.
+NEOGFX_NEOS_API(void, layout_add_spacer, (int self), 0)
+// Layouts: in a window, a group box, a tab page, another widget or another layout.
+NEOGFX_NEOS_API(int, vertical_layout_new, (int parent), 0)
+NEOGFX_NEOS_API(int, horizontal_layout_new, (int parent), 0)
+// Its cells are filled along each row in turn.
+NEOGFX_NEOS_API(int, grid_layout_new, (int parent, int rows, int columns), 0)
+NEOGFX_NEOS_API(int, flow_layout_new, (int parent), 0)
+// Each of its contents fills it: those that are visible are drawn over each other.
+NEOGFX_NEOS_API(int, stack_layout_new, (int parent), 0)
+// A layout with an area on each side and one in the centre.
+NEOGFX_NEOS_API(int, border_layout_new, (int parent), 0)
+// An area of a border layout: "top", "left", "center", "right" or "bottom".
+NEOGFX_NEOS_API(int, border_area_new, (int border_layout, char const* position), 0)
+
+NEOGFX_NEOS_API(bool, widget_visible, (int self), 0)
+NEOGFX_NEOS_API(void, widget_set_visible, (int self, bool visible), 0)
+NEOGFX_NEOS_API(bool, widget_enabled, (int self), 0)
+NEOGFX_NEOS_API(void, widget_set_enabled, (int self, bool enabled), 0)
+NEOGFX_NEOS_API(double, widget_width, (int self), 0)
+NEOGFX_NEOS_API(double, widget_height, (int self), 0)
+NEOGFX_NEOS_API(double, widget_opacity, (int self), 0)
+NEOGFX_NEOS_API(void, widget_set_opacity, (int self, double opacity), 0)
+NEOGFX_NEOS_API(void, widget_set_minimum_size, (int self, double width, double height), 0)
+NEOGFX_NEOS_API(void, widget_set_maximum_size, (int self, double width, double height), 0)
+NEOGFX_NEOS_API(void, widget_set_fixed_size, (int self, double width, double height), 0)
+// How much of the space left over the widget takes, relative to those beside it.
+NEOGFX_NEOS_API(void, widget_set_weight, (int self, double horizontal, double vertical), 0)
+// Colours are "#RRGGBB", "#RRGGBBAA" or names (e.g. "Orange").
+NEOGFX_NEOS_API(void, widget_set_background_color, (int self, char const* color), 0)
+NEOGFX_NEOS_API(void, widget_set_foreground_color, (int self, char const* color), 0)
+// A font: its family, its size (points) and its style ("bold", "italic", "bold italic" or "").
+NEOGFX_NEOS_API(void, widget_set_font, (int self, char const* family, double size, char const* style), 1)
+NEOGFX_NEOS_API(void, widget_focus, (int self), 0)
+
+NEOGFX_NEOS_API(int, window_new, (char const* title, double width, double height), 2)
+NEOGFX_NEOS_API(char const*, window_title, (int self), 0)
+NEOGFX_NEOS_API(void, window_set_title, (int self, char const* title), 0)
+NEOGFX_NEOS_API(bool, window_is_open, (int self), 0)
+NEOGFX_NEOS_API(void, window_close, (int self), 0)
+
+// A dialog, of the window parent (0: none). buttons: those of its button box, separated by commas ("ok", "cancel", "yes", "no",
+// "close", "apply").
+NEOGFX_NEOS_API(int, dialog_new, (int parent, char const* title, double width, double height, char const* buttons), 1)
+// Show the dialog and wait for it, calling the events' handlers: true if it was accepted (e.g. with its OK button).
+NEOGFX_NEOS_API(bool, dialog_run, (int self), 0)
+NEOGFX_NEOS_API(void, dialog_accept, (int self), 0)
+NEOGFX_NEOS_API(void, dialog_reject, (int self), 0)
+
+NEOGFX_NEOS_API(int, label_new, (int parent, char const* text), 1)
+NEOGFX_NEOS_API(char const*, label_text, (int self), 0)
+NEOGFX_NEOS_API(void, label_set_text, (int self, char const* text), 0)
+NEOGFX_NEOS_API(void, label_set_image, (int self, char const* path), 0)
+
+// Text alone (a label is text and a picture).
+NEOGFX_NEOS_API(int, text_widget_new, (int parent, char const* text), 1)
+NEOGFX_NEOS_API(char const*, text_widget_text, (int self), 0)
+NEOGFX_NEOS_API(void, text_widget_set_text, (int self, char const* text), 0)
+
+NEOGFX_NEOS_API(int, push_button_new, (int parent, char const* text), 1)
+NEOGFX_NEOS_API(int, check_box_new, (int parent, char const* text, bool checked), 2)
+NEOGFX_NEOS_API(int, radio_button_new, (int parent, char const* text, bool checked), 2)
+NEOGFX_NEOS_API(char const*, button_text, (int self), 0)
+NEOGFX_NEOS_API(void, button_set_text, (int self, char const* text), 0)
+NEOGFX_NEOS_API(bool, button_checked, (int self), 0)
+NEOGFX_NEOS_API(void, button_set_checked, (int self, bool checked), 0)
+NEOGFX_NEOS_API(void, button_set_image, (int self, char const* path), 0)
+// A button that can flash.
+NEOGFX_NEOS_API(int, flashing_button_new, (int parent, char const* text), 0)
+NEOGFX_NEOS_API(bool, flashing_button_blinking, (int self), 0)
+NEOGFX_NEOS_API(void, flashing_button_set_blinking, (int self, bool blinking), 0)
+// A button that shows a colour, and asks for another when it is clicked.
+NEOGFX_NEOS_API(int, color_widget_new, (int parent, char const* color), 0)
+NEOGFX_NEOS_API(char const*, color_widget_color, (int self), 0)
+NEOGFX_NEOS_API(void, color_widget_set_color, (int self, char const* color), 0)
+
+NEOGFX_NEOS_API(int, slider_new, (int parent, double minimum, double maximum, double value), 1)
+NEOGFX_NEOS_API(double, slider_value, (int self), 0)
+NEOGFX_NEOS_API(void, slider_set_value, (int self, double value), 0)
+NEOGFX_NEOS_API(void, slider_set_range, (int self, double minimum, double maximum), 0)
+NEOGFX_NEOS_API(void, slider_set_step, (int self, double step), 0)
+
+NEOGFX_NEOS_API(int, spin_box_new, (int parent, double minimum, double maximum, double value), 1)
+NEOGFX_NEOS_API(double, spin_box_value, (int self), 0)
+NEOGFX_NEOS_API(void, spin_box_set_value, (int self, double value), 0)
+NEOGFX_NEOS_API(void, spin_box_set_range, (int self, double minimum, double maximum), 0)
+NEOGFX_NEOS_API(void, spin_box_set_step, (int self, double step), 0)
+
+// A slider and a spin box with the same value.
+NEOGFX_NEOS_API(int, slider_box_new, (int parent, double minimum, double maximum, double value), 1)
+NEOGFX_NEOS_API(double, slider_box_value, (int self), 0)
+NEOGFX_NEOS_API(void, slider_box_set_value, (int self, double value), 0)
+NEOGFX_NEOS_API(void, slider_box_set_range, (int self, double minimum, double maximum), 0)
+NEOGFX_NEOS_API(void, slider_box_set_step, (int self, double step), 0)
+
+NEOGFX_NEOS_API(int, progress_bar_new, (int parent, double minimum, double maximum, double value), 1)
+NEOGFX_NEOS_API(double, progress_bar_value, (int self), 0)
+NEOGFX_NEOS_API(void, progress_bar_set_value, (int self, double value), 0)
+NEOGFX_NEOS_API(void, progress_bar_set_range, (int self, double minimum, double maximum), 0)
+
+NEOGFX_NEOS_API(int, text_edit_new, (int parent, char const* text), 1)
+NEOGFX_NEOS_API(int, line_edit_new, (int parent, char const* text), 1)
+NEOGFX_NEOS_API(char const*, text_edit_text, (int self), 0)
+NEOGFX_NEOS_API(void, text_edit_set_text, (int self, char const* text), 0)
+NEOGFX_NEOS_API(bool, text_edit_read_only, (int self), 0)
+NEOGFX_NEOS_API(void, text_edit_set_read_only, (int self, bool read_only), 0)
+
+// A line edit with a label and a hint.
+NEOGFX_NEOS_API(int, text_field_new, (int parent, char const* label, char const* hint), 1)
+NEOGFX_NEOS_API(char const*, text_field_text, (int self), 0)
+NEOGFX_NEOS_API(void, text_field_set_text, (int self, char const* text), 0)
+
+// A terminal: what is typed in it is its event input; what is output to it can have ANSI escape sequences.
+NEOGFX_NEOS_API(int, terminal_new, (int parent), 0)
+NEOGFX_NEOS_API(void, terminal_output, (int self, char const* text), 0)
+
+NEOGFX_NEOS_API(int, drop_list_new, (int parent), 0)
+NEOGFX_NEOS_API(void, drop_list_add_item, (int self, char const* text), 0)
+NEOGFX_NEOS_API(void, drop_list_clear, (int self), 0)
+NEOGFX_NEOS_API(int, drop_list_count, (int self), 0)
+// The index of the item selected (-1: none).
+NEOGFX_NEOS_API(int, drop_list_selected, (int self), 0)
+NEOGFX_NEOS_API(void, drop_list_set_selected, (int self, int selected), 0)
+
+// Views of items (-1: no item). A list's or a table's item is its row; a tree's is a number that stays the item's.
+NEOGFX_NEOS_API(int, list_view_new, (int parent), 0)
+// A table: its columns' names, separated by commas.
+NEOGFX_NEOS_API(int, table_view_new, (int parent, char const* columns), 0)
+NEOGFX_NEOS_API(int, tree_view_new, (int parent), 0)
+// Add an item, at the end: its text, or that of its cells separated by tabs. The result is the item.
+NEOGFX_NEOS_API(int, item_view_add_item, (int self, char const* text), 0)
+NEOGFX_NEOS_API(void, item_view_remove_item, (int self, int item), 0)
+NEOGFX_NEOS_API(void, item_view_clear, (int self), 0)
+NEOGFX_NEOS_API(int, item_view_count, (int self), 0)
+NEOGFX_NEOS_API(char const*, item_view_cell, (int self, int item, int column), 0)
+NEOGFX_NEOS_API(void, item_view_set_cell, (int self, int item, int column, char const* text), 0)
+NEOGFX_NEOS_API(int, item_view_selected, (int self), 0)
+NEOGFX_NEOS_API(void, item_view_set_selected, (int self, int selected), 0)
+// Whether the cells of a column can be edited.
+NEOGFX_NEOS_API(void, item_view_set_column_editable, (int self, int column, bool editable), 0)
+// Add an item in another.
+NEOGFX_NEOS_API(int, tree_view_add_child, (int self, int item, char const* text), 0)
+NEOGFX_NEOS_API(void, tree_view_expand, (int self, int item, bool expanded), 0)
+
+// A font chooser. A font is its family, its size (points) and its style ("bold", "italic", "bold italic" or "").
+NEOGFX_NEOS_API(int, font_widget_new, (int parent), 0)
+NEOGFX_NEOS_API(void, font_widget_select, (int self, char const* family, double size, char const* style), 1)
+
+// A gradient editor: the gradient's colours, separated by commas.
+NEOGFX_NEOS_API(int, gradient_widget_new, (int parent, char const* colors), 0)
+NEOGFX_NEOS_API(char const*, gradient_widget_colors, (int self), 0)
+NEOGFX_NEOS_API(void, gradient_widget_set_colors, (int self, char const* colors), 0)
+
+NEOGFX_NEOS_API(int, group_box_new, (int parent, char const* text), 1)
+NEOGFX_NEOS_API(char const*, group_box_text, (int self), 0)
+NEOGFX_NEOS_API(void, group_box_set_text, (int self, char const* text), 0)
+
+// A frame around what is put in it.
+NEOGFX_NEOS_API(int, frame_new, (int parent), 0)
+// What is put in it scrolls, if it does not fit.
+NEOGFX_NEOS_API(int, scroll_area_new, (int parent), 0)
+// What is put in it is resized by dragging what separates it.
+NEOGFX_NEOS_API(int, splitter_new, (int parent, bool vertical), 1)
+// A dock, at an edge of a window ("left", "right", "top" or "bottom"): its width (or height).
+NEOGFX_NEOS_API(int, dock_new, (int window, char const* area, double size), 0)
+// What is put in a dock: it can be dragged to another, or out of them all.
+NEOGFX_NEOS_API(int, dockable_new, (int dock, char const* title), 0)
+
+// A toolbar: in a window it is under the menu bar. Its buttons are actions (see action_new).
+NEOGFX_NEOS_API(int, toolbar_new, (int parent), 0)
+// Add a button for a menu's action.
+NEOGFX_NEOS_API(void, toolbar_add_action, (int self, int action), 0)
+NEOGFX_NEOS_API(void, toolbar_add_separator, (int self), 0)
+
+// A window's status bar.
+NEOGFX_NEOS_API(int, status_bar_new, (int window), 0)
+// Its message ("": none).
+NEOGFX_NEOS_API(void, status_bar_set_message, (int self, char const* message), 0)
+
+NEOGFX_NEOS_API(int, tab_container_new, (int parent), 0)
+NEOGFX_NEOS_API(int, tab_page_new, (int container, char const* text), 0)
+NEOGFX_NEOS_API(void, tab_page_select, (int self), 0)
+
+// A picture: the path of a PNG or JPEG file.
+NEOGFX_NEOS_API(int, image_new, (int parent, char const* path), 1)
+NEOGFX_NEOS_API(void, image_set_path, (int self, char const* path), 0)
+
+// A line graph.
+NEOGFX_NEOS_API(int, graph_new, (int parent), 0)
+// Add a series: its name and its colour. The result is the series.
+NEOGFX_NEOS_API(int, graph_add_series, (int self, char const* name, char const* color), 0)
+NEOGFX_NEOS_API(void, graph_add_point, (int self, int series, double x, double y), 0)
+NEOGFX_NEOS_API(void, graph_clear_series, (int self, int series), 0)
+
+// A web page (needs neoGFX's web_view plugin).
+NEOGFX_NEOS_API(int, web_view_new, (int parent, char const* url), 1)
+NEOGFX_NEOS_API(void, web_view_load, (int self, char const* url), 0)
+
+// A canvas to draw on. What is drawn is kept: clear starts a new picture, the draw_ and fill_ functions add to it, and present shows it.
+NEOGFX_NEOS_API(int, canvas_new, (int parent), 0)
+NEOGFX_NEOS_API(void, canvas_clear, (int self, char const* color), 0)
+NEOGFX_NEOS_API(void, canvas_draw_line, (int self, double x1, double y1, double x2, double y2, char const* color, double line_width), 1)
+NEOGFX_NEOS_API(void, canvas_draw_rect, (int self, double x, double y, double width, double height, char const* color, double line_width), 1)
+NEOGFX_NEOS_API(void, canvas_fill_rect, (int self, double x, double y, double width, double height, char const* color), 0)
+NEOGFX_NEOS_API(void, canvas_draw_circle, (int self, double x, double y, double radius, char const* color, double line_width), 1)
+NEOGFX_NEOS_API(void, canvas_fill_circle, (int self, double x, double y, double radius, char const* color), 0)
+NEOGFX_NEOS_API(void, canvas_fill_triangle, (int self, double x1, double y1, double x2, double y2, double x3, double y3, char const* color), 0)
+NEOGFX_NEOS_API(void, canvas_draw_text, (int self, double x, double y, char const* text, char const* color), 0)
+NEOGFX_NEOS_API(void, canvas_present, (int self), 0)
+
+// A canvas that shows a 3D scene of nodes: x right, y up, z towards the viewer. The left mouse button orbits the camera, the right one
+// pans it and the wheel moves it in and out.
+NEOGFX_NEOS_API(int, scene_new, (int parent), 0)
+// Add an empty node (to turn or move others by), in the node parent (0: none). The result is the node.
+NEOGFX_NEOS_API(int, scene_add_node, (int self, int parent), 1)
+// Add a box, in the node parent (0: none): its colour, or those of its six faces (+x, -x, +y, -y, +z, -z) separated by commas. The
+// result is its node.
+NEOGFX_NEOS_API(int, scene_add_box, (int self, double width, double height, double depth, char const* colors, int parent), 1)
+// Add a glTF file's (.gltf, .glb) scene, in the node parent (0: none). The result is its node.
+NEOGFX_NEOS_API(int, scene_add_model, (int self, char const* path, int parent), 1)
+NEOGFX_NEOS_API(void, scene_set_position, (int self, int node, double x, double y, double z), 0)
+// Turn a node: about x, then y, then z (radians).
+NEOGFX_NEOS_API(void, scene_set_rotation, (int self, int node, double x, double y, double z), 0)
+NEOGFX_NEOS_API(void, scene_set_scale, (int self, int node, double x, double y, double z), 0)
+// Keep a node turning, about each axis (radians a second; all 0: stop), with no more to do.
+NEOGFX_NEOS_API(void, scene_set_spin, (int self, int node, double x, double y, double z), 0)
+// Where the camera is, and what it looks at.
+NEOGFX_NEOS_API(void, scene_set_camera, (int self, double x, double y, double z, double target_x, double target_y, double target_z), 3)
+// The direction towards the light.
+NEOGFX_NEOS_API(void, scene_set_light, (int self, double x, double y, double z), 0)
+NEOGFX_NEOS_API(void, scene_set_lighting, (int self, bool lighting), 0)
+
+#undef NEOGFX_NEOS_CLASS
+#undef NEOGFX_NEOS_EVENT
+#undef NEOGFX_NEOS_API

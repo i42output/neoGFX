@@ -1,0 +1,40 @@
+// cube.neo
+// neoGFX from neoscript, run by neos:
+//
+//   neos cube.neo
+//
+// neoscript has no functions as values, so it takes its events in turn rather than being called for them.
+
+using neo.stream;
+using neogfx;
+
+def proc main()
+{
+    i32 window = neogfx::window_new("neoGFX from neoscript", 560.0, 480.0);
+    i32 layout = neogfx::vertical_layout_new(window);
+    i32 scene = neogfx::scene_new(layout);
+    neogfx::scene_set_camera(scene, 2.0, 2.0, 4.0, 0.0, 0.0, 0.0);
+    i32 cube = neogfx::scene_add_box(scene, 1.5, 1.5, 1.5, "Crimson, Orange, Gold, SeaGreen, DodgerBlue, MediumOrchid", 0);
+
+    i32 row = neogfx::horizontal_layout_new(layout);
+    neogfx::label_new(row, "Speed");
+    i32 speed = neogfx::slider_new(row, 0.0, 5.0, 1.0);
+    i32 reverse = neogfx::push_button_new(row, "Reverse");
+    neogfx::object_listen(speed, "value_changed");
+    neogfx::object_listen(reverse, "clicked");
+    neogfx::object_listen(window, "closed");
+
+    f64 direction = 1.0;
+    neogfx::scene_set_spin(scene, cube, 0.6, 1.0, 0.0);
+    while (neogfx::next_event(-1))
+    {
+        if (neogfx::event_object() == reverse)
+        {
+            direction = 0.0 - direction;
+            neo::print("reversed\n");
+        }
+        f64 rate = direction * neogfx::slider_value(speed);
+        neogfx::scene_set_spin(scene, cube, 0.6 * rate, rate, 0.0);
+    }
+    neo::print("finished\n");
+}

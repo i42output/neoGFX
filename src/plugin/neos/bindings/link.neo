@@ -1,0 +1,14 @@
+// link.neo
+//
+// neogfx C++ App/Game Engine
+// Copyright (c) 2026 Leigh Johnston.  All Rights Reserved.
+//
+// Loads the neoGFX neos runtime plugin for the translation units that follow it in a linked program, so that languages with no way
+// to load it themselves (JavaScript, Lua, C and Ada) can use it: e.g. neos link.neo,neogfx.js,program.js (see README.md)
+
+using neogfx;
+
+def proc main()
+{
+    string v = neogfx::version();
+}

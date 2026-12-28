@@ -315,13 +315,13 @@ namespace neogfx
             rows.get_layout_at(rows.count() - 1).add(itemRef);
         }
         
-        rows.set_padding(neogfx::padding{});
-        rows.set_spacing(spacing());
+        rows.set_padding(neogfx::padding{}, false);
+        rows.set_spacing(spacing(), false);
         
         for (std::uint32_t i = 0; i < rows.count(); ++i)
         {
-            rows.get_layout_at(i).set_padding(neogfx::padding{});
-            rows.get_layout_at(i).set_spacing(spacing());
+            rows.get_layout_at(i).set_padding(neogfx::padding{}, false);
+            rows.get_layout_at(i).set_spacing(spacing(), false);
         }
         
         rows.layout_items(aPosition + internal_spacing().top_left(), availableSpace);
