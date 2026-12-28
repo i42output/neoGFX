@@ -2340,7 +2340,8 @@ namespace neogfx
                 switch(zone)
                 {
                 case scrollbar_zone::Top:
-                    make_cursor_visible();
+                    if (!read_only())
+                        make_cursor_visible();
                     break;
                 case scrollbar_zone::Middle:
                     make_visible(glyph_position(glyph_hit_test(column_rect(0).top_left()).first, true));
