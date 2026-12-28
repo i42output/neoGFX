@@ -20,6 +20,7 @@
 #pragma once
 
 #include <neogfx/neogfx.hpp>
+#include <deque>
 #include <neolib/core/scoped.hpp>
 #include <neogfx/gui/layout/i_layout.hpp>
 #include <neogfx/gui/window/i_window.hpp>
@@ -541,6 +542,8 @@ namespace neogfx
                         delta.y = 0.0;
                     if (aScrollbar.orientation() == scrollbar_orientation::Vertical || (scrolling_disposition(*c) & neogfx::scrolling_disposition::ScrollChildWidgetHorizontally) == neogfx::scrolling_disposition::DontScrollChildWidget)
                         delta.x = 0.0;
+                    // (relative to where the child will be, not to where it is part way through a transition; scrolling isn't itself animated)
+                    scoped_property_transition_suppression sts{ get_property(*c, "Position") };
                     c->move(c->position() + delta);
                 }
                 if (aScrollbar.orientation() == scrollbar_orientation::Vertical)
@@ -722,6 +725,13 @@ namespace neogfx
     template <Widget Base>
     inline void scrollable_widget<Base>::scroll_page_updated()
     {
+        // (laid out without a scrollbar and then with it: a child with a position transition would otherwise be left heading for where
+        // it was laid out without the scrollbar, as it is still where it is to be laid out with it so isn't then moved)
+        // (a deque as a suppression mustn't be copied, which a vector would do as it grows)
+        std::deque<scoped_property_transition_suppression> sts;
+        for (auto& c : base_type::as_widget().children())
+            if (auto& position = get_property(*c, "Position"); position.transition_set())
+                sts.emplace_back(position);
         base_type::as_widget().layout_items();
     }
 }
