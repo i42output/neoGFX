@@ -100,6 +100,7 @@ namespace neogfx
     public:
         bool glide(value_type aDelta); ///< smoothly scroll by aDelta (from where any glide in progress is going); returns false if there was nowhere to go
         bool gliding() const;
+        value_type shift(value_type aDelta); ///< scroll by aDelta at once as what is scrolled has moved by it (any glide in progress carries on); returns how far it scrolled
     private:
         value_type glide_position() const;
         void update_glide();

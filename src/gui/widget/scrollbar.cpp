@@ -672,6 +672,23 @@ namespace neogfx
         return iGlide != std::nullopt && clicked_element() == scrollbar_element::None && position() == glide_position();
     }
 
+    scrollbar::value_type scrollbar::shift(value_type aDelta)
+    {
+        scoped_property_transition_suppression sts{ Position };
+        bool const wasGliding = gliding();
+        auto const from = position();
+        set_position(from + (iIntegerPositions ? std::round(aDelta) : aDelta));
+        auto const shifted = position() - from;
+        if (wasGliding)
+        {
+            iGlide->position += shifted;
+            iGlide->target += shifted;
+        }
+        if (clicked_element() == scrollbar_element::Thumb)
+            iThumbClickedValue += shifted;
+        return shifted;
+    }
+
     scrollbar::value_type scrollbar::glide_position() const
     {
         return iIntegerPositions ? std::ceil(iGlide->position) : iGlide->position;

@@ -300,6 +300,16 @@ namespace neogfx
             iPresentationModelSink += presentation_model().item_model_changed([this](const i_item_model& aItemModel) { iElidedCellText.clear(); item_model_changed(aItemModel); });
             iPresentationModelSink += presentation_model().item_added([this](item_presentation_model_index const& aItemIndex) { iElidedCellText.clear(); item_added(aItemIndex); });
             iPresentationModelSink += presentation_model().item_changed([this](item_presentation_model_index const& aItemIndex) { iElidedCellText.clear(); item_changed(aItemIndex); });
+            iPresentationModelSink += presentation_model().item_removing([this](item_presentation_model_index const& aItemIndex)
+            {
+                // (an item above those visible: keep them where they are)
+                if (vertical_scrollbar().position() <= vertical_scrollbar().minimum())
+                    return;
+                scoped_units su{ *this, units::Pixels };
+                auto const height = presentation_model().item_height(aItemIndex, *this);
+                if (presentation_model().item_position(aItemIndex, *this) + height <= vertical_scrollbar().position())
+                    shift_scroll_position(-height);
+            });
             iPresentationModelSink += presentation_model().item_removed([this](item_presentation_model_index const& aItemIndex) { iElidedCellText.clear(); item_removed(aItemIndex); });
             // (items expanded or collapsed during an update (e.g. as the items are made) are laid out when it ends: see items_updated)
             iPresentationModelSink += presentation_model().item_expanded([this](item_presentation_model_index const& aItemIndex) { iElidedCellText.clear(); if (presentation_model().updating()) return; tree_changed(); invalidate_item(aItemIndex); update_cell_widgets(); });
@@ -1160,6 +1170,13 @@ namespace neogfx
 
     void item_view::item_added(item_presentation_model_index const& aItemIndex)
     {
+        // (an item above those visible: keep them where they are)
+        if (vertical_scrollbar().position() > vertical_scrollbar().minimum())
+        {
+            scoped_units su{ *this, units::Pixels };
+            if (presentation_model().item_position(aItemIndex, *this) < vertical_scrollbar().position())
+                shift_scroll_position(presentation_model().item_height(aItemIndex, *this));
+        }
         invalidate_item(aItemIndex);
         // (rows after it move so any cells' widgets must too; only if there are some, so views without them don't pay for this)
         bool cellWidget = !iCellWidgets.empty();
@@ -1204,10 +1221,57 @@ namespace neogfx
         if (selection_model().has_current_index())
             iSavedModelIndex = presentation_model().to_item_model_index(selection_model().current_index());
         end_edit(true);
+        // sorting again with a predicate (e.g. as an item was added) mustn't move the items being looked at; sorting by a column (e.g. a 
+        // header was clicked) reorders everything so there is nothing to keep in place
+        iSortAnchor = std::nullopt;
+        auto const scrollPosition = vertical_scrollbar().position();
+        if (scrollPosition > vertical_scrollbar().minimum() && !presentation_model().updating() && !presentation_model().sorting_by() && 
+            presentation_model().rows() != 0u)
+        {
+            scoped_units su{ *this, units::Pixels };
+            iSortAnchor = sort_anchor{ scrollPosition, {} };
+            auto const first = presentation_model().item_at(scrollPosition, *this).first;
+            for (auto row = first; row < presentation_model().rows() && row < first + 3u; ++row)
+            {
+                item_presentation_model_index const index{ row, 0u };
+                iSortAnchor->items.emplace_back(presentation_model().to_item_model_index(index), presentation_model().item_position(index, *this));
+            }
+        }
+    }
+
+    void item_view::shift_scroll_position(double aDelta)
+    {
+        // (the scrollbar's maximum isn't updated until the items are next laid out)
+        auto const totalHeight = presentation_model().total_height(*this);
+        if (vertical_scrollbar().maximum() < totalHeight)
+            vertical_scrollbar().set_maximum(totalHeight);
+        neolib::scoped_flag sf{ tScrollingToWholeItem };
+        auto const shifted = vertical_scrollbar().shift(aDelta);
+        if (iWheelScroll)
+        {
+            iWheelScroll->unaligned += shifted;
+            iWheelScroll->target += shifted;
+        }
     }
 
     void item_view::items_sorted()
     {
+        if (iSortAnchor && iSortAnchor->scrollPosition == vertical_scrollbar().position())
+        {
+            scoped_units su{ *this, units::Pixels };
+            // (one of them may be the item that was sorted to somewhere else: the others will have moved least)
+            std::optional<double> delta;
+            for (auto const& item : iSortAnchor->items)
+                if (presentation_model().has_item_model_index(item.first))
+                {
+                    auto const moved = presentation_model().item_position(presentation_model().from_item_model_index(item.first), *this) - item.second;
+                    if (!delta || std::abs(moved) < std::abs(*delta))
+                        delta = moved;
+                }
+            if (delta && *delta != 0.0)
+                shift_scroll_position(*delta);
+        }
+        iSortAnchor = std::nullopt;
         if (iSavedModelIndex != std::nullopt && presentation_model().has_item_model_index(*iSavedModelIndex))
             select(presentation_model().from_item_model_index(*iSavedModelIndex));
         iSavedModelIndex = std::nullopt;

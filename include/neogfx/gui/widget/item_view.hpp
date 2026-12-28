@@ -175,6 +175,7 @@ namespace neogfx
         virtual void item_removed(item_presentation_model_index const& aItemIndex);
         virtual void items_updated();
         virtual void items_sorting();
+        void shift_scroll_position(double aDelta);
         virtual void items_sorted();
         virtual void items_filtering();
         virtual void items_filtered();
@@ -243,6 +244,12 @@ namespace neogfx
             bool down;
         };
         std::optional<wheel_scroll> iWheelScroll;
+        struct sort_anchor
+        {
+            i_scrollbar::value_type scrollPosition;
+            std::vector<std::pair<item_model_index, double>> items; // the first few visible and their positions
+        };
+        std::optional<sort_anchor> iSortAnchor; // (see items_sorting)
         optional_item_presentation_model_index iEditing;
         std::shared_ptr<i_item_editor> iEditor;
         bool iBeginningEdit;
