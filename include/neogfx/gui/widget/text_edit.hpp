@@ -122,6 +122,14 @@ namespace neogfx
         class paragraph_style
         {
         public:
+            struct table_row // adjacent paragraphs with the same table are its rows: their cells, separated by tabs, line up
+            {
+                std::uint32_t table = 0;
+                std::vector<neogfx::alignment> columns; // horizontal alignments (left where there isn't one)
+
+                auto operator<=>(table_row const&) const = default;
+            };
+        public:
             paragraph_style();
             paragraph_style(paragraph_style const& aOther);
             paragraph_style(optional_alignment const& aAlignment, optional_padding const& aPadding = {}, optional<double> const& aLineSpacing = {});
@@ -136,6 +144,10 @@ namespace neogfx
             paragraph_style& set_line_spacing(optional<double> const& aLineSpacing = {});
             optional<bool> const& center_small_text() const; // a line shorter than the default font is centered vertically in the default font's height
             paragraph_style& set_center_small_text(optional<bool> const& aCenterSmallText = {});
+            optional<bool> const& keep_with_next() const; // when printed: on the same page as the start of the next paragraph (e.g. a heading)
+            paragraph_style& set_keep_with_next(optional<bool> const& aKeepWithNext = {});
+            std::optional<table_row> const& row() const;
+            paragraph_style& set_row(std::optional<table_row> const& aRow = {});
         public:
             paragraph_style& merge(const paragraph_style& aRhs);
         public:
@@ -148,6 +160,8 @@ namespace neogfx
             optional<double> iLineSpacing;
             optional_margin iMargin;
             optional<bool> iCenterSmallText;
+            optional<bool> iKeepWithNext;
+            std::optional<table_row> iRow;
         };
 
         class style
@@ -408,6 +422,19 @@ namespace neogfx
         };
         using document_text = neolib::gap_vector<document_char>;
 
+        // what undo and redo need of a change: undoing it replaces the inserted text with the removed text, which gives the change to redo
+        struct text_change
+        {
+            document_text::difference_type position;
+            std::vector<document_char> removed; // these still count as uses of their styles
+            document_text::difference_type inserted; // the length of the text put in its place
+        };
+        struct undo_step
+        {
+            std::vector<text_change> changes; // in the order that they were made
+            bool typing = false; // more typing can be added to it
+        };
+
         using glyph_container_type = neolib::gap_vector<glyph_char>;
         using document_glyphs = basic_glyph_text_content<glyph_container_type>;
 
@@ -426,6 +453,8 @@ namespace neogfx
             }
         };
 
+        struct glyph_line;
+
         struct glyph_paragraph
         {
             using column_breaks = neolib::vecarray<document_glyphs::difference_type, 4, static_cast<std::size_t>(-1)>;
@@ -436,6 +465,16 @@ namespace neogfx
                 dimension height;
             };
             using height_map = neolib::vecarray<height_map_entry, 8, static_cast<std::size_t>(-1)>;
+            struct laid_out_lines // what refresh_lines() made of the paragraph the last time that it was this wide
+            {
+                dimension width = -1.0;
+                dimension marginTop = 0.0;
+                dimension marginBottom = 0.0;
+                dimension leading = 0.0; // the margin above the first line
+                dimension height = 0.0;
+                dimension extent = 0.0;
+                std::vector<glyph_line> lines;
+            };
 
             text_edit* owner;
             document_span span;
@@ -443,6 +482,9 @@ namespace neogfx
             mutable height_map heightMap;
             column_breaks columnBreaks; // glyph offsets (relative to the paragraph) of the column delimiters
             line_breaks lineBreaks;
+            dimension rowIndent = 0.0; // a table's row: the space to the left of its first cell (if that isn't left aligned),
+            dimension rowWidth = 0.0; // and the width of the table
+            std::array<laid_out_lines, 2> laidOut = {}; // with and without a vertical scrollbar (most recent first)
 
             document_text::difference_type text_begin_index() const
             {
@@ -778,6 +820,22 @@ namespace neogfx
         void add_bookmark(position_type aPosition);
         void remove_bookmark(position_type aPosition);
         void clear_bookmarks();
+        // printing (see text_edit_printable)
+        struct print_page
+        {
+            coordinate top; // from the top of the document
+            coordinate bottom;
+        };
+        void make_print_copy(text_edit& aCopy, scalar aScale) const; // the text, for paper, with all of its sizes scaled
+        std::vector<print_page> print_pages(dimension aHeight) const; // broken between lines
+        void draw_print_page(i_graphics_context& aGc, point const& aPosition, print_page const& aPage) const;
+        std::size_t undo_limit() const;
+        void set_undo_limit(std::size_t aSteps); // the most steps that can be undone (0: none, e.g. if something else does the undoing)
+        // paragraphs (as ended by '\n') that begin in hidden text take no space and aren't drawn; the text is still there to be found, 
+        // selected across, copied and edited; hidden text moves with edits, as bookmarks do, and clearing the text forgets it
+        std::vector<std::pair<position_type, position_type>> const& hidden_text() const;
+        void set_hidden_text(std::vector<std::pair<position_type, position_type>> const& aRanges); // [first, last), in order, not overlapping
+        bool is_hidden(position_type aPosition) const; // whether the paragraph that the position is in is hidden
     public:
         std::size_t columns() const;
         void set_columns(std::size_t aColumnCount);
@@ -824,6 +882,13 @@ namespace neogfx
         std::size_t do_insert_rich_text(position_type aPosition, i_string const& aRichText, rich_text_format aFormat, bool aMoveCursor, bool aClearFirst);
         void delete_any_selection();
         void notify_text_changed();
+        std::vector<document_char> take_text(position_type aStart, position_type aEnd);
+        void put_text(position_type aPosition, std::vector<document_char> const& aText);
+        void text_inserted(position_type aPosition, position_type aLength);
+        void record_change(text_change&& aChange);
+        void release_styles(std::vector<document_char> const& aText);
+        void forget_changes(std::vector<undo_step>& aSteps, std::size_t aFrom = 0u);
+        void replay_changes(std::vector<undo_step>& aFrom, std::vector<undo_step>& aTo);
         bool same_paragraph(position_type aFirstGlyphPos, position_type aSecondGlyphPos) const;
         paragraph_span character_to_paragraph(position_type aCharacterPos) const;
         paragraph_line_span character_to_line(position_type aCharacterPos) const;
@@ -833,7 +898,9 @@ namespace neogfx
         std::optional<glyph_lines::const_iterator> next_line(std::optional<glyph_lines::const_iterator> const& aFrom) const;
         std::optional<glyph_lines::const_iterator> previous_line(std::optional<glyph_lines::const_iterator> const& aFrom) const;
         void refresh_paragraph(document_text::const_iterator aWhere, ptrdiff_t aDelta);
-        void refresh_columns();
+        void align_tables(std::ptrdiff_t aFirstParagraph, std::ptrdiff_t aLastParagraph);
+        bool hidden(glyph_paragraph const& aParagraph) const;
+        void refresh_columns(bool aReuseLines = false);
         void refresh_lines();
         std::pair<document_glyphs::difference_type, document_glyphs::difference_type> column_glyph_span(glyph_paragraph const& aParagraph, std::size_t aColumnIndex) const;
         void animate();
@@ -865,7 +932,6 @@ namespace neogfx
         bool iUpdatingContents;
         bool iUpdatingDocument;
         bool iHandlingKeyPress;
-        document_text iPreviousText;
         document_text iText;
         optional_rect iPageRect;
         document_columns iColumns;
@@ -890,7 +956,12 @@ namespace neogfx
         std::uint32_t iWantedToNotifyTextChanged;
         std::optional<std::pair<text_edit::position_type, text_edit::position_type>> iSelectedUri;
         std::optional<password_bits> iPasswordBits;
+        std::vector<undo_step> iUndo; // most recent last
+        std::vector<undo_step> iRedo;
+        std::size_t iUndoLimit = 1000u;
+        bool iNewUndoStep = false; // the next change is the first of several to be undone together
         std::vector<position_type> iBookmarks;
+        std::vector<std::pair<position_type, position_type>> iHiddenText;
         texture iBookmarkIcon;
         std::unique_ptr<inline_objects> iInlineObjects;
         bool iRichText = false; // rich text has been imported: its markup padding (below, else CSS defaults) adds to padding()
@@ -905,4 +976,4 @@ namespace neogfx
     };
 
     extern template class basic_glyph_text_content<text_edit::glyph_container_type>;
-}
+}

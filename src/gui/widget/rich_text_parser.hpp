@@ -25,6 +25,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -82,6 +83,8 @@ namespace neogfx::rich_text
         bool codeShade = false; // Markdown code span / code block background
         bool superscript = false;
         bool subscript = false;
+        bool heading = false;
+        std::uint32_t table = 0; // the table that it's in, if any: its rows are paragraphs, and their cells are separated by tabs
         double fontScale = 1.0; // relative to the widget's font size
         std::optional<double> pointSize; // absolute; overrides fontScale
         std::optional<std::string> fontFamily;
@@ -126,6 +129,7 @@ namespace neogfx::rich_text
     {
         std::string text; // UTF-8; '\n' separates paragraphs
         std::vector<run> runs; // contiguous, non-empty, covering all of text
+        std::map<std::uint32_t, std::vector<block_alignment>> tables; // the alignments of tables' columns, for those that have any
         std::optional<css_box> body; // HTML with a <body style>: its margin plus padding (a browser's default 8px margin where
                                      // the style doesn't say), which inset all of the content
     };

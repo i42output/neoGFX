@@ -157,7 +157,9 @@ set(NEOGFX_SOURCE_FILES
     src/app/i18n.cpp
     src/app/module_resource.cpp
     src/app/native/3rdparty/tinyfiledialogs.c
+    src/app/native/pdf_print_job.cpp
     src/app/palette.cpp
+    src/app/print.cpp
     src/app/resource.cpp
     src/app/settings.cpp
     src/app/style.cpp
@@ -255,6 +257,7 @@ if(WIN32)
         src/app/native/windows_accessibility.cpp
         src/app/native/windows_basic_services.cpp
         src/app/native/windows_drag_drop.cpp
+        src/app/native/windows_print_service.cpp
         src/app/native/windows_services.cpp
         src/gfx/native/d3d12/d3d12_error.cpp
         src/gfx/native/d3d12/d3d12_graphics_backend.cpp
@@ -280,6 +283,7 @@ elseif(UNIX AND NOT APPLE)
         src/app/native/linux_accessibility.cpp
         src/app/native/linux_basic_services.cpp
         src/app/native/linux_display_server.cpp
+        src/app/native/linux_print_service.cpp
         src/app/native/linux_services.cpp
         src/app/native/wayland_display_server.cpp
         src/app/native/x11_display_server.cpp
@@ -320,6 +324,7 @@ set(NEOGFX_WIDGET_SOURCE_FILES
     src/gui/dialog/language_dialog.cpp
     src/gui/dialog/message_box.cpp
     src/gui/dialog/paragraph_dialog.cpp
+    src/gui/dialog/print_dialog.cpp
     src/gui/dialog/settings_dialog.cpp
     src/gui/layout/async_layout.cpp
     src/gui/layout/border_layout.cpp
@@ -375,6 +380,7 @@ set(NEOGFX_WIDGET_SOURCE_FILES
     src/gui/widget/table_view.cpp
     src/gui/widget/terminal.cpp
     src/gui/widget/text_edit.cpp
+    src/gui/widget/text_edit_printable.cpp
     src/gui/widget/text_field.cpp
     src/gui/widget/text_widget.cpp
     src/gui/widget/tool_title_bar.cpp
@@ -436,6 +442,8 @@ if(NEOGFX_UNITY_BUILD)
     list(FILTER _neogfx_not_unity INCLUDE REGEX "/(windows|linux|wayland|x11)_[^/]*$|/d3d12/|/vulkan_(surface|graphics_backend)\\.cpp$|/3rdparty/|/automation\\.cpp$")
     set_source_files_properties(
         ${_neogfx_not_unity}
+        src/app/native/pdf_print_job.cpp
+        src/app/print.cpp
         src/audio/audio.cpp
         src/audio/audio_device.cpp
         src/gfx/image.cpp
@@ -478,7 +486,7 @@ target_link_libraries(neogfx PRIVATE
     ${NEOGFX_SHADERC_LIBRARY}
     ${NEOGFX_FFTS_LIBRARY})
 if(WIN32)
-    target_link_libraries(neogfx PRIVATE crypt32 imm32 version winmm d2d1 shcore uxtheme $<$<CXX_COMPILER_ID:MSVC>:delayimp>)
+    target_link_libraries(neogfx PRIVATE crypt32 imm32 version winmm d2d1 d3d11 dwrite prntvpt winspool windowscodecs shcore uxtheme $<$<CXX_COMPILER_ID:MSVC>:delayimp>)
 elseif(UNIX AND NOT APPLE)
     # the Wayland protocols' client code, generated from the protocols' XML (wayland-protocols)
     find_program(NEOGFX_WAYLAND_SCANNER wayland-scanner REQUIRED)

@@ -20,8 +20,10 @@
 #include <neogfx/neogfx.hpp>
 
 #include <neogfx/gui/widget/button.ipp>
-#include <neogfx/gui/widget/i_push_button.hpp>
-#include <neogfx/gui/widget/i_toolbar_button.hpp>
+// (their "extern template" declarations have to come before the instantiations below: another file in a unity build may include them)
+#include <neogfx/gui/widget/push_button.hpp>
+#include <neogfx/gui/widget/radio_button.hpp>
+#include <neogfx/gui/widget/toolbar_button.hpp>
 
 namespace neogfx
 {

@@ -21,6 +21,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <utility>
 
 #include <neogfx/app/i_app.hpp>
 #include <neogfx/gui/widget/i_widget.hpp>
@@ -514,50 +515,70 @@ namespace neogfx
             throw element_already_clicked();
         scoped_property_transition_suppression sts{ Position };
         iClickedElement = aElement;
+        // glides to where scrolling at once would have ended up, which needn't be by aDelta (an item view scrolls to a whole item)
+        auto const scroll = [this](value_type aDelta)
+        {
+            auto const set_position_unclicked = [this](value_type aPosition)
+            {
+                auto const clicked = std::exchange(iClickedElement, scrollbar_element::None);
+                set_position(aPosition);
+                iClickedElement = clicked;
+            };
+            auto const current = position();
+            auto const inProgress = gliding() ? iGlide : std::nullopt;
+            auto const from = inProgress ? inProgress->target : current;
+            iGlide = std::nullopt;
+            set_position_unclicked(from);
+            set_position(from + aDelta);
+            auto const to = position();
+            set_position_unclicked(current);
+            iGlide = inProgress;
+            glide(to - from);
+        };
         switch (aElement)
         {
         case scrollbar_element::UpButton:
-            set_position(position() - step());
-            iTimer = std::make_shared<widget_timer>(as_widget(), [this](widget_timer& aTimer)
+            scroll(-step());
+            iTimer = std::make_shared<widget_timer>(as_widget(), [this, scroll](widget_timer& aTimer)
             {
                 aTimer.set_duration(std::chrono::milliseconds{ 50 });
                 aTimer.again();
                 scoped_property_transition_suppression sts{ Position };
                 if (!iPaused)
-                    set_position(position() - step());
+                    scroll(-step());
             }, std::chrono::milliseconds{ 500 });
             break;
         case scrollbar_element::DownButton:
-            set_position(position() + step());
-            iTimer = std::make_shared<widget_timer>(as_widget(), [this](widget_timer& aTimer)
+            scroll(step());
+            iTimer = std::make_shared<widget_timer>(as_widget(), [this, scroll](widget_timer& aTimer)
             {
                 aTimer.set_duration(std::chrono::milliseconds{ 50 });
                 aTimer.again();
                 scoped_property_transition_suppression sts{ Position };
                 if (!iPaused)
-                    set_position(position() + step());
+                    scroll(step());
             }, std::chrono::milliseconds{ 500 });
             break;
         case scrollbar_element::PageUpArea:
-            set_position(position() - page());
-            iTimer = std::make_shared<widget_timer>(as_widget(), [this](widget_timer& aTimer)
+            scroll(-page());
+            iTimer = std::make_shared<widget_timer>(as_widget(), [this, scroll](widget_timer& aTimer)
             {
                 aTimer.set_duration(std::chrono::milliseconds{ 50 });
                 aTimer.again();
                 scoped_property_transition_suppression sts{ Position };
                 if (!iPaused)
-                    set_position(position() - page());
+                    scroll(-page());
             }, std::chrono::milliseconds{ 500 });
             break;
         case scrollbar_element::PageDownArea:
-            set_position(position() + page());
-            iTimer = std::make_shared<widget_timer>(as_widget(), [this](widget_timer& aTimer)
+            scroll(page());
+            iTimer = std::make_shared<widget_timer>(as_widget(), [this, scroll](widget_timer& aTimer)
             {
                 aTimer.set_duration(std::chrono::milliseconds{ 50 });
                 aTimer.again();
                 scoped_property_transition_suppression sts{ Position };
                 if (!iPaused)
-                    set_position(position() + page());
+                    scroll(page());
             }, std::chrono::milliseconds{ 500 });
             break;
         case scrollbar_element::Thumb:
@@ -669,7 +690,7 @@ namespace neogfx
     bool scrollbar::gliding() const
     {
         // (a glide is over if anything else has since scrolled, or is about to)
-        return iGlide != std::nullopt && clicked_element() == scrollbar_element::None && position() == glide_position();
+        return iGlide != std::nullopt && clicked_element() != scrollbar_element::Thumb && position() == glide_position();
     }
 
     scrollbar::value_type scrollbar::shift(value_type aDelta)
@@ -711,13 +732,12 @@ namespace neogfx
         bool const finished = std::abs(iGlide->target - iGlide->position) < 0.5;
         if (finished)
             iGlide->position = iGlide->target;
-        auto const newPosition = iGlide->position;
-        if (finished)
-            iGlide = std::nullopt;
         else
             iGlideTimer->again();
         scoped_property_transition_suppression sts{ Position };
-        set_position(newPosition);
+        set_position(iGlide->position);
+        if (finished)
+            iGlide = std::nullopt; // (only now, so that what is told of the new position can tell that it was a glide's)
     }
 
     bool scrollbar::transition_set() const noexcept

@@ -210,9 +210,13 @@ namespace neogfx
             glCheck(glDeleteFramebuffers(1, &iFrameBuffer));
         }
 
+        // (the exact size at first, as most windows are never made bigger; with room to grow once one is, so that dragging its edge
+        // doesn't create a frame buffer for every size on the way, but not to more than its display's size: a window seldom is)
+        size const newExtents = iFrameBufferExtents == size{} ? extents() :
+            (extents() * 1.5).min(service<i_surface_manager>().display(surface_window()).rect().extents()).max(extents());
         iFrameBufferExtents = size{
-            iFrameBufferExtents.cx < extents().cx ? extents().cx * 1.5f : iFrameBufferExtents.cx,
-            iFrameBufferExtents.cy < extents().cy ? extents().cy * 1.5f : iFrameBufferExtents.cy }.max(size{ 32, 32 }).ceil();
+            iFrameBufferExtents.cx < extents().cx ? newExtents.cx : iFrameBufferExtents.cx,
+            iFrameBufferExtents.cy < extents().cy ? newExtents.cy : iFrameBufferExtents.cy }.max(size{ 32, 32 }).ceil();
 
         glCheck(glGenFramebuffers(1, &iFrameBuffer));
         glCheck(glBindFramebuffer(GL_FRAMEBUFFER, iFrameBuffer));

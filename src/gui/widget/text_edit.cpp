@@ -277,10 +277,12 @@ namespace neogfx
             position_type end;
             object original;
             style originalStyle;
+            std::size_t undoDepth; // the number of undo steps before the edit's
         };
         std::optional<edit_state> editing;
         dimension clampWidth = 0.0;
         dimension widestImage = 0.0; // the widest any image asked to be, before clamping
+        scalar scale = 1.0; // of images (for printing)
 
         explicit inline_objects(text_edit& aOwner) :
             owner{ aOwner }
@@ -666,6 +668,7 @@ namespace neogfx
                             extents = size{ *aObject.width, extents.cy * *aObject.width / extents.cx };
                         else if (aObject.height)
                             extents = size{ extents.cx * *aObject.height / extents.cy, *aObject.height };
+                        extents = extents * scale;
                         auto const maxWidth = owner.column_rect(0).width();
                         clampWidth = maxWidth;
                         widestImage = std::max(widestImage, extents.cx);
@@ -1066,7 +1069,9 @@ namespace neogfx
         iPadding{ aOther.iPadding },
         iLineSpacing{ aOther.iLineSpacing },
         iMargin{ aOther.iMargin },
-        iCenterSmallText{ aOther.iCenterSmallText }
+        iCenterSmallText{ aOther.iCenterSmallText },
+        iKeepWithNext{ aOther.iKeepWithNext },
+        iRow{ aOther.iRow }
     {
     }
 
@@ -1132,6 +1137,28 @@ namespace neogfx
         return *this;
     }
 
+    optional<bool> const& text_edit::paragraph_style::keep_with_next() const
+    {
+        return iKeepWithNext;
+    }
+
+    text_edit::paragraph_style& text_edit::paragraph_style::set_keep_with_next(optional<bool> const& aKeepWithNext)
+    {
+        iKeepWithNext = aKeepWithNext;
+        return *this;
+    }
+
+    std::optional<text_edit::paragraph_style::table_row> const& text_edit::paragraph_style::row() const
+    {
+        return iRow;
+    }
+
+    text_edit::paragraph_style& text_edit::paragraph_style::set_row(std::optional<table_row> const& aRow)
+    {
+        iRow = aRow;
+        return *this;
+    }
+
     text_edit::paragraph_style& text_edit::paragraph_style::merge(const paragraph_style& aRhs)
     {
         if (aRhs.alignment() != std::nullopt)
@@ -1144,12 +1171,16 @@ namespace neogfx
             iMargin = aRhs.margin();
         if (aRhs.center_small_text() != std::nullopt)
             iCenterSmallText = aRhs.center_small_text();
+        if (aRhs.keep_with_next() != std::nullopt)
+            iKeepWithNext = aRhs.keep_with_next();
+        if (aRhs.row() != std::nullopt)
+            iRow = aRhs.row();
         return *this;
     }
 
     bool text_edit::paragraph_style::operator==(const paragraph_style& aRhs) const
     {
-        return std::forward_as_tuple(iAlignment, iPadding, iLineSpacing, iMargin, iCenterSmallText) == std::forward_as_tuple(aRhs.iAlignment, aRhs.iPadding, aRhs.iLineSpacing, aRhs.iMargin, aRhs.iCenterSmallText);
+        return std::forward_as_tuple(iAlignment, iPadding, iLineSpacing, iMargin, iCenterSmallText, iKeepWithNext, iRow) == std::forward_as_tuple(aRhs.iAlignment, aRhs.iPadding, aRhs.iLineSpacing, aRhs.iMargin, aRhs.iCenterSmallText, aRhs.iKeepWithNext, aRhs.iRow);
     }
 
     bool text_edit::paragraph_style::operator!=(const paragraph_style& aRhs) const
@@ -1159,7 +1190,7 @@ namespace neogfx
 
     bool text_edit::paragraph_style::operator<(const paragraph_style& aRhs) const
     {
-        return std::forward_as_tuple(iAlignment, iPadding, iLineSpacing, iMargin, iCenterSmallText) < std::forward_as_tuple(aRhs.iAlignment, aRhs.iPadding, aRhs.iLineSpacing, aRhs.iMargin, aRhs.iCenterSmallText);
+        return std::forward_as_tuple(iAlignment, iPadding, iLineSpacing, iMargin, iCenterSmallText, iKeepWithNext, iRow) < std::forward_as_tuple(aRhs.iAlignment, aRhs.iPadding, aRhs.iLineSpacing, aRhs.iMargin, aRhs.iCenterSmallText, aRhs.iKeepWithNext, aRhs.iRow);
     }
 
     text_edit::style::style() : 
@@ -1317,7 +1348,8 @@ namespace neogfx
         multiple_text_changes(text_edit& aOwner) : 
             iOwner(aOwner)
         {
-            ++iOwner.iSuppressTextChangedNotification;
+            if (iOwner.iSuppressTextChangedNotification++ == 0u)
+                iOwner.iNewUndoStep = true;
         }
         ~multiple_text_changes()
         {
@@ -1368,11 +1400,14 @@ namespace neogfx
         std::string const delimiter = original.display ? "$$" : "$";
         auto editStyle = originalStyle;
         editStyle.character().set_paper_color(owner.default_text_color().with_alpha(0.12));
+        if (!owner.iUndo.empty())
+            owner.iUndo.back().typing = false;
+        auto const undoDepth = owner.iUndo.size();
         {
             multiple_text_changes mtc{ owner };
             owner.delete_text(aPosition, aPosition + 1);
             auto const length = static_cast<position_type>(owner.insert_text(aPosition, string{ delimiter + original.source + delimiter }, format{ editStyle }));
-            editing = edit_state{ aPosition, aPosition + length, original, originalStyle };
+            editing = edit_state{ aPosition, aPosition + length, original, originalStyle, undoDepth };
         }
         // the caret goes before the closing delimiter
         owner.cursor().set_position(editing->end - static_cast<position_type>(delimiter.size()));
@@ -1431,6 +1466,20 @@ namespace neogfx
                 objectFormat.style = state.originalStyle;
                 objectFormat.tag = owner.create_tag(inline_object_ttid(), result).first;
                 owner.insert_text(start, string{ "\xEF\xBF\xBC" }, objectFormat);
+            }
+        }
+        // the whole edit is undone in one step, or needn't be if it made no difference
+        if (auto& steps = owner.iUndo; state.undoDepth < steps.size())
+        {
+            if (!remove && result.source == state.original.source && result.display == state.original.display)
+                owner.forget_changes(steps, state.undoDepth);
+            else
+            {
+                auto& edit = steps[state.undoDepth];
+                edit.typing = false;
+                for (auto i = state.undoDepth + 1u; i < steps.size(); ++i)
+                    std::move(steps[i].changes.begin(), steps[i].changes.end(), std::back_inserter(edit.changes));
+                steps.resize(state.undoDepth + 1u);
             }
         }
         // keep the caret where it was relative to the text around the formula
@@ -1720,6 +1769,8 @@ namespace neogfx
                 continue;
             for (auto paintLine = line; paintLine != lines.end(); paintLine++)
             {
+                if (hidden(paintLine->paragraph()))
+                    continue;
                 point linePos = columnRectSansPadding.top_left() + point{ -horizontal_scrollbar().position(), paintLine->ypos() - top};
                 if (linePos.y + paintLine->extents.cy < clipRect.top() || linePos.y + paintLine->extents.cy < update_rect().top())
                     continue;
@@ -2227,7 +2278,12 @@ namespace neogfx
             if (cursor().anchor() != cursor().position())
                 cursor().set_anchor(cursor().position());
             else if (!read_only() && (iCaps & (text_edit_caps::SingleLine | text_edit_caps::OnlyAccept)) != text_edit_caps::None)
-                set_text(string{});
+            {
+                // (deleted rather than cleared so that it can be undone: Escape might have been pressed by mistake)
+                auto const length = static_cast<position_type>(iText.size());
+                cursor().set_position(0);
+                delete_text(0, length);
+            }
             break;
         default:
             handled = framed_scrollable_widget::key_pressed(aScanCode, aKeyCode, aKeyModifier);
@@ -2380,12 +2436,12 @@ namespace neogfx
 
     bool text_edit::can_undo() const
     {
-        return iPreviousText != iText;
+        return !read_only() && !iUndo.empty();
     }
 
     bool text_edit::can_redo() const
     {
-        return iPreviousText != iText;
+        return !read_only() && !iRedo.empty();
     }
 
     bool text_edit::can_cut() const
@@ -2415,24 +2471,350 @@ namespace neogfx
 
     void text_edit::undo(i_clipboard&)
     {
-        // todo: more intelligent undo
-        if (iInlineObjects)
-            iInlineObjects->editing.reset();
-        iText.swap(iPreviousText);
-        iUtf8TextCache = std::nullopt;
-        std::erase_if(iBookmarks, [&](position_type aBookmark) { return aBookmark > static_cast<position_type>(iText.size()); });
-
-        refresh_paragraph(iText.begin(), 0);
-        update();
-        cursor().set_position(iText.size());
-        if (iPreviousText != iText)
-            notify_text_changed();
+        if (can_undo())
+            replay_changes(iUndo, iRedo);
     }
 
-    void text_edit::redo(i_clipboard& aClipboard)
+    void text_edit::redo(i_clipboard&)
     {
-        // todo: more intelligent redo
-        undo(aClipboard);
+        if (can_redo())
+            replay_changes(iRedo, iUndo);
+    }
+
+    void text_edit::make_print_copy(text_edit& aCopy, scalar aScale) const
+    {
+        // on paper the text is dark: text that was light, to be seen on a dark background, is darkened, and dark papers are left out
+        auto const is_light = [](color const& aColor) { return aColor.red() * 0.299 + aColor.green() * 0.587 + aColor.blue() * 0.114 >= 128.0; };
+        bool const darkBackground = is_light(default_text_color());
+        auto const to_paper = [&](style aStyle)
+        {
+            auto& character = aStyle.character();
+            if (character.font() != std::nullopt)
+                character.set_font(character.font()->with_size(character.font()->size() * aScale));
+            if (darkBackground)
+            {
+                auto const darkened = [&](text_color const& aColor) -> text_color
+                {
+                    if (!std::holds_alternative<color>(aColor))
+                        return aColor;
+                    auto const& c = std::get<color>(aColor);
+                    auto const hsl = c.to_hsl();
+                    return color{ c.with_lightness(std::min(hsl.lightness(), hsl.saturation() < 0.1 ? 1.0 - hsl.lightness() : 0.35)) }.with_alpha(c.alpha());
+                };
+                if (character.text_color() != neolib::none)
+                    character.set_text_color(darkened(character.text_color()));
+                if (character.glyph_color() != neolib::none)
+                    character.set_glyph_color(darkened(character.glyph_color()));
+                if (auto const paper = character.paper_color(); std::holds_alternative<color>(paper) && !is_light(std::get<color>(paper)))
+                    character.set_paper_color();
+            }
+            auto& paragraph = aStyle.paragraph();
+            if (paragraph.padding() != std::nullopt)
+                paragraph.set_padding(neogfx::padding{ paragraph.padding().value() * aScale });
+            if (paragraph.margin() != std::nullopt)
+                paragraph.set_margin(neogfx::margin{ paragraph.margin().value() * aScale });
+            if (paragraph.line_spacing() != std::nullopt)
+                paragraph.set_line_spacing(paragraph.line_spacing().value() * aScale);
+            return aStyle;
+        };
+        aCopy.set_undo_limit(0u);
+        aCopy.clear();
+        auto defaultStyle = to_paper(default_style());
+        defaultStyle.character().set_font(font().with_size(font().size() * aScale));
+        if (defaultStyle.character().text_color() == neolib::none)
+            defaultStyle.character().set_text_color(text_color{ color::Black });
+        defaultStyle.character().set_paper_color();
+        aCopy.set_default_style(defaultStyle);
+        aCopy.set_alignment(alignment());
+        aCopy.set_tab_stop_hint(iTabStopHint);
+        aCopy.set_columns(columns());
+        for (std::size_t c = 0; c < columns(); ++c)
+        {
+            auto info = column(c);
+            info.padding = neogfx::padding{ info.padding * aScale };
+            if (info.minWidth)
+                info.minWidth = *info.minWidth * aScale;
+            if (info.maxWidth)
+                info.maxWidth = *info.maxWidth * aScale;
+            if (info.style)
+                info.style = to_paper(*info.style);
+            aCopy.set_column(c, info);
+        }
+        if (iInlineObjects)
+        {
+            aCopy.iInlineObjects = std::make_unique<inline_objects>(aCopy);
+            aCopy.iInlineObjects->scale = aScale;
+            for (auto const& [uri, image] : iInlineObjects->images)
+                if (image.state == inline_objects::image_entry::state_e::Loaded)
+                {
+                    auto& copied = aCopy.iInlineObjects->images[uri];
+                    copied.state = image.state;
+                    copied.image = image.image;
+                }
+        }
+        // runs of the same style and tag, by their ends in the UTF-8 text
+        struct run
+        {
+            std::ptrdiff_t end;
+            style_cookie style;
+            tag_cookie tag;
+        };
+        std::vector<run> runs;
+        std::string text;
+        std::u32string part;
+        auto const finish_run = [&](style_cookie aStyle, tag_cookie aTag)
+        {
+            text += neolib::utf32_to_utf8(part);
+            part.clear();
+            runs.push_back(run{ static_cast<std::ptrdiff_t>(text.size()), aStyle, aTag });
+        };
+        for (auto ch = iText.begin(); ch != iText.end(); ++ch)
+        {
+            part += ch->character;
+            if (auto const next = std::next(ch); next == iText.end() || next->style != ch->style || next->tag != ch->tag)
+                finish_run(ch->style, ch->tag);
+        }
+        std::map<style_cookie, style> styles;
+        std::map<tag_cookie, tag_ptr> tags;
+        for (auto const& r : runs)
+        {
+            if (auto const existing = iStyleMap.find(r.style); !styles.contains(r.style))
+                styles.emplace(r.style, existing != iStyleMap.end() ? to_paper(**existing) : defaultStyle);
+            if (auto const existing = iTagMap.find(r.tag); existing != iTagMap.end() && !tags.contains(r.tag))
+            {
+                auto const& tag = **existing;
+                if (tag.ttid() == inline_object_ttid() && tag.has_data())
+                    tags[r.tag] = aCopy.create_tag(inline_object_ttid(), *static_cast<inline_objects::object const*>(tag.data())).first;
+                else if (tag.ttid() == list_marker_ttid())
+                    tags[r.tag] = aCopy.create_tag(list_marker_ttid(), 0).first;
+            }
+        }
+        format f;
+        f.style = style_callback{ [&, next = runs.begin()](std::ptrdiff_t aFrom) mutable -> std::tuple<style const&, std::ptrdiff_t>
+            {
+                while (next != runs.end() && next->end <= aFrom)
+                    ++next;
+                return { styles.at(next->style), next->end };
+            } };
+        f.tag = tag_ptr_callback{ [&, next = runs.begin()](std::ptrdiff_t aFrom) mutable -> std::tuple<tag_ptr, std::ptrdiff_t>
+            {
+                while (next != runs.end() && next->end <= aFrom)
+                    ++next;
+                auto const tag = tags.find(next->tag);
+                return { tag != tags.end() ? tag->second : tag_ptr{}, next->end };
+            } };
+        if (!text.empty())
+            aCopy.do_insert_text(0, string{ text }, f, false, false);
+    }
+
+    std::vector<text_edit::print_page> text_edit::print_pages(dimension aHeight) const
+    {
+        // what isn't split: a line or, if there are columns, a row of them
+        struct unit
+        {
+            coordinate top;
+            coordinate bottom;
+            bool keepWithNext;
+        };
+        std::vector<unit> units;
+        std::size_t paragraphFirst = 0;
+        std::optional<std::size_t> previousParagraph;
+        bool keepPrevious = false;
+        auto const finish_paragraph = [&]()
+        {
+            // no line of a paragraph is left on its own on a page
+            if (units.size() - paragraphFirst >= 2u)
+            {
+                units[paragraphFirst].keepWithNext = true;
+                units[units.size() - 2u].keepWithNext = true;
+            }
+        };
+        std::vector<glyph_line const*> lines;
+        for (auto const& column : iGlyphColumns)
+            for (auto const& line : column.lines)
+                if (!hidden(line.paragraph()))
+                    lines.push_back(&line);
+        std::stable_sort(lines.begin(), lines.end(), [](glyph_line const* lhs, glyph_line const* rhs) { return lhs->paragraphIndex < rhs->paragraphIndex; });
+        for (auto const line : lines)
+        {
+            auto const top = line->ypos(), bottom = top + line->extents.cy;
+            if (previousParagraph != line->paragraphIndex)
+            {
+                if (previousParagraph)
+                    finish_paragraph();
+                previousParagraph = line->paragraphIndex;
+                paragraphFirst = units.size();
+                units.push_back({ top, bottom, false });
+                auto const& paragraph = line->paragraph();
+                bool const empty = std::all_of(paragraph.glyph_begin(), paragraph.glyph_end(), [](glyph_char const& g) { return is_whitespace(g); });
+                bool const keep = glyph_style(paragraph.glyph_begin(), iColumns[0]).paragraph().keep_with_next().as_std_optional().value_or(false);
+                keepPrevious = keep || (keepPrevious && empty); // (a blank line after a heading doesn't come between it and what follows)
+                units.back().keepWithNext = keepPrevious;
+            }
+            else if (iGlyphColumns.size() > 1u)
+            {
+                units.back().top = std::min(units.back().top, top);
+                units.back().bottom = std::max(units.back().bottom, bottom);
+            }
+            else
+            {
+                units.back().keepWithNext = false;
+                units.push_back({ top, bottom, keepPrevious });
+            }
+        }
+        if (previousParagraph)
+            finish_paragraph();
+        std::vector<print_page> pages;
+        for (std::size_t first = 0; first < units.size();)
+        {
+            auto const top = units[first].top;
+            auto last = first; // (past the last that fits)
+            while (last < units.size() && units[last].bottom - top <= aHeight)
+                ++last;
+            if (last == first)
+            {
+                // taller than a page: split wherever the pages end
+                for (auto y = top; y < units[first].bottom; y += aHeight)
+                    pages.push_back({ y, std::min(y + aHeight, units[first].bottom) });
+                ++first;
+                continue;
+            }
+            auto next = last;
+            if (last < units.size())
+            {
+                while (next > first && units[next - 1u].keepWithNext)
+                    --next;
+                if (next == first) // (more is to be kept together than fits)
+                    next = last;
+            }
+            pages.push_back({ top, units[next - 1u].bottom });
+            first = next;
+        }
+        if (pages.empty())
+            pages.push_back({ 0.0, 0.0 });
+        return pages;
+    }
+
+    void text_edit::draw_print_page(i_graphics_context& aGc, point const& aPosition, print_page const& aPage) const
+    {
+        scoped_scissor scissor{ aGc, rect{ aPosition - point{ column_rect(0).x, 0.0 }, size{ page_rect().right() + font().height(), std::ceil(aPage.bottom - aPage.top) + 1.0 } } };
+        for (std::size_t c = 0; c < iGlyphColumns.size(); ++c)
+        {
+            auto const& column = iGlyphColumns[c];
+            for (auto line = column.lines.begin(); line != column.lines.end(); ++line)
+                if (!hidden(line->paragraph()) && line->ypos() < aPage.bottom && line->ypos() + line->extents.cy > aPage.top)
+                    draw_glyphs(aGc, aPosition + point{ column_rect(c).x - page_rect().x + line->xpos(), std::round(line->ypos() - aPage.top) }, column, line);
+        }
+    }
+
+    std::size_t text_edit::undo_limit() const
+    {
+        return iUndoLimit;
+    }
+
+    void text_edit::set_undo_limit(std::size_t aSteps)
+    {
+        iUndoLimit = aSteps;
+        if (iUndo.size() > iUndoLimit)
+        {
+            auto const excess = std::next(iUndo.begin(), iUndo.size() - iUndoLimit);
+            for (auto step = iUndo.begin(); step != excess; ++step)
+                for (auto const& change : step->changes)
+                    release_styles(change.removed);
+            iUndo.erase(iUndo.begin(), excess);
+        }
+        if (iUndoLimit == 0u)
+            forget_changes(iRedo);
+    }
+
+    void text_edit::release_styles(std::vector<document_char> const& aText)
+    {
+        for (auto const& ch : aText)
+        {
+            auto const existingStyle = iStyleMap.find(ch.style);
+            if (existingStyle != iStyleMap.end())
+                (**existingStyle).release();
+        }
+    }
+
+    void text_edit::forget_changes(std::vector<undo_step>& aSteps, std::size_t aFrom)
+    {
+        for (auto step = std::next(aSteps.begin(), aFrom); step != aSteps.end(); ++step)
+            for (auto const& change : step->changes)
+                release_styles(change.removed);
+        aSteps.resize(aFrom);
+    }
+
+    void text_edit::record_change(text_change&& aChange)
+    {
+        forget_changes(iRedo);
+        if (iUndoLimit == 0u || read_only())
+        {
+            release_styles(aChange.removed);
+            forget_changes(iUndo);
+            return;
+        }
+        // changes made together are undone together
+        bool const together = (iSuppressTextChangedNotification != 0u && !iNewUndoStep && !iUndo.empty());
+        iNewUndoStep = false;
+        if (together)
+        {
+            iUndo.back().changes.push_back(std::move(aChange));
+            return;
+        }
+        // typing is undone a word at a time, and a run of single deletions all at once
+        bool const typed = (aChange.removed.size() + aChange.inserted == 1u);
+        if (typed && !iUndo.empty() && iUndo.back().typing)
+        {
+            auto& last = iUndo.back().changes.back();
+            if (aChange.inserted == 1 && last.removed.empty() && last.position + last.inserted == aChange.position)
+            {
+                auto const is_space = [&](position_type p) { return iText[p].character == U' ' || iText[p].character == U'\t' || iText[p].character == U'\n' || iText[p].character == U'\r'; };
+                if (!is_space(aChange.position - 1) || is_space(aChange.position))
+                {
+                    ++last.inserted;
+                    return;
+                }
+            }
+            else if (aChange.inserted == 0 && last.inserted == 0 && 
+                (aChange.position == last.position || aChange.position + 1 == last.position)) // Delete, Backspace
+            {
+                last.removed.insert(aChange.position == last.position ? last.removed.end() : last.removed.begin(), aChange.removed.front());
+                last.position = aChange.position;
+                return;
+            }
+        }
+        iUndo.push_back(undo_step{ {}, typed });
+        iUndo.back().changes.push_back(std::move(aChange));
+        if (iUndo.size() > iUndoLimit && !(iInlineObjects && iInlineObjects->editing))
+            set_undo_limit(iUndoLimit);
+    }
+
+    void text_edit::replay_changes(std::vector<undo_step>& aFrom, std::vector<undo_step>& aTo)
+    {
+        multiple_text_changes mtc{ *this };
+        auto step = std::move(aFrom.back());
+        aFrom.pop_back();
+        if (!aFrom.empty())
+            aFrom.back().typing = false;
+        undo_step inverse;
+        position_type cursorPosition = 0;
+        for (auto change = step.changes.rbegin(); change != step.changes.rend(); ++change)
+        {
+            // the start of a formula's edit is being undone: it isn't being edited any more
+            if (iInlineObjects && iInlineObjects->editing && change->position <= iInlineObjects->editing->start)
+                iInlineObjects->editing.reset();
+            if (static_cast<position_type>(cursor().position()) > change->position || static_cast<position_type>(cursor().anchor()) > change->position)
+                cursor().set_position(change->position); // (not left beyond the end of the text)
+            auto taken = take_text(change->position, change->position + change->inserted);
+            put_text(change->position, change->removed);
+            cursorPosition = change->position + static_cast<position_type>(change->removed.size());
+            inverse.changes.push_back(text_change{ change->position, std::move(taken), static_cast<position_type>(change->removed.size()) });
+        }
+        aTo.push_back(std::move(inverse));
+        update();
+        cursor().set_position(cursorPosition);
+        notify_text_changed();
     }
 
     void text_edit::cut(i_clipboard& aClipboard)
@@ -2637,17 +3019,31 @@ namespace neogfx
                     auto const documentPos = document_hit_test(cursorPos, false);
                     cursor().set_position(documentPos, aMoveAnchor);
                 }
+                else if (hidden(iGlyphParagraphs.back()))
+                    break;
                 else if (currentPosition.lineEnd.value() == glyphs().end() || is_line_breaking_whitespace(*currentPosition.lineEnd.value()))
                     cursor().set_position(iText.size(), aMoveAnchor);
             }
             break;
         case cursor::Left:
             if (cursor().position() > 0)
-                cursor().set_position(cursor().position() - 1, aMoveAnchor);
+            {
+                auto p = cursor().position() - 1;
+                for (auto r = iHiddenText.rbegin(); r != iHiddenText.rend(); ++r) // (over hidden text to what's before it)
+                    if (is_hidden(p) && r->first <= static_cast<position_type>(p) && r->first > 0)
+                        p = r->first - 1;
+                cursor().set_position(p, aMoveAnchor);
+            }
             break;
         case cursor::Right:
             if (cursor().position() < iText.size())
-                cursor().set_position(cursor().position() + 1, aMoveAnchor);
+            {
+                auto p = cursor().position() + 1;
+                for (auto const& r : iHiddenText) // (over hidden text to what's after it, if anything is)
+                    if (is_hidden(p) && r.first <= static_cast<position_type>(p) && r.second >= static_cast<position_type>(p) && !is_hidden(r.second))
+                        p = r.second;
+                cursor().set_position(p, aMoveAnchor);
+            }
             break;
         default:
             break;
@@ -2883,8 +3279,10 @@ namespace neogfx
         {
             std::u32string part;
             part.assign(iText.begin() + aStart, iText.begin() + aEnd);
+            auto const hiddenText = iHiddenText;
             delete_text(aStart, aEnd);
             insert_text(aStart, string{ neolib::utf32_to_utf8(part) }, { aStyle });
+            set_hidden_text(hiddenText);
             return;
         }
         // (the style's cookie, as inserting text with it would give it (the default style: none, unless it is persisted))
@@ -2916,7 +3314,12 @@ namespace neogfx
             changed = true;
         }
         if (changed)
+        {
+            if (!iGlyphParagraphs.empty())
+                for (auto p = character_to_paragraph(aStart).paragraphIndex; p < iGlyphParagraphs.size() && iGlyphParagraphs[p].text_begin_index() < aEnd; ++p)
+                    iGlyphParagraphs[p].laidOut = {};
             update();
+        }
     }
 
     text_edit::style text_edit::next_style() const
@@ -3142,6 +3545,11 @@ namespace neogfx
             paragraph = std::prev(paragraph);
         if (paragraph == iGlyphParagraphs.begin() && adjustedPosition.y < paragraph->ypos)
             return std::make_pair(0, false);
+        // (hidden paragraphs are at the position of the next that isn't)
+        while (hidden(*paragraph) && std::next(paragraph) != iGlyphParagraphs.end())
+            ++paragraph;
+        while (hidden(*paragraph) && paragraph != iGlyphParagraphs.begin())
+            --paragraph;
         if (columnIndex > paragraph->columnBreaks.size())
         {
             // the paragraph's last segment spans the remaining columns
@@ -3282,8 +3690,10 @@ namespace neogfx
             iInlineObjects->hover_link(std::nullopt);
         }
         cursor().set_position(0);
-        iPreviousText = iText;
+        bool const hadText = !iText.empty();
         iText.clear();
+        iUndo.clear(); // (their styles and tags are about to go)
+        iRedo.clear();
         glyphs().clear();
         iGlyphParagraphs.clear();
         iUtf8TextCache = std::nullopt;
@@ -3292,10 +3702,11 @@ namespace neogfx
         iTags.clear();
         iTagMap.clear();
         iBookmarks.clear();
+        iHiddenText.clear();
         iRichText = false;
         iMarkupPadding = std::nullopt;
         refresh_columns();
-        if (iPreviousText != iText && !iUpdatingContents)
+        if (hadText && !iUpdatingContents)
             notify_text_changed();
     }
 
@@ -3381,22 +3792,32 @@ namespace neogfx
         if (aStart == aEnd)
             return;
 
-        auto eraseBegin = iText.begin() + aStart;
-        auto eraseEnd = iText.begin() + aEnd;
-        auto eraseAmount = eraseEnd - eraseBegin;
-
-        iPreviousText = iText;
-        iUtf8TextCache = std::nullopt;
-
-        for (auto& ch : std::ranges::subrange(eraseBegin, eraseEnd))
+        for (auto const& ch : std::ranges::subrange(iText.begin() + aStart, iText.begin() + aEnd))
         {
-            auto existingStyle = iStyleMap.find(ch.style);
-            if (existingStyle != iStyleMap.end())
-                (**existingStyle).release();
             auto existingTag = iTagMap.find(ch.tag);
             if (existingTag != iTagMap.end())
                 (**existingTag).release();
         }
+
+        record_change(text_change{ aStart, take_text(aStart, aEnd), 0 });
+
+        update();
+
+        notify_text_changed();
+    }
+
+    std::vector<text_edit::document_char> text_edit::take_text(position_type aStart, position_type aEnd)
+    {
+        if (aStart == aEnd)
+            return {};
+
+        auto eraseBegin = iText.begin() + aStart;
+        auto eraseEnd = iText.begin() + aEnd;
+        auto eraseAmount = eraseEnd - eraseBegin;
+        std::vector<document_char> result(eraseBegin, eraseEnd);
+
+        iUtf8TextCache = std::nullopt;
+
         for (auto& bookmark : iBookmarks)
         {
             if (bookmark >= aEnd)
@@ -3404,15 +3825,38 @@ namespace neogfx
             else if (bookmark > aStart)
                 bookmark = aStart;
         }
+        for (auto& range : iHiddenText)
+            for (auto position : { &range.first, &range.second })
+                *position = (*position >= aEnd ? *position - eraseAmount : std::min(*position, aStart));
+        std::erase_if(iHiddenText, [](auto const& range) { return range.first >= range.second; });
         if (iInlineObjects)
             iInlineObjects->text_deleted(aStart, aEnd);
         iBookmarks.erase(std::unique(iBookmarks.begin(), iBookmarks.end()), iBookmarks.end());
         refresh_paragraph(iText.erase(eraseBegin, eraseEnd), -eraseAmount);
+        return result;
+    }
 
-        update();
+    void text_edit::put_text(position_type aPosition, std::vector<document_char> const& aText)
+    {
+        if (aText.empty())
+            return;
+        iUtf8TextCache = std::nullopt;
+        iText.insert(iText.begin() + aPosition, aText.begin(), aText.end());
+        text_inserted(aPosition, static_cast<position_type>(aText.size()));
+        refresh_paragraph(iText.begin() + aPosition, static_cast<std::ptrdiff_t>(aText.size()));
+    }
 
-        if (iPreviousText != iText)
-            notify_text_changed();
+    void text_edit::text_inserted(position_type aPosition, position_type aLength)
+    {
+        for (auto& bookmark : iBookmarks)
+            if (bookmark > aPosition)
+                bookmark += aLength;
+        for (auto& range : iHiddenText)
+            for (auto position : { &range.first, &range.second })
+                if (*position > aPosition)
+                    *position += aLength;
+        if (iInlineObjects)
+            iInlineObjects->text_inserted(aPosition, aLength);
     }
 
     std::vector<text_edit::position_type> const& text_edit::bookmarks() const
@@ -3448,6 +3892,32 @@ namespace neogfx
             iBookmarks.clear();
             update();
         }
+    }
+
+    std::vector<std::pair<text_edit::position_type, text_edit::position_type>> const& text_edit::hidden_text() const
+    {
+        return iHiddenText;
+    }
+
+    void text_edit::set_hidden_text(std::vector<std::pair<position_type, position_type>> const& aRanges)
+    {
+        if (iHiddenText != aRanges)
+        {
+            iHiddenText = aRanges;
+            refresh_columns(true);
+        }
+    }
+
+    bool text_edit::is_hidden(position_type aPosition) const
+    {
+        return !iHiddenText.empty() && !iGlyphParagraphs.empty() && hidden(iGlyphParagraphs[character_to_paragraph(aPosition).paragraphIndex]);
+    }
+
+    bool text_edit::hidden(glyph_paragraph const& aParagraph) const
+    {
+        auto const range = std::upper_bound(iHiddenText.begin(), iHiddenText.end(), aParagraph.text_begin_index(),
+            [](position_type p, auto const& r) { return p < r.first; });
+        return range != iHiddenText.begin() && aParagraph.text_begin_index() < std::prev(range)->second;
     }
 
     bool text_edit::same_paragraph(position_type aFirstGlyphPos, position_type aSecondGlyphPos) const
@@ -3736,11 +4206,15 @@ namespace neogfx
 
         neolib::scoped_flag sf{ iUpdatingContents };
 
-        iPreviousText = iText;
         iUtf8TextCache = std::nullopt;
 
+        document_text previousText; // (setting the text to what it is already isn't a change)
         if (aClearFirst)
+        {
+            previousText = iText;
             clear();
+        }
+        bool lineEndingChanged = false;
 
         auto insertionPoint = iText.begin() + aPosition;
         std::size_t insertionSize = 0;
@@ -3783,6 +4257,7 @@ namespace neogfx
                         if (previousChar == '\r')
                         {
                             std::prev(next)->character = '\n';
+                            lineEndingChanged = true;
                             if (is_automatic(iLineEnding))
                                 iLineEnding = text_edit_line_ending::AutomaticCrLf;
                             discard = true;
@@ -3888,16 +4363,15 @@ namespace neogfx
             }
         }
 
-        for (auto& bookmark : iBookmarks)
-            if (bookmark > aPosition)
-                bookmark += insertionSize;
-        if (iInlineObjects)
-            iInlineObjects->text_inserted(aPosition, static_cast<position_type>(insertionSize));
+        text_inserted(aPosition, static_cast<position_type>(insertionSize));
 
         if (!aClearFirst)
             refresh_paragraph(insertionPoint, insertionSize);
         else
             refresh_paragraph(iText.begin(), 0);
+
+        if (!aClearFirst && insertionSize != 0u)
+            record_change(text_change{ aPosition, {}, static_cast<position_type>(insertionSize) });
 
         update();
         
@@ -3907,7 +4381,7 @@ namespace neogfx
             iCursorHint.x = glyph_position(cursor_glyph_position(), true).pos.x;
         }
         
-        if (iPreviousText != iText)
+        if (aClearFirst ? previousText != iText : (insertionSize != 0u || lineEndingChanged))
             notify_text_changed();
         
         return insertionSize;
@@ -4024,6 +4498,18 @@ namespace neogfx
             // paragraph margin and padding, which would otherwise add to it
             result.paragraph().set_margin(margin);
             result.paragraph().set_padding(padding);
+            if (aSpan.heading)
+                result.paragraph().set_keep_with_next(true);
+            if (aSpan.table != 0)
+            {
+                paragraph_style::table_row row{ aSpan.table };
+                if (auto const existing = document.tables.find(aSpan.table); existing != document.tables.end())
+                    for (auto const columnAlignment : existing->second)
+                        row.columns.push_back(
+                            columnAlignment == rich_text::block_alignment::Center ? neogfx::alignment::Center :
+                            columnAlignment == rich_text::block_alignment::Right ? neogfx::alignment::Right : neogfx::alignment::Left);
+                result.paragraph().set_row(row);
+            }
             return result;
         };
 
@@ -4192,8 +4678,10 @@ namespace neogfx
     {
         if (!aFrom)
             return {};
-        if (aFrom.value() < std::prev(aFrom.value()->column().lines.end()))
-            return std::next(aFrom.value());
+        auto const end = aFrom.value()->column().lines.cend();
+        for (auto line = std::next(aFrom.value()); line != end; ++line)
+            if (!hidden(line->paragraph()))
+                return line;
         return {};
     }
 
@@ -4201,8 +4689,10 @@ namespace neogfx
     {
         if (!aFrom)
             return {};
-        if (aFrom.value() > aFrom.value()->column().lines.begin())
-            return std::prev(aFrom.value());
+        auto const begin = aFrom.value()->column().lines.cbegin();
+        for (auto line = aFrom.value(); line != begin;)
+            if (!hidden((--line)->paragraph()))
+                return line;
         return {};
     }
 
@@ -4256,6 +4746,8 @@ namespace neogfx
             charsInserted -= (toParagraph.paragraphSpan.textLast - fromParagraph.paragraphSpan.textFirst);
             glyphsInserted -= (toParagraph.paragraphSpan.glyphsLast - fromParagraph.paragraphSpan.glyphsFirst);
         }
+
+        auto const firstParagraph = std::distance(iGlyphParagraphs.cbegin(), glyphParagraphsInsertPos);
 
         graphics_context gc{ *this, graphics_context::type::Unattached };
 
@@ -4345,6 +4837,8 @@ namespace neogfx
             p.ypos = 0.0;
         }
 
+        align_tables(firstParagraph, std::distance(iGlyphParagraphs.cbegin(), glyphParagraphsInsertPos));
+
         iGlyphColumns.resize(std::max(columnCount, iGlyphColumns.size()), { this });
         for (auto& column : iGlyphColumns)
             column.lines.clear();
@@ -4352,11 +4846,148 @@ namespace neogfx
         if (iPasswordBits)
             iPasswordBits.value().showPassword.show(!iText.empty());
 
-        refresh_columns();
+        refresh_columns(true); // (the other paragraphs' lines haven't changed)
     }
 
-    void text_edit::refresh_columns()
+    // lines up the columns of the tables that the given paragraphs (which have just been shaped) are in, or are next to: a tab
+    // ends where the next column's cell starts
+    void text_edit::align_tables(std::ptrdiff_t aFirstParagraph, std::ptrdiff_t aLastParagraph)
     {
+        if (iColumns.size() > 1) // (the tabs may be column delimiters)
+            return;
+        auto const count = static_cast<std::ptrdiff_t>(iGlyphParagraphs.size());
+        auto const row_of = [&](std::ptrdiff_t aParagraph) -> paragraph_style::table_row const*
+        {
+            auto const& paragraph = iGlyphParagraphs[aParagraph];
+            if (paragraph.span.textFirst == paragraph.span.textLast)
+                return nullptr;
+            auto const existing = iStyleMap.find(iText[paragraph.span.textFirst].style);
+            if (existing == iStyleMap.end())
+                return nullptr;
+            auto const& row = (**existing).paragraph().row();
+            return row ? &*row : nullptr;
+        };
+        auto const is_tab = [](glyph_char const& aGlyph) { return is_whitespace(aGlyph) && aGlyph.value == U'\t'; };
+        // calls aCell(column, first glyph, last glyph) for each of a row's cells; last is the tab after the cell, if there is one
+        auto const for_each_cell = [&](glyph_paragraph const& aParagraph, auto const& aCell)
+        {
+            auto const begin = std::next(glyphs().begin(), aParagraph.span.glyphsFirst);
+            auto end = std::next(glyphs().begin(), aParagraph.span.glyphsLast);
+            if (end != begin && is_line_breaking_whitespace(*std::prev(end)))
+                --end;
+            std::size_t column = 0;
+            for (auto first = begin;; ++first)
+            {
+                auto const last = std::find_if(first, end, is_tab);
+                aCell(column++, first, last);
+                if (last == end)
+                    return column;
+                first = last;
+            }
+        };
+        auto const cell_width = [](auto aFirst, auto aLast) -> dimension
+        {
+            return aFirst != aLast ? static_cast<dimension>(std::prev(aLast)->cell[1].x) - aFirst->cell[0].x : 0.0;
+        };
+
+        aFirstParagraph = std::max<std::ptrdiff_t>(aFirstParagraph - 1, 0);
+        aLastParagraph = std::min(aLastParagraph + 1, count);
+        for (auto next = aFirstParagraph; next < aLastParagraph;)
+        {
+            auto const* const row = row_of(next);
+            if (!row)
+            {
+                ++next;
+                continue;
+            }
+            auto const same_table = [&](std::ptrdiff_t aParagraph)
+            {
+                auto const* const other = row_of(aParagraph);
+                return other && other->table == row->table;
+            };
+            auto firstRow = next;
+            while (firstRow > 0 && same_table(firstRow - 1))
+                --firstRow;
+            auto lastRow = next + 1;
+            while (lastRow < count && same_table(lastRow))
+                ++lastRow;
+            next = lastRow;
+
+            std::vector<dimension> widths;
+            for (auto r = firstRow; r != lastRow; ++r)
+            {
+                std::vector<dimension> cells;
+                for_each_cell(iGlyphParagraphs[r], [&](std::size_t, auto aFirst, auto aLast) { cells.push_back(std::ceil(cell_width(aFirst, aLast))); });
+                if (cells.size() < 2) // (not one of the columns)
+                    continue;
+                widths.resize(std::max(widths.size(), cells.size()));
+                for (std::size_t c = 0; c < cells.size(); ++c)
+                    widths[c] = std::max(widths[c], cells[c]);
+            }
+            if (widths.empty())
+                continue;
+            auto const& defaultFont = iDefaultStyle.character().font() != std::nullopt ? iDefaultStyle.character().font().value() : font();
+            auto const gap = std::ceil(defaultFont.height());
+            std::vector<dimension> starts;
+            dimension tableWidth = 0.0;
+            for (auto const width : widths)
+            {
+                starts.push_back(tableWidth);
+                tableWidth += width + gap;
+            }
+            tableWidth -= gap;
+
+            for (auto r = firstRow; r != lastRow; ++r)
+            {
+                auto& paragraph = iGlyphParagraphs[r];
+                // where each cell goes, relative to the first
+                std::vector<dimension> positions;
+                for_each_cell(paragraph, [&](std::size_t aColumn, auto aFirst, auto aLast)
+                {
+                    auto const spare = widths[std::min(aColumn, widths.size() - 1)] - cell_width(aFirst, aLast);
+                    auto const columnAlignment = aColumn < row->columns.size() ? row->columns[aColumn] : neogfx::alignment::Left;
+                    positions.push_back((aColumn < starts.size() ? starts[aColumn] : 0.0) + std::max(0.0, std::floor(
+                        columnAlignment == neogfx::alignment::Right ? spare : columnAlignment == neogfx::alignment::Center ? spare / 2.0 : 0.0)));
+                });
+                bool const single = positions.size() < 2;
+                auto const rowIndent = single ? 0.0 : positions[0];
+                auto const rowWidth = single ? 0.0 : tableWidth;
+                bool changed = (paragraph.rowIndent != rowIndent || paragraph.rowWidth != rowWidth);
+                paragraph.rowIndent = rowIndent;
+                paragraph.rowWidth = rowWidth;
+                if (!single)
+                {
+                    auto const begin = std::next(glyphs().begin(), paragraph.span.glyphsFirst);
+                    auto const end = std::next(glyphs().begin(), paragraph.span.glyphsLast);
+                    auto const origin = begin->cell[0].x;
+                    float shift = 0.0f;
+                    std::size_t column = 0;
+                    for (auto g = begin; g != end; ++g)
+                    {
+                        auto const previousShift = shift;
+                        if (is_tab(*g))
+                            shift = origin + static_cast<float>(positions[++column] - rowIndent) - g->cell[1].x;
+                        if (previousShift == 0.0f && shift == 0.0f)
+                            continue;
+                        g->cell[0].x += previousShift;
+                        g->cell[3].x += previousShift;
+                        g->cell[1].x += shift;
+                        g->cell[2].x += shift;
+                        g->cellExtents = std::nullopt;
+                        changed = true;
+                    }
+                }
+                if (changed)
+                    paragraph.laidOut = {};
+            }
+        }
+    }
+
+    void text_edit::refresh_columns(bool aReuseLines)
+    {
+        if (!aReuseLines)
+            for (auto& paragraph : iGlyphParagraphs)
+                paragraph.laidOut = {};
         iTextExtents = std::nullopt;
         update_scrollbar_visibility();
         if ((iCaps & text_edit_caps::LINES_MASK) == text_edit_caps::GrowLines)
@@ -4427,6 +5058,11 @@ namespace neogfx
 
             iTextExtents = size{};
             
+            // (found once: they don't change during layout and aren't cheap to find for every paragraph)
+            std::vector<rect> columnRects;
+            for (std::size_t ci = 0; ci < iGlyphColumns.size(); ++ci)
+                columnRects.push_back(column_rect(ci));
+
             std::uint32_t pass = 1;
             dimension yposParagraph = 0.0;
             dimension previousMarginBottom = 0.0;
@@ -4452,9 +5088,50 @@ namespace neogfx
                         continue;
                     bool const spansRemainingColumns = (segmentIndex == paragraph.columnBreaks.size());
                     auto const segment = column_glyph_span(paragraph, segmentIndex);
-                    auto const columnOffsetX = column_rect(segmentIndex).x - column_rect(0).x;
+                    auto const columnOffsetX = columnRects[segmentIndex].x - columnRects[0].x;
                     dimension const columnAvailableWidth = spansRemainingColumns ?
-                        std::max(0.0, availableWidth - columnOffsetX) : column_rect(segmentIndex).width();
+                        std::max(0.0, availableWidth - columnOffsetX) : columnRects[segmentIndex].width();
+
+                    // a paragraph that hasn't changed since it was last this wide has the same lines (the last paragraph is laid out
+                    // differently, and columns' widths depend on other paragraphs)
+                    auto const firstLine = lines.size();
+                    auto const previousExtent = std::exchange(iTextExtents->cx, 0.0);
+                    // hidden paragraphs keep their lines (so that positions can still be found) but have no height
+                    auto const hide = [&]()
+                    {
+                        if (!hidden(paragraph))
+                            return;
+                        for (auto line = std::next(lines.begin(), firstLine); line != lines.end(); ++line)
+                        {
+                            line->offset.y = 0.0;
+                            line->extents.cy = 0.0;
+                        }
+                        iTextExtents->cx = previousExtent;
+                        marginBottom = previousMarginBottom;
+                        yColumn = 0.0;
+                    };
+                    bool const reusable = (iGlyphColumns.size() == 1 && std::next(iterParagraph) != iGlyphParagraphs.end());
+                    if (reusable)
+                    {
+                        auto const laidOut = std::find_if(paragraph.laidOut.begin(), paragraph.laidOut.end(), 
+                            [&](auto const& l) { return l.width == columnAvailableWidth; });
+                        if (laidOut != paragraph.laidOut.end())
+                        {
+                            auto const leading = std::max(previousMarginBottom, laidOut->marginTop);
+                            auto const paragraphIndex = static_cast<std::size_t>(std::distance(iGlyphParagraphs.begin(), iterParagraph));
+                            for (auto const& line : laidOut->lines)
+                            {
+                                lines.push_back(line);
+                                lines.back().paragraphIndex = paragraphIndex;
+                                lines.back().offset.y += (leading - laidOut->leading);
+                            }
+                            iTextExtents->cx = std::max(previousExtent, laidOut->extent);
+                            marginBottom = laidOut->marginBottom;
+                            yColumn = laidOut->height + (leading - laidOut->leading);
+                            hide();
+                            continue;
+                        }
+                    }
 
                     thread_local std::vector<std::pair<document_glyphs::difference_type, document_glyphs::difference_type>> paragraphLines;
                     paragraphLines.clear();
@@ -4536,11 +5213,13 @@ namespace neogfx
                     }
                     auto const hang = [&](auto aLineStart) -> dimension
                     {
-                        return (aLineStart - glyphs().begin() == paragraph.span.glyphsFirst) ? hangingIndent : 0.0;
+                        return (aLineStart - glyphs().begin() == paragraph.span.glyphsFirst) ? hangingIndent - paragraph.rowIndent : 0.0;
                     };
                     auto const line_x = [&](auto aLineStart, auto aLineEnd, dimension aLineWidth) -> dimension
                     {
                         dimension const width = lineAvailableWidth + hang(aLineStart);
+                        if (paragraph.rowWidth > 0.0) // a table's rows are aligned as one
+                            aLineWidth = std::clamp(paragraph.rowWidth - paragraph.rowIndent, aLineWidth, std::max(aLineWidth, width));
                         dimension result = indentLeft - hang(aLineStart);
                         auto const textDirection = glyph_text_direction(aLineStart, aLineEnd);
                         auto const paragraphAlignment = paragraphStyle.paragraph().alignment().as_std_optional().value_or(alignment());
@@ -4819,7 +5498,16 @@ namespace neogfx
                     if (std::next(iterParagraph) == iGlyphParagraphs.end())
                         yLine += paragraphMargin.bottom; // nothing after it to collapse with
 
+                    if (reusable)
+                    {
+                        std::swap(paragraph.laidOut[0], paragraph.laidOut[1]);
+                        paragraph.laidOut[0] = { columnAvailableWidth, paragraphMargin.top, paragraphMargin.bottom, 
+                            std::max(previousMarginBottom, paragraphMargin.top), yLine, iTextExtents->cx, { std::next(lines.begin(), firstLine), lines.end() } };
+                    }
+                    iTextExtents->cx = std::max(iTextExtents->cx, previousExtent);
+
                     yColumn = std::max(yColumn, yLine);
+                    hide();
                 }
 
                 previousMarginBottom = marginBottom;
@@ -4843,7 +5531,7 @@ namespace neogfx
                 {
                 case 1:
                 case 3:
-                    if (!vertical_scrollbar().visible() && !showVerticalScrollbar && iTextExtents->cy > availableHeight)
+                    if (!has_page_rect() && !vertical_scrollbar().visible() && !showVerticalScrollbar && iTextExtents->cy > availableHeight)
                     {
                         showVerticalScrollbar = true;
                         availableWidth -= vertical_scrollbar().width();

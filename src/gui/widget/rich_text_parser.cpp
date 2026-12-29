@@ -299,9 +299,29 @@ namespace neogfx::rich_text
         // Output
         // ---------------------------------------------------------------------------------
 
+        // (a number that no other table of a document has)
+        std::uint32_t new_table()
+        {
+            thread_local std::uint32_t tLast = 0;
+            if (++tLast == 0)
+                ++tLast;
+            return tLast;
+        }
+
+        span_format table_format(std::uint32_t aTable)
+        {
+            span_format result;
+            result.table = aTable;
+            return result;
+        }
+
         class builder
         {
         public:
+            void set_table_alignments(std::uint32_t aTable, std::vector<block_alignment> const& aAlignments)
+            {
+                iDocument.tables[aTable] = aAlignments;
+            }
             void text(std::string_view aText, span_format const& aFormat)
             {
                 if (iTrimLeadingSpace)
@@ -452,6 +472,7 @@ namespace neogfx::rich_text
                     }
                     paragraph = paragraphEnd;
                 }
+                result.iDocument.tables = std::move(iDocument.tables);
                 return std::move(result.iDocument);
             }
         private:
@@ -519,6 +540,7 @@ namespace neogfx::rich_text
             result.marginRight = aFormat.marginRight;
             result.paddingLeft = aFormat.paddingLeft;
             result.paddingRight = aFormat.paddingRight;
+            result.table = aFormat.table;
             return result;
         }
 
@@ -928,9 +950,12 @@ namespace neogfx::rich_text
                 aFormat.backgroundColor = "yellow";
             else if (name == "center")
                 aFormat.alignment = block_alignment::Center;
+            else if (name == "table")
+                aFormat.table = new_table();
             else if (name.size() == 2 && name[0] == 'h' && name[1] >= '1' && name[1] <= '6')
             {
                 aFormat.bold = true;
+                aFormat.heading = true;
                 scale_font(aFormat, HeadingScales[name[1] - '1']);
             }
             else if (name == "a")
@@ -1466,7 +1491,7 @@ namespace neogfx::rich_text
                             {
                                 if (iOutput.at_line_start())
                                     iOutput.text(line_prefix(), prefix_format(e.format));
-                                iOutput.text("\t", span_format{});
+                                iOutput.text("\t", table_format(iStack[*row].format.table));
                             }
                         }
                     }
@@ -2407,7 +2432,7 @@ namespace neogfx::rich_text
             return result;
         }
 
-        bool is_table_delimiter_row(std::string_view aLine, std::size_t& aColumns)
+        bool is_table_delimiter_row(std::string_view aLine, std::vector<block_alignment>& aColumns)
         {
             auto text = trim(aLine);
             if (text.find('-') == std::string_view::npos || indentation(aLine) >= 4)
@@ -2417,7 +2442,7 @@ namespace neogfx::rich_text
                 text.remove_prefix(1);
             if (text.ends_with("|"))
                 text.remove_suffix(1);
-            aColumns = 0;
+            aColumns.clear();
             std::size_t start = 0;
             while (start <= text.size())
             {
@@ -2432,10 +2457,11 @@ namespace neogfx::rich_text
                     core.remove_suffix(1);
                 if (core.empty() || core.find_first_not_of('-') != std::string_view::npos)
                     return false;
-                ++aColumns;
+                bool const left = cell.starts_with(":"), right = cell.ends_with(":");
+                aColumns.push_back(left && right ? block_alignment::Center : right ? block_alignment::Right : left ? block_alignment::Left : block_alignment::Default);
                 start = end + 1;
             }
-            return hasPipe || aColumns > 1;
+            return hasPipe || aColumns.size() > 1;
         }
 
         std::vector<std::string> split_table_row(std::string_view aLine)
@@ -2735,9 +2761,9 @@ namespace neogfx::rich_text
                         i = j;
                         continue;
                     }
-                    std::size_t columns = 0;
+                    std::vector<block_alignment> columns;
                     if (i + 1 < n && line.find('|') != std::string_view::npos && is_table_delimiter_row(aLines[i + 1], columns) &&
-                        split_table_row(line).size() == columns)
+                        split_table_row(line).size() == columns.size())
                     {
                         std::vector<std::vector<std::string>> rows;
                         rows.push_back(split_table_row(line));
@@ -2745,10 +2771,10 @@ namespace neogfx::rich_text
                         while (j < n && !starts_block(aLines[j]))
                         {
                             auto row = split_table_row(aLines[j++]);
-                            row.resize(columns);
+                            row.resize(columns.size());
                             rows.push_back(std::move(row));
                         }
-                        emit_table(rows, aContext);
+                        emit_table(rows, columns, aContext);
                         i = j;
                         continue;
                     }
@@ -2919,24 +2945,27 @@ namespace neogfx::rich_text
                 aContext.separate(HeadingMargins[level] * HeadingScales[level]);
                 span_format format;
                 format.bold = true;
+                format.heading = true;
                 format.fontScale = HeadingScales[level];
                 emit_inlines(aText, format, aContext);
                 aContext.separate(HeadingMargins[level] * HeadingScales[level]);
             }
-            void emit_table(std::vector<std::vector<std::string>> const& aRows, block_context& aContext)
+            void emit_table(std::vector<std::vector<std::string>> const& aRows, std::vector<block_alignment> const& aAlignments, block_context& aContext)
             {
+                auto const table = new_table();
+                aContext.output.set_table_alignments(table, aAlignments);
                 aContext.separate(0.0); // tables have no margins of their own
                 for (std::size_t row = 0; row < aRows.size(); ++row)
                 {
                     if (row > 0)
                         aContext.output.newline();
-                    span_format format;
+                    auto format = table_format(table);
                     format.bold = (row == 0);
-                    aContext.output.text(aContext.prefix(), span_format{});
+                    aContext.output.text(aContext.prefix(), table_format(table));
                     for (std::size_t column = 0; column < aRows[row].size(); ++column)
                     {
                         if (column > 0)
-                            aContext.output.text("\t", span_format{});
+                            aContext.output.text("\t", table_format(table));
                         emit_inline_nodes(aRows[row][column], format, aContext, false);
                     }
                 }

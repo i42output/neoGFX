@@ -1908,10 +1908,12 @@ namespace neogfx
         });
         iSink += vertical_scrollbar().Position.changed_from_to([this](i_scrollbar::value_type const& aFrom, i_scrollbar::value_type const& aTo)
         {
-            if (tScrollingToWholeItem || vertical_scrollbar().clicked_element() == scrollbar_element::None)
+            if (tScrollingToWholeItem || vertical_scrollbar().clicked_element() == scrollbar_element::None || vertical_scrollbar().gliding())
                 return;
             neolib::scoped_flag sf{ tScrollingToWholeItem };
             vertical_scrollbar().set_position(whole_item_scroll_position(*this, aFrom, aTo));
+            if (vertical_scrollbar().clicked_element() != scrollbar_element::Thumb) // (it glides there: the wheel carries on from there)
+                iWheelScroll = wheel_scroll{ vertical_scrollbar().position(), vertical_scrollbar().position(), aTo > aFrom };
         });
     }
 
