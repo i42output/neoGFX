@@ -26,6 +26,8 @@
 #include <neogfx/core/style_sheet.hpp>
 #include <neogfx/gfx/color.hpp>
 
+#include "style_sheet_rules.hpp"
+
 namespace neogfx
 {
     namespace
@@ -367,29 +369,35 @@ namespace neogfx
             Whitespace,
             Comment,
             Rule,
+            Media,
+            MediaQueries,
+            AtRule,
+            RuleSet,
+            Statement,
+            Other,
+            Text,
+            Block,
             Selector,
-            DeclarationBlock,
-            BeginDeclarationBlock,
-            EndDeclarationBlock,
+            SelectorText,
             Declarations,
             Declaration,
-            DeclarationSeparator,
-            EndDeclaration,
+            Ignored,
             Property,
             Value,
-            PairedValues,
-            PairSeparator,
             ValuePart,
+            Important,
+            PairSeparator,
             Identifier,
-            Integer,
-            Digit,
-            Hex3,
-            Hex4,
-            Hex6,
-            Hex8,
+            Number,
+            Digits,
+            Color,
             HexDigit,
             Length,
-            BorderStyle
+            Unit,
+            BorderStyle,
+            Function,
+            Brackets,
+            String
         };
     }
 }
@@ -400,29 +408,35 @@ declare_symbol(neogfx::nss::symbol, Eof)
 declare_symbol(neogfx::nss::symbol, Whitespace)
 declare_symbol(neogfx::nss::symbol, Comment)
 declare_symbol(neogfx::nss::symbol, Rule)
+declare_symbol(neogfx::nss::symbol, Media)
+declare_symbol(neogfx::nss::symbol, MediaQueries)
+declare_symbol(neogfx::nss::symbol, AtRule)
+declare_symbol(neogfx::nss::symbol, RuleSet)
+declare_symbol(neogfx::nss::symbol, Statement)
+declare_symbol(neogfx::nss::symbol, Other)
+declare_symbol(neogfx::nss::symbol, Text)
+declare_symbol(neogfx::nss::symbol, Block)
 declare_symbol(neogfx::nss::symbol, Selector)
-declare_symbol(neogfx::nss::symbol, DeclarationBlock)
-declare_symbol(neogfx::nss::symbol, BeginDeclarationBlock)
-declare_symbol(neogfx::nss::symbol, EndDeclarationBlock)
+declare_symbol(neogfx::nss::symbol, SelectorText)
 declare_symbol(neogfx::nss::symbol, Declarations)
 declare_symbol(neogfx::nss::symbol, Declaration)
-declare_symbol(neogfx::nss::symbol, DeclarationSeparator)
-declare_symbol(neogfx::nss::symbol, EndDeclaration)
+declare_symbol(neogfx::nss::symbol, Ignored)
 declare_symbol(neogfx::nss::symbol, Property)
 declare_symbol(neogfx::nss::symbol, Value)
-declare_symbol(neogfx::nss::symbol, PairedValues)
-declare_symbol(neogfx::nss::symbol, PairSeparator)
 declare_symbol(neogfx::nss::symbol, ValuePart)
+declare_symbol(neogfx::nss::symbol, Important)
+declare_symbol(neogfx::nss::symbol, PairSeparator)
 declare_symbol(neogfx::nss::symbol, Identifier)
-declare_symbol(neogfx::nss::symbol, Integer)
-declare_symbol(neogfx::nss::symbol, Digit)
-declare_symbol(neogfx::nss::symbol, Hex3)
-declare_symbol(neogfx::nss::symbol, Hex4)
-declare_symbol(neogfx::nss::symbol, Hex6)
-declare_symbol(neogfx::nss::symbol, Hex8)
+declare_symbol(neogfx::nss::symbol, Number)
+declare_symbol(neogfx::nss::symbol, Digits)
+declare_symbol(neogfx::nss::symbol, Color)
 declare_symbol(neogfx::nss::symbol, HexDigit)
 declare_symbol(neogfx::nss::symbol, Length)
+declare_symbol(neogfx::nss::symbol, Unit)
 declare_symbol(neogfx::nss::symbol, BorderStyle)
+declare_symbol(neogfx::nss::symbol, Function)
+declare_symbol(neogfx::nss::symbol, Brackets)
+declare_symbol(neogfx::nss::symbol, String)
 end_declare_symbols(neogfx::nss::symbol)
 
 namespace neogfx
@@ -431,93 +445,190 @@ namespace neogfx
     {
         enable_neolib_parser(symbol)
 
+        // any character but these
+        inline neolib::parser_range<symbol> any_except(std::string_view aCharacters)
+        {
+            auto result = range('\0', '\0');
+            result.negate = true;
+            for (auto const ch : aCharacters)
+                result.exclusions.insert(static_cast<unsigned char>(ch));
+            return result;
+        }
+
+        // everything from one to the other
+        inline neolib::parser_concatenation<symbol> enclosed(std::string_view aOpen, std::string const& aClose)
+        {
+            auto result = sequence(neolib::parser_terminal<symbol>{ aOpen.data(), aOpen.size() });
+            result.closer.emplace_back(aClose);
+            return result;
+        }
+
+        // what isn't understood is passed over (a declaration, otherwise a rule), as CSS has it, rather than failing the rest of the sheet
         neolib::parser_rule<symbol> const sRules[] =
         {
-            ( symbol::Sheet >> repeat(symbol::Rule) , discard(symbol::Eof) ),
-            ( symbol::Rule >> (symbol::Selector <=> "nss.selector"_concept), symbol::DeclarationBlock),
-            ( symbol::Rule >> symbol::Declarations ),
-            ( symbol::Identifier >> sequence(+repeat(range('A', 'Z') | range('a', 'z')) , repeat(range('A', 'Z') | range('a', 'z') | range('0' , '9') | '-' ))),
-            ( symbol::DeclarationBlock >> sequence(symbol::BeginDeclarationBlock , symbol::Declarations, symbol::EndDeclarationBlock) ),
-            ( symbol::BeginDeclarationBlock >> '{'_ ),
-            ( symbol::EndDeclarationBlock >> '}'_ ),
-            ( symbol::Declarations >> sequence(symbol::Declaration , repeat(sequence(symbol::EndDeclaration , symbol::Declaration)), optional(symbol::EndDeclaration)) ),
-            ( symbol::Declaration >> (sequence(symbol::Property <=> "nss.property"_concept), symbol::DeclarationSeparator, (symbol::Value <=> "nss.value"_concept)) ),
-            ( symbol::Declaration >> (sequence(symbol::Property <=> "nss.property"_concept), symbol::DeclarationSeparator, (symbol::PairedValues <=> "nss.paired_values"_concept)) ),
-            ( symbol::DeclarationSeparator >> ':'_ ),
-            ( symbol::EndDeclaration >> ';'_ ),
-            ( symbol::Selector >> optional('.') , symbol::Identifier ),
-            ( symbol::Property >> symbol::Identifier ),
-            ( symbol::Value >> +repeat(symbol::ValuePart) ),
-            ( symbol::PairedValues >> sequence( +repeat(symbol::ValuePart), symbol::PairSeparator <=> "nss.pair_separator"_concept, +repeat(symbol::ValuePart))),
-            ( symbol::PairSeparator >> '/'_ ),
-            ( symbol::ValuePart >> (symbol::BorderStyle <=> "nss.border_style"_concept) ),
-            ( symbol::ValuePart >> (symbol::Length <=> "nss.length"_concept) ),
-            ( symbol::ValuePart >> (symbol::Integer <=> "nss.integer"_concept) ),
-            ( symbol::ValuePart >> (('#'_ , symbol::Hex3) <=> "nss.color"_concept) ),
-            ( symbol::ValuePart >> (('#'_ , symbol::Hex4) <=> "nss.color"_concept) ),
-            ( symbol::ValuePart >> (('#'_ , symbol::Hex6) <=> "nss.color"_concept) ),
-            ( symbol::ValuePart >> (('#'_ , symbol::Hex8) <=> "nss.color"_concept) ),
-            ( symbol::ValuePart >> symbol::Identifier ),
-            ( symbol::Length >> sequence(symbol::Integer, ("cm"_ | "mm"_ | "in"_ | "px"_ | "pt"_ | "pc"_ | "em"_ | "ex"_ | "ch"_ | "rem"_ | "vw"_ | "vh"_ | "vmin"_ | "vmax"_ | "%"_ )) ),
-            ( symbol::BorderStyle >> ("dotted"_ | "dashed"_ | "solid"_ | "double"_ | "groove"_ | "ridge"_ | "inset"_ | "outset"_ | "none"_ | "hidden"_ ) ),
-            ( symbol::Integer >> +repeat(symbol::Digit) ),
-            ( symbol::Digit >> range('0', '9') ),
-            ( symbol::Hex3 >> sequence(symbol::HexDigit, symbol::HexDigit, symbol::HexDigit) ),
-            ( symbol::Hex4 >> sequence(symbol::HexDigit, symbol::HexDigit, symbol::HexDigit, symbol::HexDigit) ),
-            ( symbol::Hex6 >> sequence(symbol::HexDigit, symbol::HexDigit, symbol::HexDigit, symbol::HexDigit, symbol::HexDigit, symbol::HexDigit) ),
-            ( symbol::Hex8 >> sequence(symbol::HexDigit, symbol::HexDigit, symbol::HexDigit, symbol::HexDigit, symbol::HexDigit, symbol::HexDigit, symbol::HexDigit, symbol::HexDigit) ),
-            ( symbol::HexDigit >> (range('0', '9') | range('A', 'F') | range('a', 'f')) ),
+            ( symbol::Sheet >> sequence(symbol::Whitespace , repeat(symbol::Rule / sequence('}'_ , symbol::Whitespace)) , symbol::Eof) ),
+            ( symbol::Eof >> ""_ ),
+            ( symbol::Whitespace >> repeat(' '_ | '\r' | '\n' | '\t' | '\f' | symbol::Comment) ),
+            ( symbol::Comment >> enclosed("/*", "*/") ),
+            ( symbol::Rule >> sequence((symbol::Media <=> "nss.media_rule"_concept) / symbol::AtRule / (symbol::RuleSet <=> "nss.rule"_concept) / symbol::Statement / symbol::Other , symbol::Whitespace) ),
+            ( symbol::Media >> sequence("@media"_ , (symbol::MediaQueries <=> "nss.media"_concept) , '{'_ , symbol::Whitespace , repeat(symbol::Rule) , '}'_) ),
+            ( symbol::MediaQueries >> +repeat(any_except("{};")) ),
+            ( symbol::AtRule >> sequence('@'_ , symbol::Text , ';'_ / symbol::Block) ),
+            ( symbol::RuleSet >> sequence((symbol::Selector <=> "nss.selector"_concept) , repeat(sequence(','_ , symbol::Whitespace , (symbol::Selector <=> "nss.selector"_concept))) ,
+                '{'_ , symbol::Whitespace , symbol::Declarations , '}'_) ),
+            ( symbol::Statement >> sequence(symbol::Text , symbol::Block) ),
+            ( symbol::Other >> any_except("}") ),
+            ( symbol::Text >> repeat(symbol::String / symbol::Brackets / symbol::Comment / any_except("{};")) ),
+            ( symbol::Block >> sequence('{'_ , repeat(symbol::String / symbol::Comment / symbol::Block / any_except("{}")) , '}'_) ),
+            ( symbol::Selector >> +repeat(symbol::String / symbol::Brackets / symbol::Comment / symbol::SelectorText) ),
+            ( symbol::SelectorText >> +repeat(any_except("{};,@/\"'([")) ),
 
-            ( symbol::Eof >> discard(optional(symbol::Whitespace)), "" ),
-            ( symbol::Whitespace >> +repeat(' '_ | '\r' | '\n' | '\t' | symbol::Comment) ),
-            ( symbol::Comment >> sequence("/*"_ , repeat(range('\0', '\xFF')) , "*/"_) ),
-            ( symbol::Sheet >> discard(optional(symbol::Whitespace)) , symbol::Sheet , discard(optional(symbol::Whitespace)) ),
-            ( symbol::Rule >> discard(optional(symbol::Whitespace)) , symbol::Rule , discard(optional(symbol::Whitespace)) ),
-            ( symbol::Selector >> discard(optional(symbol::Whitespace)) , symbol::Selector , discard(optional(symbol::Whitespace)) ),
-            ( symbol::DeclarationBlock >> discard(optional(symbol::Whitespace)) , symbol::DeclarationBlock , discard(optional(symbol::Whitespace)) ),
-            ( symbol::BeginDeclarationBlock >> discard(optional(symbol::Whitespace)) , symbol::BeginDeclarationBlock , discard(optional(symbol::Whitespace)) ),
-            ( symbol::EndDeclarationBlock >> discard(optional(symbol::Whitespace)) , symbol::EndDeclarationBlock , discard(optional(symbol::Whitespace)) ),
-            ( symbol::Declarations >> discard(optional(symbol::Whitespace)) , symbol::Declarations , discard(optional(symbol::Whitespace)) ),
-            ( symbol::Declaration >> discard(optional(symbol::Whitespace)) , symbol::Declaration , discard(optional(symbol::Whitespace)) ),
-            ( symbol::DeclarationSeparator >> discard(optional(symbol::Whitespace)) , symbol::DeclarationSeparator , discard(optional(symbol::Whitespace)) ),
-            ( symbol::EndDeclaration >> discard(optional(symbol::Whitespace)) , symbol::EndDeclaration , discard(optional(symbol::Whitespace)) ),
-            ( symbol::Property >> discard(optional(symbol::Whitespace)) , symbol::Property , discard(optional(symbol::Whitespace)) ),
-            ( symbol::Value >> discard(optional(symbol::Whitespace)) , symbol::Value , discard(optional(symbol::Whitespace)) ),
-            ( symbol::PairedValues >> discard(optional(symbol::Whitespace)) , symbol::PairedValues , discard(optional(symbol::Whitespace))),
-            ( symbol::PairSeparator >> discard(optional(symbol::Whitespace)) , symbol::PairSeparator, discard(optional(symbol::Whitespace))),
-            ( symbol::ValuePart >> discard(optional(symbol::Whitespace)) , symbol::ValuePart , discard(optional(symbol::Whitespace)) ),
-            ( symbol::Identifier >> discard(optional(symbol::Whitespace)) , symbol::Identifier , discard(optional(symbol::Whitespace)) )
+            ( symbol::Declarations >> repeat(sequence((symbol::Declaration <=> "nss.declaration"_concept) / symbol::Ignored , symbol::Whitespace)) ),
+            ( symbol::Declaration >> sequence((symbol::Property <=> "nss.property"_concept) , symbol::Whitespace , ':'_ , symbol::Whitespace , (symbol::Value <=> "nss.value"_concept) , symbol::Whitespace ,
+                optional(symbol::Important <=> "nss.important"_concept) , symbol::Whitespace , repeat(';'_)) ),
+            ( symbol::Ignored >> sequence(+repeat(symbol::String / symbol::Brackets / symbol::Comment / symbol::Block / any_except("{};")) , repeat(';'_)) ),
+            ( symbol::Ignored >> ';'_ ),
+            ( symbol::Property >> symbol::Identifier ),
+            ( symbol::Value >> sequence(symbol::ValuePart , repeat(sequence(symbol::Whitespace , symbol::ValuePart))) ),
+            ( symbol::ValuePart >> (symbol::Color <=> "nss.color"_concept) / (symbol::Length <=> "nss.length"_concept) / (symbol::Number <=> "nss.integer"_concept) /
+                (symbol::Function <=> "nss.function"_concept) / (symbol::BorderStyle <=> "nss.border_style"_concept) / symbol::Identifier / symbol::String / symbol::Brackets /
+                (symbol::PairSeparator <=> "nss.pair_separator"_concept) / any_except("{};!/ \r\n\t\f") ),
+            ( symbol::PairSeparator >> '/'_ ),
+            ( symbol::Important >> sequence('!'_ , symbol::Whitespace , "important"_) ),
+
+            ( symbol::Identifier >> +repeat(range('A', 'Z') | range('a', 'z') | range('0' , '9') | '-' | '_') ),
+            ( symbol::String >> enclosed("\"", "\"") ),
+            ( symbol::String >> enclosed("'", "'") ),
+            ( symbol::Function >> sequence(symbol::Identifier , symbol::Brackets) ),
+            ( symbol::Brackets >> sequence('('_ , repeat(symbol::String / symbol::Brackets / any_except("(){}")) , ')'_) ),
+            ( symbol::Brackets >> sequence('['_ , repeat(symbol::String / any_except("[]{}")) , ']'_) ),
+            ( symbol::Color >> sequence('#'_ , +repeat(symbol::HexDigit)) ),
+            ( symbol::HexDigit >> (range('0', '9') | range('A', 'F') | range('a', 'f')) ),
+            ( symbol::Length >> sequence(symbol::Number, symbol::Unit) ),
+            ( symbol::Unit >> ("cm"_ / "mm"_ / "in"_ / "px"_ / "pt"_ / "pc"_ / "em"_ / "ex"_ / "ch"_ / "rem"_ / "vw"_ / "vh"_ / "vmin"_ / "vmax"_ / "%"_ ) ),
+            ( symbol::Number >> sequence(optional('+'_ | '-') , symbol::Digits , optional(sequence('.'_ , symbol::Digits))) ),
+            ( symbol::Number >> sequence(optional('+'_ | '-') , '.'_ , symbol::Digits) ),
+            ( symbol::Digits >> +repeat(range('0', '9')) ),
+            ( symbol::BorderStyle >> ("dotted"_ / "dashed"_ / "solid"_ / "double"_ / "groove"_ / "ridge"_ / "inset"_ / "outset"_ / "none"_ / "hidden"_ ) )
         };
+
+        namespace
+        {
+            using ast_node = neolib::parser<symbol>::ast_node;
+
+            bool is(ast_node const& aNode, std::string_view aConcept)
+            {
+                return aNode.c.has_value() && aNode.c.value() == aConcept;
+            }
+
+            // without its comments, nor the space around it
+            std::string text_of(std::string_view aText)
+            {
+                std::string result{ aText };
+                for (std::size_t comment; (comment = result.find("/*")) != std::string::npos;)
+                {
+                    auto const end = result.find("*/", comment + 2u);
+                    result.replace(comment, end == std::string::npos ? std::string::npos : end + 2u - comment, " ");
+                }
+                auto const space = " \r\n\t\f";
+                result.erase(0u, std::min(result.find_first_not_of(space), result.size()));
+                result.erase(result.find_last_not_of(space) + 1u);
+                return result;
+            }
+
+            // aVisit is given each rule's node and the queries of the @media rules that it's in
+            template <typename Visitor>
+            void visit_rules(ast_node const& aNode, std::vector<std::string>& aMedia, Visitor const& aVisit)
+            {
+                if (is(aNode, "nss.rule"))
+                    return aVisit(aNode, aMedia);
+                auto const outer = aMedia.size();
+                for (auto const& child : aNode.children)
+                    if (is(*child, "nss.media"))
+                        aMedia.push_back(text_of(child->value));
+                    else
+                        visit_rules(*child, aMedia, aVisit);
+                aMedia.resize(outer);
+            }
+
+            template <typename Visitor>
+            void parse_sheet(std::string_view aSheet, Visitor const& aVisit)
+            {
+                neolib::parser<symbol> parser{ sRules };
+                if (!parser.parse(symbol::Sheet, aSheet))
+                    return;
+                parser.create_ast();
+                std::vector<std::string> media;
+                visit_rules(parser.ast(), media, aVisit);
+            }
+        }
+
+        std::vector<rule> parse_rules(std::string_view aSheet)
+        {
+            std::vector<rule> result;
+            parse_sheet(aSheet, [&](ast_node const& aRule, std::vector<std::string> const& aMedia)
+            {
+                rule next{ aMedia };
+                for (auto const& part : aRule.children)
+                {
+                    if (is(*part, "nss.selector"))
+                        next.selectors.push_back(text_of(part->value));
+                    else if (is(*part, "nss.declaration"))
+                    {
+                        declaration d;
+                        for (auto const& detail : part->children)
+                            if (is(*detail, "nss.property"))
+                                d.property = text_of(detail->value);
+                            else if (is(*detail, "nss.value"))
+                                d.value = text_of(detail->value);
+                            else if (is(*detail, "nss.important"))
+                                d.important = true;
+                        next.declarations.push_back(std::move(d));
+                    }
+                }
+                result.push_back(std::move(next));
+            });
+            return result;
+        }
     }
 
     namespace
     {
-        void create_values(style_sheet::selector_map& aSelectors, neolib::parser<nss::symbol>::ast_node const& aNode)
+        void create_values(style_sheet_value& aValue, nss::ast_node const& aNode)
         {
-            thread_local std::optional<style_sheet::selector_map::iterator> selector;
-            thread_local std::optional<style_sheet::property_map::iterator> property;
-            if (aNode.parent == nullptr)
-            {
-                selector = std::nullopt;
-                property = std::nullopt;
-            }
-            if (aNode.c.has_value() && aNode.c.value() == "nss.selector")
-                selector = aSelectors.emplace(aNode.value, style_sheet::property_map{}).first;
-            else if (selector.has_value() && aNode.c.has_value() && aNode.c.value() == "nss.property")
-                property = selector.value()->second.emplace(string{ aNode.value }, style_sheet_value{}).first;
-            else if (property.has_value())
-                property.value()->second.emplace_back(string{ aNode.c.value() }, string{ aNode.value });
+            if (aNode.c.has_value())
+                aValue.emplace_back(string{ aNode.c.value() }, string{ nss::text_of(aNode.value) });
             for (auto const& child : aNode.children)
-                create_values(aSelectors, *child);
+                create_values(aValue, *child);
         }
     }
 
     void style_sheet::parse()
     {
-        neolib::parser<nss::symbol> parser{ nss::sRules };
-        parser.parse(nss::symbol::Sheet, sheet().to_std_string_view());
-        parser.set_debug_output(std::cout);
-        parser.create_ast();
-        create_values(iSelectors, parser.ast());
+        iSelectors.clear();
+        nss::parse_sheet(sheet().to_std_string_view(), [&](nss::ast_node const& aRule, std::vector<std::string> const& aMedia)
+        {
+            if (!aMedia.empty())
+                return;
+            property_map properties;
+            for (auto const& part : aRule.children)
+                if (nss::is(*part, "nss.declaration"))
+                {
+                    std::string property;
+                    for (auto const& detail : part->children)
+                        if (nss::is(*detail, "nss.property"))
+                            property = nss::text_of(detail->value);
+                        else if (nss::is(*detail, "nss.value"))
+                        {
+                            style_sheet_value value;
+                            create_values(value, *detail);
+                            properties[string{ property }] = value;
+                        }
+                }
+            for (auto const& part : aRule.children)
+                if (nss::is(*part, "nss.selector"))
+                    for (auto const& p : properties)
+                        iSelectors[string{ nss::text_of(part->value) }][p.first] = p.second;
+        });
     }
 }

@@ -19,9 +19,12 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <locale>
+#include <sstream>
 #include <thread>
 #include <boost/algorithm/string/find.hpp>
 
@@ -78,6 +81,96 @@ namespace neogfx
         {
             static uuid const sTtid{ 0x8d2a4b7e, 0x3c1f, 0x4e95, 0xa0d6, { 0x51, 0x2b, 0x9e, 0x07, 0xc4, 0x3a } };
             return sTtid;
+        }
+
+        // the bars down the left of a Markdown block quote's paragraph, one for each quote that it's in; the tag is the paragraph's
+        // newline's (or, if it's the last and has none, its text's)
+        struct quote_bar
+        {
+            coordinate x; // from the left of the column
+            dimension width;
+            neogfx::color color;
+            bool begins; // with this paragraph (otherwise it continues from the one above)
+
+            auto operator<=>(quote_bar const&) const = default;
+        };
+        using quote_bars = std::vector<quote_bar>;
+
+        uuid const& quote_ttid()
+        {
+            static uuid const sTtid{ 0x41c7e9d2, 0x95b6, 0x4a0e, 0x8f3d, { 0x6a, 0xd8, 0x17, 0xb4, 0x2c, 0x5e } };
+            return sTtid;
+        }
+
+        // a CSS colour (none: it isn't one that is known)
+        std::optional<color> parse_color(std::string const& aColor)
+        {
+            if (aColor.starts_with("#"))
+            {
+                auto const digits = aColor.size() - 1u;
+                if ((digits != 3u && digits != 4u && digits != 6u && digits != 8u) || aColor.find_first_not_of("0123456789abcdefABCDEF", 1u) != std::string::npos)
+                    return {};
+                return color{ aColor };
+            }
+            auto const open = aColor.find('(');
+            if (open == std::string::npos)
+            {
+                // (color::from_name has X11's names: CSS has some others, and some of the same names for other colours)
+                static std::map<std::string_view, std::uint32_t> const sNames = {
+                    { "aqua", 0xFF00FFFFu }, { "fuchsia", 0xFFFF00FFu }, { "gray", 0xFF808080u }, { "green", 0xFF008000u }, { "grey", 0xFF808080u }, { "indigo", 0xFF4B0082u },
+                    { "lime", 0xFF00FF00u }, { "maroon", 0xFF800000u }, { "olive", 0xFF808000u }, { "purple", 0xFF800080u }, { "rebeccapurple", 0xFF663399u }, { "teal", 0xFF008080u } };
+                std::string name = aColor;
+                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+                if (auto const existing = sNames.find(name); existing != sNames.end())
+                    return color::from_argb(existing->second);
+                if (auto const named = color::from_name(aColor))
+                    return *named;
+                return {};
+            }
+            // rgb(), rgba(), hsl() and hsla(), with commas or without
+            std::string function = aColor.substr(0u, open);
+            std::transform(function.begin(), function.end(), function.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+            bool const hsl = function.starts_with("hsl");
+            if (!hsl && !function.starts_with("rgb"))
+                return {};
+            std::vector<double> values;
+            for (auto i = open + 1u; i < aColor.size();)
+            {
+                if (std::strchr("0123456789.+-", aColor[i]) == nullptr)
+                {
+                    ++i;
+                    continue;
+                }
+                auto const first = i;
+                while (i < aColor.size() && std::strchr("0123456789.+-", aColor[i]) != nullptr)
+                    ++i;
+                double value = 0.0;
+                std::istringstream text{ aColor.substr(first, i - first) };
+                text.imbue(std::locale::classic());
+                if (!(text >> value))
+                    return {};
+                bool const percent = i < aColor.size() && aColor[i] == '%';
+                auto const component = values.size();
+                if (component == 3u)
+                    value = percent ? value / 100.0 : value;
+                else if (hsl)
+                    value = component == 0u ? value : value / 100.0;
+                else
+                    value = percent ? value / 100.0 : value / 255.0;
+                values.push_back(hsl && component == 0u ? value : std::clamp(value, 0.0, 1.0));
+            }
+            if (values.size() < 3u)
+                return {};
+            auto const alpha = values.size() > 3u ? values[3] : 1.0;
+            if (!hsl)
+                return color{ values[0], values[1], values[2], alpha };
+            auto const hue = std::fmod(std::fmod(values[0], 360.0) + 360.0, 360.0);
+            auto const channel = [&](double aOffset)
+            {
+                auto const k = std::fmod(aOffset + hue / 30.0, 12.0);
+                return values[2] - values[1] * std::min(values[2], 1.0 - values[2]) * std::max(-1.0, std::min({ k - 3.0, 9.0 - k, 1.0 }));
+            };
+            return color{ channel(0.0), channel(8.0), channel(4.0), alpha };
         }
 
         // a link that is opened externally (http, mailto, ...) rather than followed in place (an embedded resource, a file,
@@ -283,6 +376,10 @@ namespace neogfx
         dimension clampWidth = 0.0;
         dimension widestImage = 0.0; // the widest any image asked to be, before clamping
         scalar scale = 1.0; // of images (for printing)
+        // what the document's stylesheet has for the page
+        std::optional<color> pageColor;
+        std::optional<string> previousTabStopHint;
+        bool keepPage = false; // though the text is cleared
 
         explicit inline_objects(text_edit& aOwner) :
             owner{ aOwner }
@@ -291,6 +388,28 @@ namespace neogfx
         ~inline_objects()
         {
             hover_link(std::nullopt); // the help service must not keep a pointer to linkHelp
+        }
+
+        void reset_page()
+        {
+            if (keepPage)
+                return;
+            pageColor = std::nullopt;
+            if (previousTabStopHint)
+                owner.set_tab_stop_hint(*std::exchange(previousTabStopHint, std::nullopt));
+        }
+
+        void set_page(rich_text::document const& aDocument)
+        {
+            if (!aDocument.tabSize) // (otherwise it's likely to be the same as it was, which needs nothing laid out again)
+                reset_page();
+            pageColor = aDocument.backgroundColor ? parse_color(*aDocument.backgroundColor) : std::nullopt;
+            if (aDocument.tabSize)
+            {
+                if (!previousTabStopHint)
+                    previousTabStopHint = owner.iTabStopHint;
+                owner.set_tab_stop_hint(string{ std::string(*aDocument.tabSize, ' ') });
+            }
         }
 
         static object const* object_at(text_edit const& aOwner, position_type aTextIndex)
@@ -307,6 +426,45 @@ namespace neogfx
             if (tag.ttid() != inline_object_ttid() || !tag.has_data())
                 return nullptr;
             return static_cast<object const*>(tag.data());
+        }
+
+        static quote_bars const* quote_bars_of(text_edit const& aOwner, glyph_paragraph const& aParagraph)
+        {
+            if (aOwner.iTags.empty())
+                return nullptr;
+            auto const first = aParagraph.text_begin_index(), last = aParagraph.text_end_index();
+            for (auto i = last; i > first; --i)
+            {
+                auto const& ch = aOwner.iText[i - 1];
+                if (ch.tag != neolib::invalid_cookie<tag_cookie>)
+                    if (auto const existing = aOwner.iTagMap.find(ch.tag); existing != aOwner.iTagMap.end() && (**existing).ttid() == quote_ttid())
+                        return static_cast<quote_bars const*>((**existing).data());
+                if (ch.character == U'\n')
+                    break;
+            }
+            return nullptr;
+        }
+
+        // aPosition: the line's, at the left of its column
+        static void draw_quote_bars(text_edit const& aOwner, i_graphics_context& aGc, point const& aPosition, glyph_column const& aColumn, glyph_lines::const_iterator aLine)
+        {
+            auto const bars = quote_bars_of(aOwner, aLine->paragraph());
+            if (bars == nullptr)
+                return;
+            auto next = std::next(aLine);
+            while (next != aColumn.lines.end() && aOwner.hidden(next->paragraph()))
+                ++next;
+            bool const sameParagraph = next != aColumn.lines.end() && next->paragraphIndex == aLine->paragraphIndex;
+            auto const nextBars = next == aColumn.lines.end() ? nullptr : sameParagraph ? bars : quote_bars_of(aOwner, next->paragraph());
+            for (std::size_t i = 0; i < bars->size(); ++i)
+            {
+                auto const& bar = (*bars)[i];
+                // (down to the next line if the quote continues there, so that there are no gaps between its paragraphs)
+                bool const continues = nextBars != nullptr && i < nextBars->size() && (*nextBars)[i].x == bar.x && (sameParagraph || !(*nextBars)[i].begins);
+                auto const top = std::floor(aPosition.y);
+                auto const bottom = std::floor(aPosition.y + (continues ? next->ypos() - aLine->ypos() : aLine->extents.cy));
+                aGc.fill_rect(rect{ point{ std::floor(aPosition.x + bar.x), top }, size{ bar.width, bottom - top } }, bar.color);
+            }
         }
 
         math_entry& math_for(object const& aObject, neogfx::font const& aFont)
@@ -732,13 +890,11 @@ namespace neogfx
                         auto const height = g.cell[3].y - g.cell[0].y;
                         auto const top = g.cell[0].y;
                         g.cell = quadf_2d{ vec2f{ x, top }, vec2f{ x + width, top }, vec2f{ x + width, top + height }, vec2f{ x, top + height } };
-                        g.cellExtents = std::nullopt;
                         shift = (x + width) - oldEnd;
                         continue;
                     }
                     for (auto& v : g.cell)
                         v.x += shift;
-                    g.cellExtents = std::nullopt;
                 }
                 auto const* object = object_at(aOwner, paragraphStart + g.clusters.first);
                 if (!object)
@@ -753,10 +909,8 @@ namespace neogfx
                 g.value = ObjectReplacementCharacter;
                 g.font = objectFont.id();
                 g.shape = {};
-                g.outlineShape = std::nullopt;
                 auto const origin = g.cell[0];
                 g.cell = quadf_2d{ origin, origin + vec2f{ width, 0.0f }, origin + vec2f{ width, height }, origin + vec2f{ 0.0f, height } };
-                g.cellExtents = std::nullopt;
                 shift += width - oldWidth;
             }
         }
@@ -868,12 +1022,14 @@ namespace neogfx
     class text_edit::dragger : public widget_timer
     {
     public:
-        dragger(text_edit& aOwner) :
+        dragger(text_edit& aOwner, point const& aPosition) :
             widget_timer{ aOwner, [&](widget_timer& aTimer)
             {
                 aTimer.again();
-                aOwner.set_cursor_position(aOwner.mouse_position(), false);
+                if (aOwner.capturing())
+                    aOwner.set_cursor_position(position, false);
             }, std::chrono::milliseconds{ 250 } },
+            position{ aPosition },
             iSts1{ aOwner.vertical_scrollbar().Position },
             iSts2{ aOwner.horizontal_scrollbar().Position }
             {
@@ -881,6 +1037,8 @@ namespace neogfx
             ~dragger()
             {
             }
+    public:
+        point position; // the last mouse event's: the mouse may have moved on, the button having been released, before those events are handled
     private:
         scoped_property_transition_suppression iSts1;
         scoped_property_transition_suppression iSts2;
@@ -1735,6 +1893,8 @@ namespace neogfx
         // a frame that fills has already filled with a paper colour (see palette_color): filling the client rect would cover a rounded frame's corners
         if (paper != neolib::none && !(frame_filled() && std::holds_alternative<color>(paper)))
             aGc.fill_rect(client_rect(), to_brush(paper));
+        if (iInlineObjects && iInlineObjects->pageColor)
+            aGc.fill_rect(client_rect(), *iInlineObjects->pageColor);
 
         auto const top = vertical_scrollbar().position();
 
@@ -1772,6 +1932,8 @@ namespace neogfx
                 if (hidden(paintLine->paragraph()))
                     continue;
                 point linePos = columnRectSansPadding.top_left() + point{ -horizontal_scrollbar().position(), paintLine->ypos() - top};
+                if (columnIndex == 0 && linePos.y <= clipRect.bottom())
+                    inline_objects::draw_quote_bars(*this, aGc, linePos, glyphColumn, paintLine);
                 if (linePos.y + paintLine->extents.cy < clipRect.top() || linePos.y + paintLine->extents.cy < update_rect().top())
                     continue;
                 if (linePos.y > clipRect.bottom() || linePos.y > update_rect().bottom())
@@ -2051,8 +2213,13 @@ namespace neogfx
     {
         framed_scrollable_widget::mouse_moved(aPosition, aKeyModifier);
         neolib::service<neolib::i_power>().register_activity();
+        if (iDragger != nullptr && !capturing())
+            iDragger = nullptr;
         if (iDragger != nullptr)
+        {
+            iDragger->position = aPosition;
             set_cursor_position(aPosition, false);
+        }
         // the full URL of an external link under the mouse, in the status bar
         std::optional<std::string> link;
         if (iDragger == nullptr && client_rect(false).contains(aPosition))
@@ -2313,6 +2480,8 @@ namespace neogfx
             else
                 return framed_scrollable_widget::text_input(aText);
         }
+        else if (static_cast<unsigned char>(aText[0]) < 0x20 || aText[0] == '\x7F') // a control character (e.g. of a Ctrl+Alt+letter shortcut) isn't text
+            return true;
         if (!read_only())
         {
             multiple_text_changes mtc{ *this };
@@ -2486,6 +2655,14 @@ namespace neogfx
         // on paper the text is dark: text that was light, to be seen on a dark background, is darkened, and dark papers are left out
         auto const is_light = [](color const& aColor) { return aColor.red() * 0.299 + aColor.green() * 0.587 + aColor.blue() * 0.114 >= 128.0; };
         bool const darkBackground = is_light(default_text_color());
+        auto const darkened = [&](text_color const& aColor) -> text_color
+        {
+            if (!std::holds_alternative<color>(aColor))
+                return aColor;
+            auto const& c = std::get<color>(aColor);
+            auto const hsl = c.to_hsl();
+            return color{ c.with_lightness(std::min(hsl.lightness(), hsl.saturation() < 0.1 ? 1.0 - hsl.lightness() : 0.35)) }.with_alpha(c.alpha());
+        };
         auto const to_paper = [&](style aStyle)
         {
             auto& character = aStyle.character();
@@ -2493,14 +2670,6 @@ namespace neogfx
                 character.set_font(character.font()->with_size(character.font()->size() * aScale));
             if (darkBackground)
             {
-                auto const darkened = [&](text_color const& aColor) -> text_color
-                {
-                    if (!std::holds_alternative<color>(aColor))
-                        return aColor;
-                    auto const& c = std::get<color>(aColor);
-                    auto const hsl = c.to_hsl();
-                    return color{ c.with_lightness(std::min(hsl.lightness(), hsl.saturation() < 0.1 ? 1.0 - hsl.lightness() : 0.35)) }.with_alpha(c.alpha());
-                };
                 if (character.text_color() != neolib::none)
                     character.set_text_color(darkened(character.text_color()));
                 if (character.glyph_color() != neolib::none)
@@ -2587,6 +2756,13 @@ namespace neogfx
                     tags[r.tag] = aCopy.create_tag(inline_object_ttid(), *static_cast<inline_objects::object const*>(tag.data())).first;
                 else if (tag.ttid() == list_marker_ttid())
                     tags[r.tag] = aCopy.create_tag(list_marker_ttid(), 0).first;
+                else if (tag.ttid() == quote_ttid())
+                {
+                    auto bars = *static_cast<quote_bars const*>(tag.data());
+                    for (auto& bar : bars)
+                        bar = { bar.x * aScale, bar.width * aScale, darkBackground ? std::get<color>(darkened(bar.color)) : bar.color, bar.begins };
+                    tags[r.tag] = aCopy.create_tag(quote_ttid(), bars).first;
+                }
             }
         }
         format f;
@@ -2703,7 +2879,12 @@ namespace neogfx
             auto const& column = iGlyphColumns[c];
             for (auto line = column.lines.begin(); line != column.lines.end(); ++line)
                 if (!hidden(line->paragraph()) && line->ypos() < aPage.bottom && line->ypos() + line->extents.cy > aPage.top)
-                    draw_glyphs(aGc, aPosition + point{ column_rect(c).x - page_rect().x + line->xpos(), std::round(line->ypos() - aPage.top) }, column, line);
+                {
+                    point const linePos = aPosition + point{ column_rect(c).x - page_rect().x, std::round(line->ypos() - aPage.top) };
+                    if (c == 0)
+                        inline_objects::draw_quote_bars(*this, aGc, point{ linePos.x, aPosition.y + line->ypos() - aPage.top }, column, line); // (it rounds the bars' ends itself, so that they meet)
+                    draw_glyphs(aGc, linePos + point{ line->xpos(), 0.0 }, column, line);
+                }
         }
     }
 
@@ -3347,7 +3528,7 @@ namespace neogfx
         {
             if (!capturing())
                 set_capture();
-            iDragger = std::make_unique<dragger>(*this);
+            iDragger = std::make_unique<dragger>(*this, aPosition);
         }
     }
 
@@ -3688,6 +3869,7 @@ namespace neogfx
         {
             iInlineObjects->editing.reset();
             iInlineObjects->hover_link(std::nullopt);
+            iInlineObjects->reset_page();
         }
         cursor().set_position(0);
         bool const hadText = !iText.empty();
@@ -4390,8 +4572,21 @@ namespace neogfx
     std::size_t text_edit::do_insert_rich_text(position_type aPosition, i_string const& aRichText, rich_text_format aFormat, bool aMoveCursor, bool aClearFirst)
     {
         auto const document = (aFormat == rich_text_format::Markdown) ?
-            rich_text::parse_markdown(aRichText.to_std_string_view()) :
-            rich_text::parse_html(aRichText.to_std_string_view());
+            rich_text::parse_markdown(aRichText.to_std_string_view(), default_text_color().light()) :
+            rich_text::parse_html(aRichText.to_std_string_view(), default_text_color().light());
+
+        // (while the text is replaced: what its stylesheet has for the page is set before, as the text is laid out with it)
+        std::optional<neolib::scoped_flag> keepPage;
+        if (aClearFirst)
+        {
+            if (!iInlineObjects && (document.tabSize || document.backgroundColor))
+                iInlineObjects = std::make_unique<inline_objects>(*this);
+            if (iInlineObjects)
+            {
+                iInlineObjects->set_page(document);
+                keepPage.emplace(iInlineObjects->keepPage);
+            }
+        }
 
         auto const& baseFont = font();
         auto find_font_family = [](std::string_view aFamily) -> std::optional<string>
@@ -4417,18 +4612,38 @@ namespace neogfx
             }
             return *monospaceFamily;
         };
-        auto parse_color = [](std::string const& aColor) -> std::optional<color>
-        {
-            if (auto const named = color::from_name(aColor))
-                return *named;
-            if (aColor.starts_with("#") || aColor.starts_with("rgb"))
-                return color{ aColor };
-            return {};
-        };
-        auto const textColor = default_text_color();
+        auto const pageTextColor = document.textColor ? parse_color(*document.textColor) : std::nullopt;
+        auto const textColor = pageTextColor ? *pageTextColor : default_text_color();
         auto const linkColor = textColor.light() ? color::from_argb(0xFF58A6FFu) : color::from_argb(0xFF0645ADu);
+        // Markdown's block quotes have muted text; their bars, and list markers, are in the secondary accent colour, if there is one
+        auto const quoteColor = textColor.with_alpha(0.65);
+        auto const& palette = service<i_app>().current_style().palette();
+        auto const accentColor = palette.has_color(color_role::SecondaryAccent) ? palette.color(color_role::SecondaryAccent) : linkColor;
         auto const codeShade = textColor.with_alpha(0.12);
-        auto const indentStep = dpi_scale(40.0); // per list or block quote level, as browsers and Qt
+        auto const indentStep = dpi_scale(40.0); // per HTML list or block quote level, as browsers and Qt
+        auto const quoteBarWidth = dpi_scale(4.0);
+        std::map<std::string, dimension> textWidths;
+        auto const text_width = [&](std::string const& aText)
+        {
+            auto existing = textWidths.find(aText);
+            if (existing == textWidths.end())
+                existing = textWidths.emplace(aText, graphics_context{ *this, graphics_context::type::Unattached }.text_extent(string{ aText }, baseFont).cx).first;
+            return existing->second;
+        };
+        auto const quote_bar_width = [&](rich_text::markdown_indent const& aIndent) { return aIndent.barWidth ? dpi_scale(*aIndent.barWidth) : quoteBarWidth; };
+        auto const markdown_indent_width = [&](rich_text::markdown_indent const& aIndent) -> dimension
+        {
+            auto const margin = dpi_scale(aIndent.marginLeft);
+            if (aIndent.kind == rich_text::markdown_indent::kind_e::BlockQuote)
+                return margin + quote_bar_width(aIndent) + (aIndent.paddingLeft ? dpi_scale(*aIndent.paddingLeft) : std::max(0.0, text_width(std::string{ rich_text::EmSpace }) - quoteBarWidth));
+            if (aIndent.paddingLeft)
+                return margin + dpi_scale(*aIndent.paddingLeft);
+            auto const scale = aIndent.markerPointSize ? *aIndent.markerPointSize / baseFont.size() : aIndent.markerScale;
+            auto const width = text_width(aIndent.marker) * scale;
+            auto const tabStop = tab_stops().default_stop().pos;
+            return margin + (tabStop > 0.0 ? std::ceil(width / tabStop) * tabStop : width);
+        };
+        auto const is_quote = [](rich_text::markdown_indent const& aIndent) { return aIndent.kind == rich_text::markdown_indent::kind_e::BlockQuote; };
         auto const em = baseFont.em_size().cy; // default block margins are in ems of the widget's font
 
         auto to_style = [&](rich_text::span_format const& aSpan)
@@ -4442,7 +4657,7 @@ namespace neogfx
                 fontStyle |= font_style::Italic;
             if (fontStyle == font_style::Invalid)
                 fontStyle = font_style::Normal;
-            if (aSpan.underline || aSpan.link)
+            if (aSpan.underline || (aSpan.link && !aSpan.plainLink))
                 fontStyle |= font_style::Underline;
             if (aSpan.strike)
                 fontStyle |= font_style::Strike;
@@ -4469,6 +4684,10 @@ namespace neogfx
                 character.set_text_color(*explicitColor);
             else if (aSpan.link)
                 character.set_text_color(linkColor);
+            else if (aSpan.listMarker && !aSpan.markdownIndents.empty())
+                character.set_text_color(accentColor);
+            else if (std::any_of(aSpan.markdownIndents.begin(), aSpan.markdownIndents.end(), is_quote))
+                character.set_text_color(quoteColor);
             if (auto const background = aSpan.backgroundColor ? parse_color(*aSpan.backgroundColor) : std::nullopt)
                 character.set_paper_color(*background);
             else if (aSpan.codeShade)
@@ -4484,12 +4703,16 @@ namespace neogfx
                     horizontal = neogfx::alignment::Justify;
                 result.paragraph().set_alignment((alignment() & neogfx::alignment::Vertical) | horizontal);
             }
-            // lists indent with padding (as browsers' ul/ol padding-left), block quotes with margins (blockquote margin: 0 40px)
+            // lists indent with padding (as browsers' ul/ol padding-left), HTML block quotes with margins (blockquote margin: 0 40px);
+            // Markdown's have a margin on the left for their bars, as its lists have for their markers
             auto const listLevels = aSpan.indent - aSpan.rightIndent;
             auto const quoteLevels = aSpan.rightIndent;
             auto const vertical = [&](rich_text::css_length const& aLength) { return std::round(dpi_scale(aLength.px) + aLength.em * em); };
+            dimension markdownIndent = 0.0;
+            for (auto const& i : aSpan.markdownIndents)
+                markdownIndent += markdown_indent_width(i);
             neogfx::margin const margin{
-                quoteLevels * indentStep + dpi_scale(aSpan.marginLeft), vertical(aSpan.marginTop),
+                markdownIndent + quoteLevels * indentStep + dpi_scale(aSpan.marginLeft), vertical(aSpan.marginTop),
                 quoteLevels * indentStep + dpi_scale(aSpan.marginRight), vertical(aSpan.marginBottom) };
             neogfx::padding const padding{
                 listLevels * indentStep + dpi_scale(aSpan.paddingLeft), vertical(aSpan.paddingTop),
@@ -4500,6 +4723,13 @@ namespace neogfx
             result.paragraph().set_padding(padding);
             if (aSpan.heading)
                 result.paragraph().set_keep_with_next(true);
+            if (aSpan.lineHeight)
+            {
+                // the space that it adds to the font's own line height (it doesn't take any away)
+                auto const scale = size / baseFont.size();
+                auto const lineHeight = aSpan.lineHeight->em != 0.0 ? aSpan.lineHeight->em * em * scale : dpi_scale(aSpan.lineHeight->px);
+                result.paragraph().set_line_spacing(std::max(0.0, std::round(lineHeight - baseFont.height() * scale)));
+            }
             if (aSpan.table != 0)
             {
                 paragraph_style::table_row row{ aSpan.table };
@@ -4587,24 +4817,42 @@ namespace neogfx
         {
             auto const runIndex = run_at(aOffset);
             auto const& run = document.runs[runIndex];
+            auto const newline = run.format.markdownIndents.empty() ? run.end : document.text.find('\n', static_cast<std::size_t>(aOffset));
+            bool const lastParagraph = newline == std::string::npos;
+            if (!run.format.markdownIndents.empty() && (newline == static_cast<std::size_t>(aOffset) || (lastParagraph && !run.format.object && !run.format.listMarker && !run.format.link)))
+            {
+                quote_bars bars;
+                coordinate x = 0.0;
+                for (auto const& i : run.format.markdownIndents)
+                {
+                    if (auto const width = quote_bar_width(i); is_quote(i) && width > 0.0)
+                    {
+                        auto const barColor = i.barColor ? parse_color(*i.barColor) : std::nullopt;
+                        bars.push_back({ x + dpi_scale(i.marginLeft), width, barColor ? *barColor : accentColor, i.begins });
+                    }
+                    x += markdown_indent_width(i);
+                }
+                return { !bars.empty() ? create_tag(quote_ttid(), bars).first : tag_ptr{}, static_cast<std::ptrdiff_t>(lastParagraph ? run.end : newline + 1) };
+            }
+            auto const runEnd = static_cast<std::ptrdiff_t>(std::min(run.end, newline));
             if (run.format.object)
             {
                 // math and images: the run's text is U+FFFC; the tag carries the object
                 if (!runTags[runIndex])
                     runTags[runIndex] = create_tag(inline_object_ttid(), *run.format.object).first;
-                return { runTags[runIndex], static_cast<std::ptrdiff_t>(run.end) };
+                return { runTags[runIndex], runEnd };
             }
             if (run.format.listMarker)
             {
                 if (!runTags[runIndex])
                     runTags[runIndex] = create_tag(list_marker_ttid(), std::string{}).first;
-                return { runTags[runIndex], static_cast<std::ptrdiff_t>(run.end) };
+                return { runTags[runIndex], runEnd };
             }
             if (!run.format.link)
-                return { tag_ptr{}, static_cast<std::ptrdiff_t>(run.end) };
+                return { tag_ptr{}, runEnd };
             if (!runTags[runIndex])
                 runTags[runIndex] = link_tag(*run.format.link);
-            return { runTags[runIndex], static_cast<std::ptrdiff_t>(run.end) };
+            return { runTags[runIndex], runEnd };
         } };
 
         auto const result = do_insert_text(aPosition, string{ document.text }, richFormat, aMoveCursor, aClearFirst);
@@ -4714,6 +4962,7 @@ namespace neogfx
             (void)aWhere;
             glyphs().clear();
             iGlyphParagraphs.clear();
+            glyphs().reserve(iText.size() + iText.size() / 8); // (all at once, with some to spare for typing)
             first = iText.begin();
             last = iText.end();
             glyphsInsertPos = glyphs().end();
@@ -4973,7 +5222,6 @@ namespace neogfx
                         g->cell[3].x += previousShift;
                         g->cell[1].x += shift;
                         g->cell[2].x += shift;
-                        g->cellExtents = std::nullopt;
                         changed = true;
                     }
                 }
@@ -5310,7 +5558,8 @@ namespace neogfx
                             yLine += std::max(lines.back().extents.cy, minimumLineHeight);
                             iTextExtents->cx = std::max(iTextExtents->cx, line_extent_x(lineStart, lines.back().extents.cx));
                         }
-                        else if (WordWrap && static_cast<coordinate>((paragraphLineEnd - 1)->cell[0].x) + static_cast<coordinate>((paragraphLineEnd - 1)->cell_extents().x) - 
+                        else if (WordWrap && availableWidth > 0.0 && // (no width yet: don't make a line of every character)
+                            static_cast<coordinate>((paragraphLineEnd - 1)->cell[0].x) + static_cast<coordinate>((paragraphLineEnd - 1)->cell_extents().x) - 
                             static_cast<coordinate>(paragraphLineStart->cell[0].x) > lineAvailableWidth + hang(paragraphLineStart))
                         {
                             auto add_line = [&](auto first, auto last)

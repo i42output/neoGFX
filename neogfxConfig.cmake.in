@@ -2,6 +2,9 @@ set(NEOGFX_VERSION @PROJECT_VERSION@)
 
 @PACKAGE_INIT@
 
+# (for neogfx_install_runtime; before the dependencies are found, as their packages change what the path is relative to)
+set_and_check(NEOGFX_RUNTIME_DIR "@PACKAGE_NEOGFX_INSTALL_RUNTIMEDIR@")
+
 # (the physics engines neoGFX was built with: see BUILDING)
 set(NEOGFX_PHYSICS_JOLT @NEOGFX_PHYSICS_JOLT@)
 set(NEOGFX_PHYSICS_BULLET @NEOGFX_PHYSICS_BULLET@)
@@ -20,7 +23,7 @@ endif()
 
 include("${CMAKE_CURRENT_LIST_DIR}/neogfxTargets.cmake")
 
-# neogfx_add_resources() (nrc) and neogfx_add_source_strings() (src2string)
+# neogfx_add_resources() (nrc), neogfx_add_source_strings() (src2string) and neogfx_install_runtime() (what programs need beside them)
 include("${CMAKE_CURRENT_LIST_DIR}/neogfxTools.cmake")
 
 # neogfx_find_neos() and neogfx_neos_host() (apps that run neos programs)

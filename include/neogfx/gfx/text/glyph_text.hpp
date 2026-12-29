@@ -101,17 +101,32 @@ namespace neogfx
         font_id font;
         quadf_2d cell;
         quadf_2d shape;
-        std::optional<quadf_2d> outlineShape;
-        
-        mutable std::optional<vec2f> cellExtents;
 
-        vec2f const& cell_extents() const
+        // (there can be millions of these in a document so what can be found from the above isn't stored)
+        vec2f cell_extents() const
         {
-            if (cellExtents == std::nullopt)
-                cellExtents = quad_extents(cell);
-            return cellExtents.value();
+            if (cell[0].y == cell[1].y && cell[1].x == cell[2].x && cell[2].y == cell[3].y && cell[3].x == cell[0].x)
+                return vec2f{ std::abs(cell[1].x - cell[0].x), std::abs(cell[3].y - cell[0].y) };
+            return quad_extents(cell);
         }
     };
+
+    // the quad of a glyph's outline, which surrounds the glyph's shape (and has been transformed as the shape has)
+    inline quadf_2d outline_shape(glyph_char const& aGlyphChar, i_glyph const& aGlyph, scalar aOutlineRadius)
+    {
+        auto const extents = aGlyph.texture().extents().as<float>();
+        auto const outlineExtents = aGlyph.outline_texture().extents().as<float>();
+        auto const radius = static_cast<float>(aOutlineRadius);
+        auto const& shape = aGlyphChar.shape;
+        auto const u = extents.cx != 0.0f ? (shape[1] - shape[0]) / extents.cx : vec2f{};
+        auto const v = extents.cy != 0.0f ? (shape[3] - shape[0]) / extents.cy : vec2f{};
+        auto const origin = shape[0] - u * radius - v * radius;
+        return quadf_2d{
+            origin,
+            origin + u * outlineExtents.cx,
+            origin + u * outlineExtents.cx + v * outlineExtents.cy,
+            origin + v * outlineExtents.cy };
+    }
 
     inline bool operator==(const glyph_char& lhs, const glyph_char& rhs)
     {
@@ -410,6 +425,7 @@ namespace neogfx
         basic_glyph_text_content& operator=(basic_glyph_text_content&& aOther);
     public:
         container_type const& glyphs() const;
+        void reserve(size_type aCapacity) { iGlyphs.reserve(aCapacity); }
     public:
         void clone(i_ref_ptr<abstract_type>& aClone) const final;
     public:

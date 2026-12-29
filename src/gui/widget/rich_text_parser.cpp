@@ -24,8 +24,14 @@
 #include <charconv>
 #include <functional>
 #include <map>
+#include <memory>
+#include <tuple>
+#include <unordered_map>
 #include <utility>
 
+#include <neolib/core/scoped.hpp>
+
+#include "../../core/style_sheet_rules.hpp"
 #include "rich_text_parser.hpp"
 
 namespace neogfx::rich_text
@@ -38,10 +44,14 @@ namespace neogfx::rich_text
 
         // Line prefixes are built from these private use characters; builder::finish() turns them into each paragraph's
         // indent level and list marker (span_format::indent and listMarker) so no spaces are used for indentation.
-        constexpr std::string_view QuoteMarker = "\xEE\x80\x80"; // U+E000: one indent level for a block quote
+        constexpr std::string_view QuoteMarker = "\xEE\x80\x80"; // U+E000: one indent level for an HTML block quote
         constexpr std::string_view ListIndent = "\xEE\x80\x81"; // U+E001: one indent level for a list item's continuation
         constexpr std::string_view MarkerBegin = "\xEE\x80\x82"; // U+E002: a list item's marker follows (one indent level) ...
         constexpr std::string_view MarkerEnd = "\xEE\x80\x83"; // U+E003: ... up to here
+        constexpr std::string_view QuoteBar = "\xEE\x80\x84"; // U+E004: a Markdown block quote: its number (see builder::add_indent) and MarkerEnd follow ...
+        constexpr std::string_view QuoteBarBegin = "\xEE\x80\x85"; // U+E005: ... and the first paragraph of one
+        constexpr std::string_view ItemBegin = "\xEE\x80\x86"; // U+E006: a Markdown list item: its number and MarkerEnd follow ...
+        constexpr std::string_view ItemIndent = "\xEE\x80\x87"; // U+E007: ... and another of the item's paragraphs
         constexpr std::string_view ObjectReplacementCharacter = "\xEF\xBF\xBC"; // U+FFFC
         constexpr std::array<std::string_view, 3> Bullets = { "\xE2\x80\xA2", "\xE2\x97\xA6", "\xE2\x96\xAA" }; // U+2022, U+25E6, U+25AA
         constexpr std::string_view TaskUnchecked = "\xE2\x98\x90"; // U+2610
@@ -318,6 +328,27 @@ namespace neogfx::rich_text
         class builder
         {
         public:
+            // a Markdown block quote or list item, for a prefix to refer to
+            struct indent
+            {
+                markdown_indent style;
+                std::string marker; // and the space after it
+                span_format markerFormat;
+            };
+        public:
+            std::string add_indent(indent aIndent)
+            {
+                iIndents.push_back(std::move(aIndent));
+                return std::to_string(iIndents.size() - 1) + std::string{ MarkerEnd };
+            }
+            void set_text_color(std::optional<std::string> const& aColor)
+            {
+                iDocument.textColor = aColor;
+            }
+            void set_background_color(std::optional<std::string> const& aColor)
+            {
+                iDocument.backgroundColor = aColor;
+            }
             void set_table_alignments(std::uint32_t aTable, std::vector<block_alignment> const& aAlignments)
             {
                 iDocument.tables[aTable] = aAlignments;
@@ -415,8 +446,15 @@ namespace neogfx::rich_text
                     auto const box = paragraphIndex < iBoxes.size() ? iBoxes[paragraphIndex] : paragraph_box{};
                     std::uint32_t indent = 0;
                     std::uint32_t rightIndent = 0;
-                    std::string marker;
-                    std::optional<std::size_t> markerStart;
+                    std::vector<markdown_indent> markdownIndents;
+                    std::vector<std::pair<std::string, span_format>> markers;
+                    auto const indent_at = [&](std::size_t aPosition) -> std::pair<builder::indent const*, std::size_t>
+                    {
+                        auto const end = std::min(text.find(MarkerEnd, aPosition), text.size());
+                        std::size_t index = iIndents.size();
+                        std::from_chars(text.data() + aPosition, text.data() + end, index);
+                        return { index < iIndents.size() ? &iIndents[index] : nullptr, end + 3 };
+                    };
                     auto i = paragraph;
                     for (;;)
                     {
@@ -428,14 +466,41 @@ namespace neogfx::rich_text
                                 ++rightIndent;
                             i += 3;
                         }
+                        else if (prefix == QuoteBar || prefix == QuoteBarBegin)
+                        {
+                            auto const [quote, end] = indent_at(i + 3);
+                            if (quote == nullptr || end > paragraphEnd)
+                                break;
+                            markdownIndents.push_back(quote->style);
+                            markdownIndents.back().begins = (prefix == QuoteBarBegin);
+                            // (a quote that begins a list item: the space for its bar)
+                            auto const width = quote->style.marginLeft + quote->style.barWidth.value_or(4.0) + quote->style.paddingLeft.value_or(12.0);
+                            if (!markers.empty())
+                                for (auto n = std::max(1L, std::lround(width / 16.0)); n > 0; --n)
+                                    markers.back().first += EmSpace;
+                            i = end;
+                        }
+                        else if (prefix == ItemBegin || prefix == ItemIndent)
+                        {
+                            auto const [listItem, end] = indent_at(i + 3);
+                            if (listItem == nullptr || end > paragraphEnd)
+                                break;
+                            markdownIndents.push_back(listItem->style);
+                            markdownIndents.back().begins = (prefix == ItemBegin);
+                            if (prefix == ItemBegin)
+                            {
+                                markers.emplace_back(listItem->marker, listItem->markerFormat);
+                                markers.back().second.table = run_at(i).format.table;
+                                markers.back().second.alignment = run_at(i).format.alignment;
+                            }
+                            i = end;
+                        }
                         else if (prefix == MarkerBegin)
                         {
                             auto const end = text.find(MarkerEnd, i + 3);
                             if (end == std::string::npos || end > paragraphEnd)
                                 break;
-                            if (!markerStart)
-                                markerStart = i;
-                            marker.append(text, i + 3, end - (i + 3));
+                            markers.emplace_back(text.substr(i + 3, end - (i + 3)), run_at(i).format);
                             ++indent;
                             i = end + 3;
                         }
@@ -447,6 +512,7 @@ namespace neogfx::rich_text
                     {
                         aFormat.indent = indent;
                         aFormat.rightIndent = rightIndent;
+                        aFormat.markdownIndents = markdownIndents;
                         aFormat.marginTop = box.marginTop;
                         aFormat.marginBottom = box.marginBottom;
                         aFormat.paddingTop = box.paddingTop;
@@ -455,13 +521,15 @@ namespace neogfx::rich_text
                         aFormat.marginRight = first.marginRight;
                         aFormat.paddingLeft = first.paddingLeft;
                         aFormat.paddingRight = first.paddingRight;
+                        aFormat.lineHeight = first.lineHeight;
                         return aFormat;
                     };
-                    if (!marker.empty())
+                    for (auto const& [marker, markerFormat] : markers)
                     {
-                        auto format = paragraph_format(run_at(*markerStart).format);
+                        auto format = paragraph_format(markerFormat);
                         format.listMarker = true;
-                        result.append(marker, format);
+                        if (!marker.empty())
+                            result.append(marker, format);
                     }
                     while (i < paragraphEnd)
                     {
@@ -473,6 +541,8 @@ namespace neogfx::rich_text
                     paragraph = paragraphEnd;
                 }
                 result.iDocument.tables = std::move(iDocument.tables);
+                result.iDocument.textColor = std::move(iDocument.textColor);
+                result.iDocument.backgroundColor = std::move(iDocument.backgroundColor);
                 return std::move(result.iDocument);
             }
         private:
@@ -530,6 +600,7 @@ namespace neogfx::rich_text
             std::size_t iParagraph = 0; // the paragraph being appended to
             std::vector<paragraph_box> iBoxes; // by paragraph
             bool iTrimLeadingSpace = false;
+            std::vector<indent> iIndents;
         };
 
         span_format prefix_format(span_format const& aFormat)
@@ -541,6 +612,7 @@ namespace neogfx::rich_text
             result.paddingLeft = aFormat.paddingLeft;
             result.paddingRight = aFormat.paddingRight;
             result.table = aFormat.table;
+            result.lineHeight = aFormat.lineHeight;
             return result;
         }
 
@@ -656,6 +728,336 @@ namespace neogfx::rich_text
             return aDefault;
         }
 
+        // ---------------------------------------------------------------------------------
+        // Stylesheets
+        // ---------------------------------------------------------------------------------
+
+        struct css_element
+        {
+            std::string name;
+            std::vector<std::string> classes;
+            std::string id;
+        };
+
+        std::vector<std::string> split_words(std::string_view aText)
+        {
+            std::vector<std::string> result;
+            for (std::size_t i = 0; i < aText.size();)
+            {
+                while (i < aText.size() && is_space(aText[i]))
+                    ++i;
+                auto const first = i;
+                while (i < aText.size() && !is_space(aText[i]))
+                    ++i;
+                if (i > first)
+                    result.emplace_back(aText.substr(first, i - first));
+            }
+            return result;
+        }
+
+        css_element to_css_element(html_tag const& aTag)
+        {
+            css_element result{ aTag.name };
+            if (auto const classes = aTag.attribute("class"))
+                result.classes = split_words(*classes);
+            result.id = aTag.attribute("id").value_or("");
+            return result;
+        }
+
+        // which of a style sheet's rules apply to an element, and in what order (they are read by style_sheet's parser)
+        class stylesheet
+        {
+        private:
+            struct compound
+            {
+                std::string name; // empty: any
+                std::vector<std::string> classes;
+                std::string id;
+                bool child = false; // of the compound before it (otherwise a descendant)
+            };
+            struct rule
+            {
+                std::vector<compound> selector;
+                std::string pseudoElement;
+                std::uint32_t specificity;
+                std::shared_ptr<std::vector<nss::declaration> const> declarations;
+            };
+        public:
+            bool empty() const
+            {
+                return iRules.empty();
+            }
+            void add(std::string_view aCss, bool aDark)
+            {
+                for (auto& r : nss::parse_rules(aCss))
+                {
+                    if (!std::all_of(r.media.begin(), r.media.end(), [&](std::string const& aQueries) { return matches_media(aQueries, aDark); }))
+                        continue;
+                    for (auto& d : r.declarations)
+                        d.property = to_lower(d.property);
+                    // (they are put together as a style attribute's are: see apply_css)
+                    std::erase_if(r.declarations, [](nss::declaration const& d) { return d.value.find(';') != std::string::npos; });
+                    auto const declarations = std::make_shared<std::vector<nss::declaration> const>(std::move(r.declarations));
+                    for (auto const& s : r.selectors)
+                        if (auto next = parse_selector(s))
+                        {
+                            next->declarations = declarations;
+                            iRules.push_back(std::move(*next));
+                        }
+                }
+            }
+            // the declarations that apply to the last element of aPath, least important first: one for each property
+            std::string declarations(std::vector<css_element> const& aPath, std::string_view aPseudoElement) const
+            {
+                struct match
+                {
+                    bool important;
+                    std::uint32_t specificity;
+                    nss::declaration const* what;
+                };
+                std::vector<match> matches;
+                for (auto const& r : iRules)
+                    if (r.pseudoElement == aPseudoElement && !aPath.empty() && matches_path(r.selector, r.selector.size() - 1, aPath, aPath.size() - 1))
+                        for (auto const& d : *r.declarations)
+                            matches.push_back({ d.important, r.specificity, &d });
+                std::stable_sort(matches.begin(), matches.end(), [](match const& lhs, match const& rhs)
+                    { return std::tie(lhs.important, lhs.specificity) < std::tie(rhs.important, rhs.specificity); });
+                std::string result;
+                for (auto m = matches.begin(); m != matches.end(); ++m)
+                    if (std::none_of(std::next(m), matches.end(), [&](match const& later) { return later.what->property == m->what->property; }))
+                        result += m->what->property + ":" + m->what->value + ";";
+                return result;
+            }
+        private:
+            static bool matches_media(std::string_view aQueries, bool aDark)
+            {
+                auto const queries = to_lower(aQueries);
+                for (std::size_t start = 0; start <= queries.size();)
+                {
+                    auto const end = std::min(queries.find(',', start), queries.size());
+                    std::string query;
+                    for (auto const ch : std::string_view{ queries }.substr(start, end - start))
+                        if (!is_space(ch) || (!query.empty() && query.back() != ' ' && query.back() != ':' && query.back() != '('))
+                            query += (is_space(ch) ? ' ' : ch);
+                    start = end + 1;
+                    bool matched = true;
+                    std::string_view rest = trim(query);
+                    if (rest.starts_with("only "))
+                        rest.remove_prefix(5);
+                    while (matched)
+                    {
+                        auto const conjunction = rest.find(" and ");
+                        auto const term = trim(rest.substr(0, conjunction));
+                        matched = term.empty() || term == "all" || term == "screen" || term == (aDark ? "(prefers-color-scheme:dark)" : "(prefers-color-scheme:light)");
+                        if (conjunction == std::string_view::npos)
+                            break;
+                        rest.remove_prefix(conjunction + 5);
+                    }
+                    if (matched)
+                        return true;
+                }
+                return false;
+            }
+            static std::optional<rule> parse_selector(std::string_view aSelector)
+            {
+                rule result{};
+                bool child = false;
+                for (std::size_t i = 0; i < aSelector.size();)
+                {
+                    if (is_space(aSelector[i]))
+                    {
+                        ++i;
+                        continue;
+                    }
+                    if (!result.pseudoElement.empty())
+                        return {};
+                    if (aSelector[i] == '>')
+                    {
+                        if (child || result.selector.empty())
+                            return {};
+                        child = true;
+                        ++i;
+                        continue;
+                    }
+                    compound next;
+                    next.child = std::exchange(child, false);
+                    auto const name_at = [&](std::size_t aStart)
+                    {
+                        auto end = aStart;
+                        while (end < aSelector.size() && (is_ascii_alpha(aSelector[end]) || (aSelector[end] >= '0' && aSelector[end] <= '9') || aSelector[end] == '-' || aSelector[end] == '_' ||
+                            static_cast<unsigned char>(aSelector[end]) >= 0x80))
+                            ++end;
+                        return aSelector.substr(aStart, end - aStart);
+                    };
+                    while (i < aSelector.size() && !is_space(aSelector[i]) && aSelector[i] != '>')
+                    {
+                        char const ch = aSelector[i];
+                        if (ch == '*')
+                        {
+                            ++i;
+                            continue;
+                        }
+                        bool const pseudoElement = aSelector.substr(i).starts_with("::");
+                        std::size_t const lead = (pseudoElement ? 2 : ch == '.' || ch == '#' || ch == ':' ? 1 : 0);
+                        auto const name = name_at(i + lead);
+                        if (name.empty())
+                            return {}; // (e.g. an attribute's, or a sibling's)
+                        i += lead + name.size();
+                        if (pseudoElement)
+                            result.pseudoElement = to_lower(name);
+                        else if (ch == ':')
+                        {
+                            if (to_lower(name) != "root")
+                                return {};
+                            next.name = "html";
+                            result.specificity += 0x100;
+                        }
+                        else if (ch == '.')
+                        {
+                            next.classes.emplace_back(name);
+                            result.specificity += 0x100;
+                        }
+                        else if (ch == '#')
+                        {
+                            next.id = name;
+                            result.specificity += 0x10000;
+                        }
+                        else
+                        {
+                            next.name = to_lower(name);
+                            result.specificity += 1;
+                        }
+                    }
+                    result.selector.push_back(std::move(next));
+                }
+                if (child || result.selector.empty())
+                    return {};
+                return result;
+            }
+            static bool matches_element(compound const& aCompound, css_element const& aElement)
+            {
+                return (aCompound.name.empty() || aCompound.name == aElement.name) && (aCompound.id.empty() || aCompound.id == aElement.id) &&
+                    std::all_of(aCompound.classes.begin(), aCompound.classes.end(), [&](std::string const& c)
+                        { return std::find(aElement.classes.begin(), aElement.classes.end(), c) != aElement.classes.end(); });
+            }
+            static bool matches_path(std::vector<compound> const& aSelector, std::size_t aCompound, std::vector<css_element> const& aPath, std::size_t aElement)
+            {
+                if (!matches_element(aSelector[aCompound], aPath[aElement]))
+                    return false;
+                if (aCompound == 0)
+                    return true;
+                for (auto e = aElement; e-- > 0;)
+                {
+                    if (matches_path(aSelector, aCompound - 1, aPath, e))
+                        return true;
+                    if (aSelector[aCompound].child)
+                        break;
+                }
+                return false;
+            }
+        private:
+            std::vector<rule> iRules;
+        };
+
+        // the stylesheet of the document that is being parsed, and the element that is
+        class styling
+        {
+        public:
+            explicit styling(bool aDark) : iDark{ aDark }, iPrevious{ std::exchange(current_pointer(), this) }
+            {
+                path = { css_element{ "html" }, css_element{ "body" } };
+            }
+            ~styling()
+            {
+                current_pointer() = iPrevious;
+            }
+            styling(styling const&) = delete;
+        public:
+            static styling& current()
+            {
+                return *current_pointer();
+            }
+            bool active() const
+            {
+                return !iStylesheet.empty();
+            }
+            void add(std::string_view aCss)
+            {
+                iStylesheet.add(aCss, iDark);
+                iCache.clear();
+            }
+            // for the element at the end of the path
+            std::string const& declarations(std::string_view aPseudoElement = {})
+            {
+                static std::string const sNone;
+                if (!active())
+                    return sNone;
+                std::string key;
+                for (auto const& e : path)
+                {
+                    key += e.name;
+                    for (auto const& c : e.classes)
+                        (key += '.') += c;
+                    if (!e.id.empty())
+                        (key += '#') += e.id;
+                    key += ' ';
+                }
+                key += aPseudoElement;
+                auto existing = iCache.find(key);
+                if (existing == iCache.end())
+                    existing = iCache.emplace(key, iStylesheet.declarations(path, aPseudoElement)).first;
+                return existing->second;
+            }
+        private:
+            static styling*& current_pointer()
+            {
+                thread_local styling* tCurrent = nullptr;
+                return tCurrent;
+            }
+        public:
+            std::vector<css_element> path; // from the root
+        private:
+            stylesheet iStylesheet;
+            bool iDark;
+            std::unordered_map<std::string, std::string> iCache;
+            styling* iPrevious;
+        };
+
+        // an element of a Markdown document, for as long as it's being parsed
+        struct styled_element
+        {
+            std::size_t size;
+
+            explicit styled_element(css_element aElement) : size{ styling::current().path.size() }
+            {
+                styling::current().path.push_back(std::move(aElement));
+            }
+            explicit styled_element(std::string aName) : styled_element{ css_element{ std::move(aName) } }
+            {
+            }
+            styled_element(styled_element const&) = delete;
+            ~styled_element()
+            {
+                styling::current().path.resize(size);
+            }
+        };
+
+        // (of declarations that a stylesheet has put together)
+        std::optional<std::string_view> css_value(std::string_view aDeclarations, std::string_view aProperty)
+        {
+            for (std::size_t start = 0; start < aDeclarations.size();)
+            {
+                auto const end = aDeclarations.find(';', start);
+                auto const d = aDeclarations.substr(start, end - start);
+                if (d.size() > aProperty.size() && d[aProperty.size()] == ':' && d.starts_with(aProperty))
+                    return d.substr(aProperty.size() + 1);
+                if (end == std::string_view::npos)
+                    break;
+                start = end + 1;
+            }
+            return {};
+        }
+
         void scale_font(span_format& aFormat, double aScale)
         {
             if (aFormat.pointSize)
@@ -751,6 +1153,8 @@ namespace neogfx::rich_text
                     auto const color = property == "background" ? trim(valueText.substr(0, valueText.find(' '))) : valueText;
                     if (is_color_value(color) && !istarts_with(color, "url("))
                         aFormat.backgroundColor = std::string{ color };
+                    else if (auto const none = to_lower(color); none == "none" || none == "transparent")
+                        aFormat.codeShade = false;
                 }
                 else if (property == "font-weight")
                 {
@@ -763,9 +1167,15 @@ namespace neogfx::rich_text
                 else if (property == "text-decoration" || property == "text-decoration-line")
                 {
                     if (value.find("none") != std::string::npos)
+                    {
                         aFormat.underline = aFormat.strike = false;
+                        aFormat.plainLink = true;
+                    }
                     if (value.find("underline") != std::string::npos)
+                    {
                         aFormat.underline = true;
+                        aFormat.plainLink = false;
+                    }
                     if (value.find("line-through") != std::string::npos)
                         aFormat.strike = true;
                 }
@@ -781,6 +1191,20 @@ namespace neogfx::rich_text
                 {
                     aFormat.superscript = (value == "super");
                     aFormat.subscript = (value == "sub");
+                }
+                else if (property == "line-height")
+                {
+                    std::size_t length = 0;
+                    auto const number = parse_number(value, length);
+                    auto const unit = std::string_view{ value }.substr(length);
+                    if (!number || *number <= 0.0)
+                        aFormat.lineHeight = std::nullopt;
+                    else if (unit.empty() || unit == "em")
+                        aFormat.lineHeight = css_length{ 0.0, *number };
+                    else if (unit == "%")
+                        aFormat.lineHeight = css_length{ 0.0, *number / 100.0 };
+                    else if (unit == "px" || unit == "pt")
+                        aFormat.lineHeight = css_length{ unit == "pt" ? *number * 96.0 / 72.0 : *number, 0.0 };
                 }
             }
         }
@@ -837,13 +1261,25 @@ namespace neogfx::rich_text
             std::optional<css_length> paddingBottom;
         };
 
+        struct css_block_box : vertical_box
+        {
+            // in CSS pixels
+            std::optional<double> marginLeft;
+            std::optional<double> marginRight;
+            std::optional<double> paddingLeft;
+            std::optional<double> paddingRight;
+        };
+
         // A block's margins and padding from its style attribute (longhands and the margin/padding shorthands): left and
         // right are added to those of the blocks enclosing it (aDefaultMargin unless given); top and bottom are returned,
         // as they belong to the block.
-        vertical_box apply_css_box(span_format& aFormat, std::string_view aStyle, double aDefaultMargin = 0.0)
+        css_block_box apply_css_box(span_format& aFormat, std::string_view aStyle, double aDefaultMargin = 0.0)
         {
-            vertical_box result;
-            std::optional<double> marginLeft, marginRight, paddingLeft, paddingRight;
+            css_block_box result;
+            auto& marginLeft = result.marginLeft;
+            auto& marginRight = result.marginRight;
+            auto& paddingLeft = result.paddingLeft;
+            auto& paddingRight = result.paddingRight;
             std::size_t start = 0;
             while (start < aStyle.size())
             {
@@ -909,10 +1345,136 @@ namespace neogfx::rich_text
             return result;
         }
 
-        // Inline formatting implied by a tag and its attributes (also used for HTML inside Markdown).
+        // the stylesheet's rules for the element at the end of the path (aParent: the format of the one it's in)
+        void apply_rules(span_format& aFormat, span_format const& aParent, bool& aPreserveWhitespace)
+        {
+            auto const& declarations = styling::current().declarations();
+            if (declarations.empty())
+                return;
+            if (css_value(declarations, "font-size"))
+            {
+                // instead of the element's usual size: ems are of its parent's
+                aFormat.fontScale = aParent.fontScale;
+                aFormat.pointSize = aParent.pointSize;
+            }
+            apply_css(aFormat, aPreserveWhitespace, declarations);
+        }
+
+        // a border's width (CSS pixels) and colour, of a side's or all of the sides' properties
+        struct css_border
+        {
+            std::optional<double> width;
+            std::optional<std::string> color;
+        };
+
+        css_border parse_border(std::string_view aDeclarations, std::string_view aSide)
+        {
+            css_border result;
+            for (std::size_t start = 0; start < aDeclarations.size();)
+            {
+                auto const end = std::min(aDeclarations.find(';', start), aDeclarations.size());
+                auto const text = aDeclarations.substr(start, end - start);
+                start = end + 1;
+                auto const colon = text.find(':');
+                if (colon == std::string_view::npos || !text.starts_with("border"))
+                    continue;
+                auto property = text.substr(6, colon - 6);
+                if (property.starts_with(aSide))
+                    property.remove_prefix(aSide.size());
+                bool const all = property.empty();
+                if (!all && property != "-width" && property != "-color" && property != "-style")
+                    continue;
+                // (a colour can have spaces in its brackets)
+                std::string value;
+                int depth = 0;
+                for (auto const ch : text.substr(colon + 1))
+                {
+                    depth += (ch == '(' ? 1 : ch == ')' ? -1 : 0);
+                    if (depth == 0 || !is_space(ch))
+                        value += ch;
+                }
+                bool drawn = false;
+                if (all)
+                    result = {};
+                for (auto const& word : split_words(value))
+                {
+                    auto const lower = to_lower(word);
+                    if (lower == "none" || lower == "hidden")
+                    {
+                        result.width = 0.0;
+                        drawn = true;
+                    }
+                    else if (lower == "thin" || lower == "medium" || lower == "thick")
+                        result.width = (lower == "thin" ? 1.0 : lower == "medium" ? 3.0 : 5.0);
+                    else if (auto const width = parse_css_length(word))
+                        result.width = (drawn ? 0.0 : std::max(*width, 0.0));
+                    else if (lower != "solid" && lower != "dashed" && lower != "dotted" && lower != "double" && lower != "groove" && lower != "ridge" &&
+                        lower != "inset" && lower != "outset" && is_color_value(word))
+                        result.color = word;
+                }
+            }
+            return result;
+        }
+
+        // aType: as <ol type> or <ul type>
+        std::optional<std::string> list_style_type(std::string_view aDeclarations)
+        {
+            static std::map<std::string, std::string, std::less<>> const sTypes = {
+                { "disc", "disc" }, { "circle", "circle" }, { "square", "square" }, { "none", "none" }, { "decimal", "1" }, { "lower-alpha", "a" },
+                { "lower-latin", "a" }, { "upper-alpha", "A" }, { "upper-latin", "A" }, { "lower-roman", "i" }, { "upper-roman", "I" } };
+            std::optional<std::string> result;
+            for (auto const property : { "list-style", "list-style-type" })
+                if (auto const value = css_value(aDeclarations, property))
+                    for (auto const& word : split_words(to_lower(*value)))
+                        if (auto const type = sTypes.find(word); type != sTypes.end())
+                            result = type->second;
+            return result;
+        }
+
+        std::string counter_text(long aNumber, std::string_view aType)
+        {
+            std::string result;
+            if (aType == "a" || aType == "A")
+            {
+                for (long n = aNumber; n > 0; n = (n - 1) / 26)
+                    result.insert(result.begin(), static_cast<char>((aType == "a" ? 'a' : 'A') + (n - 1) % 26));
+            }
+            else if (aType == "i" || aType == "I")
+            {
+                static constexpr std::array<std::pair<int, std::string_view>, 13> sNumerals = { {
+                    { 1000, "m" }, { 900, "cm" }, { 500, "d" }, { 400, "cd" }, { 100, "c" }, { 90, "xc" },
+                    { 50, "l" }, { 40, "xl" }, { 10, "x" }, { 9, "ix" }, { 5, "v" }, { 4, "iv" }, { 1, "i" } } };
+                long n = std::clamp<long>(aNumber, 1, 3999);
+                for (auto const& [value, numeral] : sNumerals)
+                    for (; n >= value; n -= value)
+                        result += numeral;
+                if (aType == "I")
+                    for (auto& ch : result)
+                        ch = static_cast<char>(ch - 'a' + 'A');
+            }
+            else
+                result = std::to_string(aNumber);
+            return result;
+        }
+
+        std::string bullet_text(int aListDepth, std::string_view aType)
+        {
+            if (aType == "circle")
+                return std::string{ Bullets[1] };
+            if (aType == "square")
+                return std::string{ Bullets[2] };
+            if (aType == "disc")
+                return std::string{ Bullets[0] };
+            return std::string{ Bullets[aListDepth % Bullets.size()] };
+        }
+
+        // Inline formatting implied by a tag, the stylesheet and its attributes (also used for HTML inside Markdown); the tag's element is at
+        // the end of the stylesheet's path.
         void apply_tag_format(html_tag const& aTag, span_format& aFormat, bool& aPreserveWhitespace)
         {
             auto const& name = aTag.name;
+            bool const styled = styling::current().active();
+            auto const parent = styled ? aFormat : span_format{};
             if (name == "b" || name == "strong" || name == "th")
                 aFormat.bold = true;
             else if (name == "i" || name == "em" || name == "cite" || name == "dfn" || name == "var" || name == "address")
@@ -961,7 +1523,12 @@ namespace neogfx::rich_text
             else if (name == "a")
             {
                 if (auto const href = aTag.attribute("href"); href && !trim(*href).empty())
+                {
                     aFormat.link = std::string{ trim(*href) };
+                    aFormat.plainLink = false;
+                    if (styled)
+                        aFormat.textColor = std::nullopt; // (a link's own, whatever the stylesheet has for the text it's in)
+                }
             }
             else if (name == "font")
             {
@@ -986,6 +1553,8 @@ namespace neogfx::rich_text
                     }
                 }
             }
+            if (styled)
+                apply_rules(aFormat, parent, aPreserveWhitespace);
             if (auto const align = aTag.attribute("align"))
                 aFormat.alignment = parse_alignment(*align, aFormat.alignment);
             if (auto const style = aTag.attribute("style"))
@@ -1035,14 +1604,15 @@ namespace neogfx::rich_text
                 css_length paddingBottom;
             };
         public:
-            html_parser(builder& aOutput, std::string aFirstPrefix = {}, std::string aRestPrefix = {}, int aListDepth = 0) :
-                iOutput{ aOutput }, iFirstPrefix{ std::move(aFirstPrefix) }, iRestPrefix{ std::move(aRestPrefix) }, iBaseListDepth{ aListDepth }
+            html_parser(builder& aOutput, std::string aFirstPrefix = {}, std::string aRestPrefix = {}, int aListDepth = 0, span_format aBase = {}) :
+                iOutput{ aOutput }, iBase{ std::move(aBase) }, iFirstPrefix{ std::move(aFirstPrefix) }, iRestPrefix{ std::move(aRestPrefix) }, iBaseListDepth{ aListDepth }
             {
             }
         public:
             void parse(std::string_view aHtml)
             {
                 aHtml = strip_clipboard_header(aHtml);
+                neolib::scoped_cleanup closePath{ [&, size = styling::current().path.size()]() { styling::current().path.resize(size); } };
                 for (std::size_t i = 0; i < aHtml.size();)
                 {
                     if (aHtml[i] == '<')
@@ -1065,6 +1635,8 @@ namespace neogfx::rich_text
                             if (!tag->closing && (tag->name == "script" || tag->name == "style" || tag->name == "title" || tag->name == "textarea"))
                             {
                                 auto const close = ifind(aHtml, "</" + tag->name, i);
+                                if (tag->name == "style")
+                                    styling::current().add(aHtml.substr(i, std::min(close, aHtml.size()) - i));
                                 if (close == std::string_view::npos)
                                     i = aHtml.size();
                                 else
@@ -1102,8 +1674,7 @@ namespace neogfx::rich_text
             }
             span_format const& current_format() const
             {
-                static span_format const sDefault;
-                return iStack.empty() ? sDefault : iStack.back().format;
+                return iStack.empty() ? iBase : iStack.back().format;
             }
             bool preserve_whitespace() const
             {
@@ -1319,6 +1890,7 @@ namespace neogfx::rich_text
                 {
                     auto const closed = std::move(iStack.back());
                     iStack.pop_back();
+                    styling::current().path.pop_back();
                     if (closed.kind != element_kind::Inline && closed.kind != element_kind::Cell && closed.kind != element_kind::Ignored)
                         close_block(closed);
                 }
@@ -1431,15 +2003,31 @@ namespace neogfx::rich_text
                 element e{ name, kind, current_format(), preserve_whitespace() };
                 if (kind != element_kind::Inline && kind != element_kind::Cell)
                     e.preserveWhitespace = false;
+                styling::current().path.push_back(to_css_element(aTag));
+                std::string const rules = styling::current().declarations();
                 apply_tag_format(aTag, e.format, e.preserveWhitespace);
+                if (name == "body" && css_value(rules, "color"))
+                    iOutput.set_text_color(e.format.textColor);
+                if (name == "body" && (css_value(rules, "background-color") || css_value(rules, "background")))
+                    iOutput.set_background_color(std::exchange(e.format.backgroundColor, std::nullopt)); // (the page's, rather than the text's)
                 if (kind == element_kind::Block || kind == element_kind::Quote)
                     e.marginTop = e.marginBottom = css_length{ 0.0, block_margin(name, e.format) };
                 else if (kind == element_kind::List && list_depth() == iBaseListDepth)
                     e.marginTop = e.marginBottom = css_length{ 0.0, 1.0 }; // nested lists have none
                 if (kind != element_kind::Inline && kind != element_kind::Ignored && kind != element_kind::Row && kind != element_kind::Cell)
-                    if (auto const style = aTag.attribute("style"))
+                    if (auto const style = rules + aTag.attribute("style").value_or(""); !style.empty())
                     {
-                        auto const box = apply_css_box(e.format, *style);
+                        auto const box = apply_css_box(e.format, style);
+                        // instead of the usual indents (see text_edit: 40px)
+                        if (kind == element_kind::List && box.paddingLeft)
+                            e.format.paddingLeft -= 40.0;
+                        else if (kind == element_kind::Quote)
+                        {
+                            e.format.marginLeft -= (box.marginLeft ? 40.0 : 0.0);
+                            e.format.marginRight -= (box.marginRight ? 40.0 : 0.0);
+                        }
+                        else if (kind == element_kind::Indented && box.marginLeft)
+                            e.format.paddingLeft -= 40.0;
                         e.marginTop = box.marginTop.value_or(e.marginTop);
                         e.marginBottom = box.marginBottom.value_or(e.marginBottom);
                         e.paddingTop = box.paddingTop.value_or(e.paddingTop);
@@ -1449,7 +2037,7 @@ namespace neogfx::rich_text
                 {
                 case element_kind::List:
                     e.ordered = (name == "ol");
-                    e.listType = aTag.attribute("type").value_or(e.ordered ? "1" : "");
+                    e.listType = list_style_type(rules).value_or(aTag.attribute("type").value_or(e.ordered ? "1" : ""));
                     e.listDepth = list_depth();
                     if (auto const start = aTag.attribute("start"))
                     {
@@ -1545,42 +2133,13 @@ namespace neogfx::rich_text
             std::string list_marker(element& aList)
             {
                 auto const number = ++aList.counter;
-                if (!aList.ordered)
-                {
-                    auto const type = to_lower(aList.listType);
-                    if (type == "circle")
-                        return std::string{ Bullets[1] };
-                    if (type == "square")
-                        return std::string{ Bullets[2] };
-                    if (type == "disc")
-                        return std::string{ Bullets[0] };
-                    return std::string{ Bullets[aList.listDepth % Bullets.size()] };
-                }
-                std::string result;
-                if (aList.listType == "a" || aList.listType == "A")
-                {
-                    for (long n = number; n > 0; n = (n - 1) / 26)
-                        result.insert(result.begin(), static_cast<char>((aList.listType == "a" ? 'a' : 'A') + (n - 1) % 26));
-                }
-                else if (aList.listType == "i" || aList.listType == "I")
-                {
-                    static constexpr std::array<std::pair<int, std::string_view>, 13> sNumerals = { {
-                        { 1000, "m" }, { 900, "cm" }, { 500, "d" }, { 400, "cd" }, { 100, "c" }, { 90, "xc" },
-                        { 50, "l" }, { 40, "xl" }, { 10, "x" }, { 9, "ix" }, { 5, "v" }, { 4, "iv" }, { 1, "i" } } };
-                    long n = std::clamp<long>(number, 1, 3999);
-                    for (auto const& [value, numeral] : sNumerals)
-                        for (; n >= value; n -= value)
-                            result += numeral;
-                    if (aList.listType == "I")
-                        for (auto& ch : result)
-                            ch = static_cast<char>(ch - 'a' + 'A');
-                }
-                else
-                    result = std::to_string(number);
-                return result + ".";
+                if (aList.listType == "none")
+                    return {};
+                return aList.ordered ? counter_text(number, aList.listType) + "." : bullet_text(aList.listDepth, to_lower(aList.listType));
             }
         private:
             builder& iOutput;
+            span_format iBase; // what the text outside any elements has
             std::string iFirstPrefix;
             std::string iRestPrefix;
             int iBaseListDepth;
@@ -1618,7 +2177,14 @@ namespace neogfx::rich_text
         }
 
         using link_definitions = std::map<std::string, std::string>;
-        using modifier = std::function<void(span_format&)>;
+
+        // what an inline element does to its text's format
+        struct modifier
+        {
+            std::function<void(span_format&)> apply;
+            css_element element;
+            bool appliesRules = false; // (the stylesheet's, itself)
+        };
 
         struct inline_node
         {
@@ -1678,7 +2244,13 @@ namespace neogfx::rich_text
                 };
                 auto link = [&](std::string const& aUri, inline_nodes aContent)
                 {
-                    auto const id = push([aUri](span_format& f) { f.link = aUri; });
+                    auto const id = push({ [aUri](span_format& f)
+                    {
+                        f.link = aUri;
+                        f.plainLink = false;
+                        if (styling::current().active())
+                            f.textColor = std::nullopt; // (see apply_tag_format)
+                    }, { "a" } });
                     result.insert(result.end(), std::make_move_iterator(aContent.begin()), std::make_move_iterator(aContent.end()));
                     pop(id);
                 };
@@ -1740,7 +2312,7 @@ namespace neogfx::rich_text
                             std::replace(code.begin(), code.end(), '\n', ' ');
                             if (code.size() >= 2 && code.front() == ' ' && code.back() == ' ' && code.find_first_not_of(' ') != std::string::npos)
                                 code = code.substr(1, code.size() - 2);
-                            auto const id = push([](span_format& f) { f.monospace = true; f.codeShade = true; });
+                            auto const id = push({ [](span_format& f) { f.monospace = true; f.codeShade = true; }, { "code" } });
                             result.push_back(inline_node{ inline_node::Text, std::move(code) });
                             pop(id);
                             i = *close + run;
@@ -1872,7 +2444,7 @@ namespace neogfx::rich_text
                                 {
                                     if (!is_void_element(tag->name) && !tag->selfClosing)
                                     {
-                                        auto const id = push([t = *tag](span_format& f) { bool preserve = false; apply_tag_format(t, f, preserve); });
+                                        auto const id = push({ [t = *tag](span_format& f) { bool preserve = false; apply_tag_format(t, f, preserve); }, to_css_element(*tag), true });
                                         openHtml.emplace_back(tag->name, id);
                                     }
                                     else if (tag->name == "img")
@@ -1988,11 +2560,11 @@ namespace neogfx::rich_text
                             if (aNodes[k].kind == inline_node::Delimiter)
                                 aNodes[k].canOpen = aNodes[k].canClose = false;
                         if (closer.delimiter == '~')
-                            iModifiers.push_back([](span_format& f) { f.strike = true; });
+                            iModifiers.push_back({ [](span_format& f) { f.strike = true; }, { "del" } });
                         else if (use == 2)
-                            iModifiers.push_back([](span_format& f) { f.bold = true; });
+                            iModifiers.push_back({ [](span_format& f) { f.bold = true; }, { "strong" } });
                         else
-                            iModifiers.push_back([](span_format& f) { f.italic = true; });
+                            iModifiers.push_back({ [](span_format& f) { f.italic = true; }, { "em" } });
                         auto const id = iModifiers.size() - 1;
                         aNodes.insert(aNodes.begin() + closerIndex, inline_node{ inline_node::Pop, {}, 0, 0, 0, false, false, id });
                         aNodes.insert(aNodes.begin() + *openerIndex + 1, inline_node{ inline_node::Push, {}, 0, 0, 0, false, false, id });
@@ -2260,6 +2832,7 @@ namespace neogfx::rich_text
             std::string restPrefix;
             bool tight = false;
             int listDepth = 0;
+            span_format base; // what the text has from the elements that it's in
             bool firstUsed = false;
 
             std::string prefix()
@@ -2273,10 +2846,54 @@ namespace neogfx::rich_text
             }
             void separate(double aMargin = 1.0)
             {
+                separate(css_length{ 0.0, aMargin });
+            }
+            void separate(css_length const& aMargin, css_length const& aPadding = {})
+            {
                 if (tight)
                     output.line_break();
                 else
-                    output.block_break(css_length{ 0.0, aMargin });
+                    output.block_break(aMargin, aPadding);
+            }
+        };
+
+        // a Markdown block, as the stylesheet has it (aFormat: as it usually is); its element is at the end of the stylesheet's path
+        struct block_style
+        {
+            span_format format;
+            css_length marginTop;
+            css_length marginBottom;
+            css_length paddingTop;
+            css_length paddingBottom;
+            css_block_box box;
+
+            block_style(span_format const& aParent, span_format const& aFormat, double aMargin, bool aIndents = false) :
+                format{ aFormat }, marginTop{ 0.0, aMargin }, marginBottom{ 0.0, aMargin }
+            {
+                auto const& declarations = styling::current().declarations();
+                if (declarations.empty())
+                    return;
+                bool preserve = false;
+                apply_rules(format, aParent, preserve);
+                auto const usual = format;
+                box = apply_css_box(format, declarations);
+                if (aIndents) // (it's for the caller to indent)
+                {
+                    format.marginLeft = usual.marginLeft;
+                    format.paddingLeft = usual.paddingLeft;
+                }
+                marginTop = box.marginTop.value_or(marginTop);
+                marginBottom = box.marginBottom.value_or(marginBottom);
+                paddingTop = box.paddingTop.value_or(css_length{});
+                paddingBottom = box.paddingBottom.value_or(css_length{});
+            }
+            void begin(block_context& aContext) const
+            {
+                aContext.separate(marginTop, paddingTop);
+            }
+            void end(block_context& aContext) const
+            {
+                aContext.separate(marginBottom, paddingBottom);
             }
         };
 
@@ -2576,10 +3193,23 @@ namespace neogfx::rich_text
                 for (auto const& line : lines)
                     if (auto const definition = match_link_definition(line))
                         iDefinitions.emplace(definition->first, definition->second);
+                iLines = &lines;
                 block_context root{ iOutput };
                 parse_blocks(lines, root);
             }
         private:
+            // the page's formatting; called again if there is another <style>
+            void style_page(block_context& aContext)
+            {
+                auto const& declarations = styling::current().declarations();
+                bool preserve = false;
+                aContext.base = {};
+                apply_rules(aContext.base, span_format{}, preserve);
+                if (css_value(declarations, "color"))
+                    aContext.output.set_text_color(aContext.base.textColor);
+                if (css_value(declarations, "background-color") || css_value(declarations, "background"))
+                    aContext.output.set_background_color(std::exchange(aContext.base.backgroundColor, std::nullopt));
+            }
             static std::vector<std::string> split_lines(std::string_view aText)
             {
                 std::vector<std::string> lines;
@@ -2679,7 +3309,7 @@ namespace neogfx::rich_text
                                 source += '\n';
                             }
                             aContext.separate();
-                            aContext.output.object(inline_object{ inline_object::kind_e::Math, std::string{ trim(source) }, true }, span_format{});
+                            aContext.output.object(inline_object{ inline_object::kind_e::Math, std::string{ trim(source) }, true }, aContext.base);
                         }
                         else
                             emit_code(code, aContext);
@@ -2694,10 +3324,14 @@ namespace neogfx::rich_text
                     }
                     if (is_thematic_break(line))
                     {
-                        aContext.separate(0.5);
-                        aContext.output.text(aContext.prefix(), span_format{});
-                        aContext.output.object(inline_object{ inline_object::kind_e::Rule }, span_format{});
-                        aContext.separate(0.5);
+                        styled_element const element{ "hr" };
+                        block_style style{ aContext.base, aContext.base, 0.5 };
+                        if (auto const color = parse_border(styling::current().declarations(), "-top").color)
+                            style.format.textColor = color;
+                        style.begin(aContext);
+                        aContext.output.text(aContext.prefix(), prefix_format(style.format));
+                        aContext.output.object(inline_object{ inline_object::kind_e::Rule }, style.format);
+                        style.end(aContext);
                         ++i;
                         continue;
                     }
@@ -2724,11 +3358,22 @@ namespace neogfx::rich_text
                                 break;
                             ++j;
                         }
-                        aContext.separate();
+                        styled_element const element{ "blockquote" };
+                        auto usual = aContext.base;
+                        usual.textColor = std::nullopt; // (muted: see text_edit)
+                        block_style const style{ aContext.base, usual, 1.0, true };
+                        markdown_indent quoteStyle;
+                        auto const border = parse_border(styling::current().declarations(), "-left");
+                        quoteStyle.marginLeft = style.box.marginLeft.value_or(0.0);
+                        quoteStyle.paddingLeft = style.box.paddingLeft;
+                        quoteStyle.barWidth = border.width;
+                        quoteStyle.barColor = border.color;
+                        style.begin(aContext);
                         auto const prefix = aContext.prefix();
-                        block_context quote{ aContext.output, prefix + std::string{ QuoteMarker }, aContext.restPrefix + std::string{ QuoteMarker }, false, aContext.listDepth };
+                        auto const number = aContext.output.add_indent({ quoteStyle, {}, {} });
+                        block_context quote{ aContext.output, prefix + std::string{ QuoteBarBegin } + number, aContext.restPrefix + std::string{ QuoteBar } + number, false, aContext.listDepth, style.format };
                         parse_blocks(quoted, quote);
-                        aContext.separate();
+                        style.end(aContext);
                         i = j;
                         continue;
                     }
@@ -2754,9 +3399,18 @@ namespace neogfx::rich_text
                             }
                             ++j;
                         }
+                        if (istarts_with(trim(line), "<style"))
+                        {
+                            if (auto const open = html.find('>'); open != std::string::npos)
+                                styling::current().add(std::string_view{ html }.substr(open + 1, std::min(ifind(html, "</style"), html.size()) - (open + 1)));
+                            if (&aLines == iLines)
+                                style_page(aContext);
+                            i = j;
+                            continue;
+                        }
                         aContext.separate();
                         auto const prefix = aContext.prefix();
-                        html_parser htmlParser{ aContext.output, prefix, aContext.restPrefix, aContext.listDepth };
+                        html_parser htmlParser{ aContext.output, prefix, aContext.restPrefix, aContext.listDepth, aContext.base };
                         htmlParser.parse(html);
                         i = j;
                         continue;
@@ -2805,11 +3459,19 @@ namespace neogfx::rich_text
                         paragraph.pop_back();
                     if (setextLevel)
                         emit_heading(*setextLevel, paragraph, aContext);
-                    else
+                    else if (aContext.tight) // (not a <p>)
                     {
                         aContext.separate();
-                        emit_inlines(paragraph, span_format{}, aContext);
+                        emit_inlines(paragraph, aContext.base, aContext);
                         aContext.separate();
+                    }
+                    else
+                    {
+                        styled_element const element{ "p" };
+                        block_style const style{ aContext.base, aContext.base, 1.0 };
+                        style.begin(aContext);
+                        emit_inlines(paragraph, style.format, aContext);
+                        style.end(aContext);
                     }
                     i = j;
                 }
@@ -2883,23 +3545,24 @@ namespace neogfx::rich_text
                             break;
                     }
                 }
-                aContext.separate();
+                styled_element const element{ aFirst.ordered ? "ol" : "ul" };
+                block_style const style{ aContext.base, aContext.base, 1.0, true };
+                auto const type = list_style_type(styling::current().declarations());
+                style.begin(aContext);
+                std::vector<std::string> markers;
                 long number = aFirst.start;
-                for (std::size_t index = 0; index < items.size(); ++index)
+                for (auto& current : items)
                 {
-                    auto& current = items[index];
-                    if (index > 0)
-                    {
-                        if (loose)
-                            aContext.output.block_break(css_length{ 0.0, 1.0 });
-                        else
-                            aContext.output.line_break();
-                    }
+                    styled_element const itemElement{ "li" };
+                    auto const itemType = list_style_type(styling::current().declarations());
+                    auto const& markerType = (itemType ? itemType : type);
                     std::string marker;
-                    if (aFirst.ordered)
-                        marker = std::to_string(number++) + aFirst.ch;
+                    if (markerType == "none")
+                        ++number;
+                    else if (aFirst.ordered)
+                        marker = counter_text(number++, markerType.value_or("1")) + aFirst.ch;
                     else
-                        marker = Bullets[static_cast<std::size_t>(aContext.listDepth) % Bullets.size()];
+                        marker = bullet_text(aContext.listDepth, markerType.value_or(""));
                     if (!current.lines.empty())
                     {
                         auto& firstLine = current.lines.front();
@@ -2911,65 +3574,119 @@ namespace neogfx::rich_text
                             firstLine.erase(0, std::min<std::size_t>(4, firstLine.size()));
                         }
                     }
-                    auto const prefix = aContext.prefix();
-                    block_context child{ aContext.output, prefix + std::string{ MarkerBegin } + marker + " " + std::string{ MarkerEnd }, aContext.restPrefix + std::string{ ListIndent }, !loose, aContext.listDepth + 1 };
-                    parse_blocks(current.lines, child);
-                    if (!child.firstUsed)
-                        aContext.output.text(child.firstPrefix, span_format{});
+                    markers.push_back(std::move(marker));
                 }
-                aContext.separate();
+                // every item's text is at the same tab stop: the first that there's room for the widest marker before
+                auto const width_of = [](std::string const& aMarker) { return std::make_pair(aMarker.size(), aMarker == TaskChecked || aMarker == TaskUnchecked); };
+                auto widest = *std::max_element(markers.rbegin(), markers.rend(), [&](std::string const& lhs, std::string const& rhs) { return width_of(lhs) < width_of(rhs); });
+                // the markers end at three quarters of a (default) tab stop
+                std::string const space{ FigureSpace };
+                widest += space;
+                for (std::size_t index = 0; index < items.size(); ++index)
+                {
+                    styled_element const itemElement{ "li" };
+                    block_style const itemStyle{ style.format, style.format, loose ? 1.0 : 0.0, true };
+                    if (index > 0)
+                    {
+                        if (loose || itemStyle.box.marginTop || itemStyle.box.paddingTop)
+                            aContext.output.block_break(itemStyle.marginTop, itemStyle.paddingTop);
+                        else
+                            aContext.output.line_break();
+                    }
+                    builder::indent indent;
+                    indent.style.kind = markdown_indent::kind_e::ListItem;
+                    indent.style.marker = widest;
+                    indent.style.marginLeft = style.box.marginLeft.value_or(0.0) + itemStyle.box.marginLeft.value_or(0.0) + itemStyle.box.paddingLeft.value_or(0.0);
+                    indent.style.paddingLeft = style.box.paddingLeft;
+                    indent.marker = markers[index].empty() ? std::string{} : markers[index] + space;
+                    indent.markerFormat = itemStyle.format;
+                    indent.markerFormat.textColor = std::nullopt; // (the accent colour, unless the stylesheet has one for ::marker: see text_edit)
+                    indent.markerFormat.backgroundColor = std::nullopt;
+                    bool preserve = false;
+                    apply_css(indent.markerFormat, preserve, styling::current().declarations("marker"));
+                    indent.style.markerScale = indent.markerFormat.fontScale;
+                    indent.style.markerPointSize = indent.markerFormat.pointSize;
+                    auto const prefix = aContext.prefix();
+                    auto const indentNumber = aContext.output.add_indent(std::move(indent));
+                    block_context child{ aContext.output, prefix + std::string{ ItemBegin } + indentNumber, aContext.restPrefix + std::string{ ItemIndent } + indentNumber, !loose, aContext.listDepth + 1, itemStyle.format };
+                    parse_blocks(items[index].lines, child);
+                    if (!child.firstUsed)
+                        aContext.output.text(child.firstPrefix, prefix_format(itemStyle.format));
+                    if (itemStyle.box.marginBottom || itemStyle.box.paddingBottom)
+                        aContext.output.block_break(itemStyle.marginBottom, itemStyle.paddingBottom);
+                }
+                style.end(aContext);
                 return j;
             }
             void emit_code(std::vector<std::string_view> const& aLines, block_context& aContext)
             {
-                aContext.separate();
-                span_format code;
-                code.monospace = true;
-                code.codeShade = true;
+                styled_element const element{ "pre" };
+                auto usual = aContext.base;
+                usual.monospace = true;
+                usual.codeShade = true;
+                usual.fontFamily = std::nullopt;
+                block_style const style{ aContext.base, usual, 1.0 };
+                styled_element const codeElement{ "code" };
+                auto code = style.format;
+                bool preserve = false;
+                apply_rules(code, style.format, preserve);
+                style.begin(aContext);
                 if (aLines.empty())
-                {
-                    aContext.output.text(aContext.prefix(), span_format{});
-                    return;
-                }
+                    aContext.output.text(aContext.prefix(), prefix_format(code));
                 for (std::size_t i = 0; i < aLines.size(); ++i)
                 {
                     if (i > 0)
                         aContext.output.newline();
-                    aContext.output.text(aContext.prefix(), span_format{});
+                    aContext.output.text(aContext.prefix(), prefix_format(code));
                     aContext.output.text(aLines[i], code);
                 }
+                if (!aLines.empty())
+                    style.end(aContext);
             }
             void emit_heading(int aLevel, std::string_view aText, block_context& aContext)
             {
                 auto const level = static_cast<std::size_t>(std::clamp(aLevel, 1, 6) - 1);
-                aContext.separate(HeadingMargins[level] * HeadingScales[level]);
-                span_format format;
-                format.bold = true;
-                format.heading = true;
-                format.fontScale = HeadingScales[level];
-                emit_inlines(aText, format, aContext);
-                aContext.separate(HeadingMargins[level] * HeadingScales[level]);
+                styled_element const element{ "h" + std::to_string(level + 1) };
+                auto usual = aContext.base;
+                usual.bold = true;
+                usual.heading = true;
+                scale_font(usual, HeadingScales[level]);
+                block_style const style{ aContext.base, usual, HeadingMargins[level] * HeadingScales[level] };
+                style.begin(aContext);
+                emit_inlines(aText, style.format, aContext);
+                style.end(aContext);
             }
             void emit_table(std::vector<std::vector<std::string>> const& aRows, std::vector<block_alignment> const& aAlignments, block_context& aContext)
             {
                 auto const table = new_table();
                 aContext.output.set_table_alignments(table, aAlignments);
-                aContext.separate(0.0); // tables have no margins of their own
+                styled_element const element{ "table" };
+                auto usual = aContext.base;
+                usual.table = table;
+                block_style const style{ aContext.base, usual, 0.0 }; // tables have no margins of their own
+                style.begin(aContext);
                 for (std::size_t row = 0; row < aRows.size(); ++row)
                 {
+                    styled_element const groupElement{ row == 0 ? "thead" : "tbody" };
+                    styled_element const rowElement{ "tr" };
                     if (row > 0)
                         aContext.output.newline();
-                    auto format = table_format(table);
-                    format.bold = (row == 0);
-                    aContext.output.text(aContext.prefix(), table_format(table));
+                    auto rowFormat = style.format;
+                    bool preserve = false;
+                    apply_rules(rowFormat, style.format, preserve);
+                    aContext.output.text(aContext.prefix(), prefix_format(rowFormat));
                     for (std::size_t column = 0; column < aRows[row].size(); ++column)
                     {
+                        styled_element const cellElement{ row == 0 ? "th" : "td" };
+                        auto format = rowFormat;
+                        format.bold = format.bold || (row == 0);
+                        apply_rules(format, rowFormat, preserve);
                         if (column > 0)
-                            aContext.output.text("\t", table_format(table));
+                            aContext.output.text("\t", prefix_format(rowFormat));
                         emit_inline_nodes(aRows[row][column], format, aContext, false);
                     }
                 }
-                aContext.separate(0.0); // tables have no margins of their own
+                style.end(aContext);
             }
             void emit_inlines(std::string_view aText, span_format const& aBase, block_context& aContext)
             {
@@ -2986,8 +3703,23 @@ namespace neogfx::rich_text
                 auto recompute = [&]()
                 {
                     format = aBase;
+                    auto& style = styling::current();
+                    auto const size = style.path.size();
                     for (auto const id : active)
-                        iModifiers[id](format);
+                    {
+                        auto const& m = iModifiers[id];
+                        style.path.push_back(m.element);
+                        if (!style.active() || m.appliesRules)
+                            m.apply(format);
+                        else
+                        {
+                            auto const parent = format;
+                            bool preserve = false;
+                            m.apply(format);
+                            apply_rules(format, parent, preserve);
+                        }
+                    }
+                    style.path.resize(size);
                 };
                 for (auto const& node : nodes)
                 {
@@ -3012,7 +3744,7 @@ namespace neogfx::rich_text
                         break;
                     case inline_node::HardBreak:
                         aContext.output.newline();
-                        aContext.output.text(aContext.restPrefix, span_format{});
+                        aContext.output.text(aContext.restPrefix, prefix_format(aBase));
                         break;
                     case inline_node::Object:
                         aContext.output.object(*node.object, format);
@@ -3022,6 +3754,7 @@ namespace neogfx::rich_text
             }
         private:
             builder& iOutput;
+            std::vector<std::string> const* iLines = nullptr; // the document's
             link_definitions iDefinitions;
             std::vector<modifier> iModifiers;
             inline_parser iInlines;
@@ -3040,16 +3773,66 @@ namespace neogfx::rich_text
         return aUri.size() > 2 && is_ascii_alpha(aUri[0]) && aUri[1] == ':' && (aUri[2] == '\\' || aUri[2] == '/');
     }
 
-    document parse_markdown(std::string_view aMarkdown)
+    namespace
     {
+        // the page's insets, from a <body>'s style (aStyle: as a style attribute)
+        css_box page_box(std::string_view aStyle)
+        {
+            span_format horizontal;
+            auto const vertical = apply_css_box(horizontal, aStyle, BodyMargin);
+            auto const sum = [](std::optional<css_length> const& aMargin, std::optional<css_length> const& aPadding)
+            {
+                auto const margin = aMargin.value_or(css_length{ BodyMargin, 0.0 });
+                auto const padding = aPadding.value_or(css_length{});
+                return css_length{ margin.px + padding.px, margin.em + padding.em };
+            };
+            return css_box{
+                css_length{ horizontal.marginLeft + horizontal.paddingLeft, 0.0 },
+                sum(vertical.marginTop, vertical.paddingTop),
+                css_length{ horizontal.marginRight + horizontal.paddingRight, 0.0 },
+                sum(vertical.marginBottom, vertical.paddingBottom) };
+        }
+
+        // what the stylesheet has for the page, other than its text's format; aStyle: the <body>'s style attribute, if it has one
+        void style_page(document& aDocument, std::optional<std::string> const& aStyle)
+        {
+            auto const& declarations = styling::current().declarations();
+            if (aStyle || declarations.find("margin") != std::string::npos || declarations.find("padding") != std::string::npos)
+                aDocument.body = page_box(declarations + aStyle.value_or(std::string{}));
+            // (inherited: the page's own, or the <pre>'s that it's usually given for)
+            auto tab_size = [&]() -> std::optional<std::string_view>
+            {
+                auto const& d = styling::current().declarations();
+                auto const value = css_value(d, "tab-size");
+                return value ? value : css_value(d, "-moz-tab-size");
+            };
+            auto const size = [&]()
+            {
+                if (auto const own = tab_size())
+                    return own;
+                styled_element const pre{ "pre" };
+                return tab_size();
+            }();
+            std::uint32_t spaces = 0;
+            if (size && std::from_chars(size->data(), size->data() + size->size(), spaces).ptr == size->data() + size->size() && spaces > 0 && spaces <= 64)
+                aDocument.tabSize = spaces;
+        }
+    }
+
+    document parse_markdown(std::string_view aMarkdown, bool aDark)
+    {
+        styling style{ aDark };
         builder output;
         markdown_parser parser{ output };
         parser.parse(aMarkdown);
-        return output.finish();
+        auto result = output.finish();
+        style_page(result, {});
+        return result;
     }
 
-    document parse_html(std::string_view aHtml)
+    document parse_html(std::string_view aHtml, bool aDark)
     {
+        styling style{ aDark };
         builder output;
         html_parser parser{ output };
         parser.parse(aHtml);
@@ -3059,23 +3842,7 @@ namespace neogfx::rich_text
         for (auto pos = ifind(aHtml, "<body"); pos != std::string_view::npos && !body; pos = ifind(aHtml, "<body", pos + 5))
             if (auto tag = parse_tag(aHtml, pos); tag && tag->name == "body" && !tag->closing)
                 body = std::move(tag);
-        auto const style = body ? body->attribute("style") : std::nullopt;
-        if (style)
-        {
-            span_format horizontal;
-            auto const vertical = apply_css_box(horizontal, style.value_or(std::string{}), BodyMargin);
-            auto const sum = [](std::optional<css_length> const& aMargin, std::optional<css_length> const& aPadding)
-            {
-                auto const margin = aMargin.value_or(css_length{ BodyMargin, 0.0 });
-                auto const padding = aPadding.value_or(css_length{});
-                return css_length{ margin.px + padding.px, margin.em + padding.em };
-            };
-            result.body = css_box{
-                css_length{ horizontal.marginLeft + horizontal.paddingLeft, 0.0 },
-                sum(vertical.marginTop, vertical.paddingTop),
-                css_length{ horizontal.marginRight + horizontal.paddingRight, 0.0 },
-                sum(vertical.marginBottom, vertical.paddingBottom) };
-        }
+        style_page(result, body ? body->attribute("style") : std::nullopt);
         return result;
     }
 }

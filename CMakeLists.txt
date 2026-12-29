@@ -63,6 +63,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/bin")
 
 # helpers
 include(cmake/neogfxTools.cmake)
+set(NEOGFX_RUNTIME_DIR "${PROJECT_SOURCE_DIR}/3rdparty/emoji/Twemoji") # (for neogfx_install_runtime)
 include(cmake/neogfxNeos.cmake)
 
 # plugin (module) libraries: <name><suffix>, no "lib" prefix or debug postfix, installed with the programs
@@ -594,7 +595,9 @@ endif()
 
 # install
 include(CMakePackageConfigHelpers)
-configure_package_config_file(neogfxConfig.cmake.in neogfxConfig.cmake INSTALL_DESTINATION "${CMAKE_INSTALL_CMAKEDIR}")
+set(NEOGFX_INSTALL_RUNTIMEDIR "${CMAKE_INSTALL_DATADIR}/${PROJECT_NAME}/runtime") # (see neogfx_install_runtime)
+configure_package_config_file(neogfxConfig.cmake.in neogfxConfig.cmake INSTALL_DESTINATION "${CMAKE_INSTALL_CMAKEDIR}"
+    PATH_VARS NEOGFX_INSTALL_RUNTIMEDIR)
 write_basic_package_version_file(neogfxConfigVersion.cmake COMPATIBILITY AnyNewerVersion)
 
 install(TARGETS neogfx neogfx_widget EXPORT neogfx
@@ -610,4 +613,6 @@ install(FILES
     cmake/neogfxTools.cmake
     cmake/neogfxNeos.cmake
     DESTINATION "${CMAKE_INSTALL_CMAKEDIR}")
+install(FILES 3rdparty/emoji/Twemoji/emoji.zip 3rdparty/emoji/Twemoji/LICENSE 3rdparty/emoji/Twemoji/LICENSE-GRAPHICS
+    DESTINATION "${NEOGFX_INSTALL_RUNTIMEDIR}")
 install(FILES LICENSE LICENSES DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/licenses/${PROJECT_NAME}")

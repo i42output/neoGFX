@@ -822,26 +822,10 @@ namespace neogfx
                             offset + vec2f{ 0.0f, fontGlyphExtents.cy } } : 
                         quadf_2d{};
 
-                    if (fontGlyph.has_outline_texture())
-                    {
-                        auto const& fontOutlineGlyphExtents = fontGlyph.outline_texture().extents().as<float>();
-                        auto const adjustedOffset = offset - vec2f{ 
-                            static_cast<float>(font.info().outline().radius), static_cast<float>(font.info().outline().radius) };
-                        newGlyph.outlineShape = category(newGlyph) != text_category::Whitespace ?
-                            quadf_2d{
-                                adjustedOffset,
-                                adjustedOffset + vec2f{ fontOutlineGlyphExtents.cx, 0.0f },
-                                adjustedOffset + vec2f{ fontOutlineGlyphExtents.cx, fontOutlineGlyphExtents.cy },
-                                adjustedOffset + vec2f{ 0.0f, fontOutlineGlyphExtents.cy } } :
-                            quadf_2d{};
-                    }
-
                     vec2f const shapeAdjust = vec2{
                         glyphMetrics.bearing.x,
                         glyphMetrics.bearing.y - glyphMetrics.extents.y + -font.descender() }.as<float>();
                     newGlyph.shape += shapeAdjust;
-                    if (newGlyph.outlineShape)
-                        newGlyph.outlineShape.value() += shapeAdjust;
                 }
                 else
                 {
@@ -864,9 +848,6 @@ namespace neogfx
                 {
                     for (auto& v : newGlyph.shape)
                         v.y = -v.y + cellHeight;
-                    if (newGlyph.outlineShape)
-                        for (auto& v : newGlyph.outlineShape.value())
-                            v.y = -v.y + cellHeight;
                 }
 
                 previousAdvance = advance;

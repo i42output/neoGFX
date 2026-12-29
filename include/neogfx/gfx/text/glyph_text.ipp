@@ -330,7 +330,7 @@ namespace neogfx
             for (auto const& g : std::ranges::subrange(aBegin, aEnd))
             {
                 auto const& gf = glyph_font(g);
-                auto const& existingExtents = g.cell_extents();
+                auto const existingExtents = g.cell_extents();
                 result.yExtent = std::max(result.yExtent, existingExtents.y);
                 float cy = existingExtents.y + static_cast<float>(gf.descender());
                 if (cy > cyMax)
@@ -359,11 +359,10 @@ namespace neogfx
         for (auto& g : std::ranges::subrange(aBegin, aEnd))
         {
             auto const& gf = glyph_font(g);
-            auto const& existingExtents = g.cell_extents();
+            auto const existingExtents = g.cell_extents();
             auto shapeOffset = vec2f{ 0.0f, cyMax - (existingExtents.y + static_cast<float>(gf.descender())) };
             g.cell[2].y = g.cell[1].y + yMax;
             g.cell[3].y = g.cell[0].y + yMax;
-            g.cellExtents = std::nullopt;
             if ((g.flags & (glyph_char::Superscript | glyph_char::Subscript)) != glyph_char::Default)
             {
                 scalar const ascender = gf.ascender();
@@ -391,8 +390,6 @@ namespace neogfx
                 }
             }
             g.shape += shapeOffset;
-            if (g.outlineShape)
-                g.outlineShape.value() += shapeOffset;
         }
         return result;
     }
@@ -427,10 +424,6 @@ namespace neogfx
             }
             for (auto& v : g.shape)
                 transform(v, 0.0f);
-            if (g.outlineShape)
-                for (auto& v : g.outlineShape.value())
-                    transform(v, 0.0f);
-            g.cellExtents = std::nullopt;
         }
     }
 
@@ -470,9 +463,6 @@ namespace neogfx
             g.cell[3] += w * bottom;
             auto const shapeShift = u * left + w * top;
             g.shape += shapeShift;
-            if (g.outlineShape)
-                g.outlineShape.value() += shapeShift;
-            g.cellExtents = std::nullopt;
             shift += u * (left + right);
         }
         for (auto& g : std::ranges::subrange(aEnd, end()))

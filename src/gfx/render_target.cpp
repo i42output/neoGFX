@@ -210,12 +210,14 @@ namespace neogfx
                                 include(as_drawn(glyphChar.shape), vec2f{}, false, false);
                             else
                                 include(glyphChar.shape, glyphChar.cell[0], true, true);
-                            if (glyphChar.outlineShape)
+                            auto const outlineRadius = op.glyphText.glyph_font(glyphChar).info().outline().radius;
+                            if (outlineRadius != 0.0 && !is_emoji(glyphChar) && op.glyphText.glyph(glyphChar).has_outline_texture())
                             {
+                                auto const outlineShape = outline_shape(glyphChar, op.glyphText.glyph(glyphChar), outlineRadius);
                                 if (!emulatedItalic)
-                                    include(as_drawn(*glyphChar.outlineShape), vec2f{}, false, false);
+                                    include(as_drawn(outlineShape), vec2f{}, false, false);
                                 else
-                                    include(*glyphChar.outlineShape, glyphChar.cell[0], true, true);
+                                    include(outlineShape, glyphChar.cell[0], true, true);
                             }
                         }
                     }

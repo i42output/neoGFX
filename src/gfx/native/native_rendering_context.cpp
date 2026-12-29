@@ -2657,7 +2657,7 @@ namespace neogfx
                 return boundingRect;
             };
 
-        auto shape_quad = [&](font const& glyphFont, glyph_char const& glyphChar, bool outline = false) -> quadf_2d
+        auto shape_quad = [&](font const& glyphFont, glyph_char const& glyphChar, i_glyph const* outlined = nullptr) -> quadf_2d
             {
                 static optional_mat44f const italicTransformGui = mat44f{
                         { 1.0f, 0.0f, 0.0f, 0.0f },
@@ -2676,14 +2676,14 @@ namespace neogfx
 
                 quadf_2d shapeQuad;
 
-                if (!outline)
+                if (!outlined || is_emoji(glyphChar))
                 {
                     if (!italicTransform)
                         return glyphChar.shape;
                     shapeQuad = glyphChar.shape;
                 }
                 else
-                    shapeQuad = glyphChar.outlineShape.value_or(glyphChar.shape);
+                    shapeQuad = outline_shape(glyphChar, *outlined, glyphFont.info().outline().radius);
 
                 if (!italicTransform)
                     return shapeQuad;
@@ -3031,7 +3031,7 @@ namespace neogfx
                                         textEffect->type() == text_effect_type::OutlineShadow)))
                                 continue;
 
-                            auto const& shapeQuad = shape_quad(glyphFont, glyphChar, true);
+                            auto const& shapeQuad = shape_quad(glyphFont, glyphChar, &theGlyph);
 
                             auto const& glyphQuad = quadf_2d{
                                 (glyphChar.cell[0] + shapeQuad[0]).round(),

@@ -73,6 +73,32 @@ namespace neogfx::rich_text
         bool operator==(css_length const&) const = default;
     };
 
+    constexpr std::string_view EmSpace = "\xE2\x80\x83"; // U+2003: as wide as a Markdown block quote's bar and the space after it
+    constexpr std::string_view FigureSpace = "\xE2\x80\x87"; // U+2007: between a Markdown list item's marker and its text; as wide as a digit: a quarter of text_edit's default tab stop
+
+    // a Markdown block quote (drawn with a bar down its left side) or list item (its text is at a tab stop, with its marker before it) that a paragraph is in
+    struct markdown_indent
+    {
+        enum class kind_e : std::uint8_t
+        {
+            BlockQuote,
+            ListItem
+        };
+
+        kind_e kind = kind_e::BlockQuote;
+        bool begins = false; // whether it begins with the paragraph
+        std::string marker; // a list item: the widest of the list's, and the space after it
+        double markerScale = 1.0; // the size of the markers' font: relative to the widget's font size
+        std::optional<double> markerPointSize; // absolute; overrides markerScale
+        // from a stylesheet, in CSS pixels
+        double marginLeft = 0.0;
+        std::optional<double> paddingLeft; // a list item: its whole indent
+        std::optional<double> barWidth; // a block quote's border-left
+        std::optional<std::string> barColor;
+
+        bool operator==(markdown_indent const&) const = default;
+    };
+
     struct span_format
     {
         bool bold = false;
@@ -91,10 +117,12 @@ namespace neogfx::rich_text
         std::optional<std::string> textColor; // CSS colour text, e.g. "#ff0000", "red", "rgb(1,2,3)"
         std::optional<std::string> backgroundColor;
         std::optional<std::string> link;
+        bool plainLink = false; // a link that isn't underlined (text-decoration: none)
         std::optional<inline_object> object;
         block_alignment alignment = block_alignment::Default;
-        std::uint32_t indent = 0; // block indent level (lists, block quotes); the same for every run in a paragraph
-        std::uint32_t rightIndent = 0; // block quotes are indented on the right too
+        std::uint32_t indent = 0; // block indent level (HTML lists and block quotes); the same for every run in a paragraph
+        std::uint32_t rightIndent = 0; // HTML block quotes are indented on the right too
+        std::vector<markdown_indent> markdownIndents; // outermost first
         // a paragraph's top and bottom margins and padding: those of the blocks it starts or ends (explicit CSS, otherwise
         // browser defaults); text_edit collapses the margins where paragraphs meet
         css_length marginTop;
@@ -106,6 +134,7 @@ namespace neogfx::rich_text
         double marginRight = 0.0;
         double paddingLeft = 0.0;
         double paddingRight = 0.0;
+        std::optional<css_length> lineHeight; // em: of the font of the text
         bool listMarker = false; // a list item's marker (bullet, number or task box), which hangs into the indent
 
         bool operator==(span_format const&) const = default;
@@ -132,8 +161,14 @@ namespace neogfx::rich_text
         std::map<std::uint32_t, std::vector<block_alignment>> tables; // the alignments of tables' columns, for those that have any
         std::optional<css_box> body; // HTML with a <body style>: its margin plus padding (a browser's default 8px margin where
                                      // the style doesn't say), which inset all of the content
+        // from a stylesheet's rules for the <body>
+        std::optional<std::string> textColor;
+        std::optional<std::string> backgroundColor;
+        std::optional<std::uint32_t> tabSize; // in spaces
     };
 
-    document parse_markdown(std::string_view aMarkdown);
-    document parse_html(std::string_view aHtml);
+    // <style> elements are read: type, class, id and universal selectors, combined as descendants or children, and ::marker; other rules
+    // are ignored, as are @ rules other than @media (which can ask for a screen, and for the colour scheme (aDark: light text on dark))
+    document parse_markdown(std::string_view aMarkdown, bool aDark = false);
+    document parse_html(std::string_view aHtml, bool aDark = false);
 }

@@ -9,6 +9,13 @@
 #   neogfx_add_source_strings(<target> NAMESPACE <ns> SOURCES <file> <symbol> [<file> <symbol>]...)
 #     Runs src2string on each file, generating <file name>.hpp, which defines
 #     the file's text as "const char* const <symbol>" in namespace <ns>.
+#
+#   neogfx_install_runtime(DESTINATION <dir>)
+#     Installs (and so packages, with CPack) the files that a neoGFX program needs
+#     beside it: emoji.zip and, on Windows, the DLLs from the Vulkan SDK that a user
+#     hasn't got (shaderc_shared.dll for Vulkan and DirectX, spirv-cross-c-shared.dll
+#     for DirectX), and their licences. (vulkan-1.dll comes with graphics drivers;
+#     PhysX's DLLs, for a program that uses it, aren't included.)
 
 include_guard(GLOBAL)
 
@@ -124,4 +131,28 @@ function(neogfx_add_source_strings TARGET)
         target_sources(${TARGET} PRIVATE "${_input}" "${_output}")
     endforeach()
     target_include_directories(${TARGET} PRIVATE "${_out_dir}")
+endfunction()
+
+function(neogfx_install_runtime)
+    cmake_parse_arguments(PARSE_ARGV 0 arg "" "DESTINATION" "")
+    if(NOT arg_DESTINATION)
+        message(FATAL_ERROR "neogfx_install_runtime: DESTINATION is required")
+    endif()
+    install(FILES "${NEOGFX_RUNTIME_DIR}/emoji.zip" DESTINATION "${arg_DESTINATION}")
+    install(FILES "${NEOGFX_RUNTIME_DIR}/LICENSE" DESTINATION "${arg_DESTINATION}" RENAME LICENSE-Twemoji.txt)
+    install(FILES "${NEOGFX_RUNTIME_DIR}/LICENSE-GRAPHICS" DESTINATION "${arg_DESTINATION}" RENAME LICENSE-Twemoji-graphics.txt)
+    if(WIN32)
+        # (the SDK that neoGFX's Vulkan library is from: <SDK>/Lib/vulkan-1.lib)
+        get_filename_component(_sdk "${Vulkan_LIBRARY}" DIRECTORY)
+        get_filename_component(_sdk "${_sdk}" DIRECTORY)
+        foreach(_dll IN ITEMS shaderc_shared spirv-cross-c-shared)
+            find_file(NEOGFX_RUNTIME_${_dll} NAMES ${_dll}.dll
+                HINTS "${_sdk}/Bin" "$ENV{VULKAN_SDK}/Bin" NO_CMAKE_FIND_ROOT_PATH)
+            if(NOT NEOGFX_RUNTIME_${_dll})
+                message(FATAL_ERROR "neogfx_install_runtime: ${_dll}.dll not found (it's in the Vulkan SDK's Bin directory: set NEOGFX_RUNTIME_${_dll})")
+            endif()
+            install(FILES "${NEOGFX_RUNTIME_${_dll}}" DESTINATION "${arg_DESTINATION}")
+        endforeach()
+        install(FILES "${_sdk}/LICENSE.txt" DESTINATION "${arg_DESTINATION}" RENAME LICENSE-VulkanSDK.txt OPTIONAL)
+    endif()
 endfunction()

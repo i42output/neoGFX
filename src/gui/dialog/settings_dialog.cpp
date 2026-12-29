@@ -954,7 +954,7 @@ namespace neogfx
         {
             if (aspect == style_aspect::Color)
             {
-                iTree.set_background_color(container_background_color());
+                iTree.set_background_color(service<i_app>().current_style().palette().color(color_role::Base)); // (as its rows' is, so that it's seen to be as tall as the details)
                 iDetails.set_background_color(container_background_color());
                 iDetails.set_frame_color(container_background_color().dark() ? color::Black : color::White);
             }
