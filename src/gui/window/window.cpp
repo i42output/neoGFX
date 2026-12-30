@@ -720,7 +720,9 @@ namespace neogfx
         aGc.set_extents(extents());
         aGc.set_origin(origin());
         base_type::render_ex(aGc);
-        PaintOverlay(aGc);
+        // (nothing of the window has been painted, and it has no update rect, if all that is invalid is outside it, e.g. a child scrolled out of view)
+        if (requires_update())
+            PaintOverlay(aGc);
     }
 
     void window::paint(i_graphics_context& aGc) const
