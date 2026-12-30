@@ -554,6 +554,8 @@ namespace neogfx
                 throw failed_to_create_window("XCreateWindow");
             Atom protocols[] = { iDisplayServer.atom(display_server::atom_id::WM_DELETE_WINDOW), iDisplayServer.atom(display_server::atom_id::NET_WM_PING) };
             ::XSetWMProtocols(display, iWindow, protocols, static_cast<int>(std::size(protocols)));
+            Atom const dragDropVersion = 5ul; // (of XDND: see display_server::drag_event)
+            ::XChangeProperty(display, iWindow, iDisplayServer.atom(display_server::atom_id::XdndAware), XA_ATOM, 32, PropModeReplace, reinterpret_cast<unsigned char const*>(&dragDropVersion), 1);
             long const pid = static_cast<long>(::getpid());
             ::XChangeProperty(display, iWindow, iDisplayServer.atom(display_server::atom_id::NET_WM_PID), XA_CARDINAL, 32, PropModeReplace, reinterpret_cast<unsigned char const*>(&pid), 1);
             std::string const appName = service<i_app>().name().empty() ? std::string{ "neogfx" } : service<i_app>().name().to_std_string();

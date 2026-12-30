@@ -23,6 +23,7 @@
 #include <neogfx/app/clipboard.hpp>
 #include <neogfx/app/drag_drop.hpp>
 #include "linux_basic_services.hpp"
+#include "linux_drag_drop.hpp"
 #include "../../hid/native/linux_hid_devices.hpp"
 #include "../../hid/native/linux_game_controllers.hpp"
 #include "../../hid/native/linux_keyboard.hpp"
@@ -88,8 +89,7 @@ template<> neogfx::i_clipboard& services::start_service<neogfx::i_clipboard>()
 
 template<> neogfx::i_drag_drop& services::start_service<neogfx::i_drag_drop>()
 {
-    // n.b. drag and drop within the application (not yet with other applications)
-    static neogfx::drag_drop sDragDrop{};
+    static neogfx::native::linux::drag_drop sDragDrop{};
     return sDragDrop;
 }
 

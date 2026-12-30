@@ -27,6 +27,7 @@
 
 #include "i_native_clipboard.hpp"
 #include "linux_display_server.hpp"
+#include "linux_drag_drop.hpp"
 
 // (Xlib's types, without Xlib's macros: see x11.hpp)
 typedef struct _XDisplay Display;
@@ -79,6 +80,21 @@ namespace neogfx
                 TARGETS,
                 TEXT,
                 NEOGFX_SELECTION,
+                XdndAware,
+                XdndSelection,
+                XdndTypeList,
+                XdndEnter,
+                XdndPosition,
+                XdndStatus,
+                XdndLeave,
+                XdndDrop,
+                XdndFinished,
+                XdndActionCopy,
+                XdndActionMove,
+                XdndActionLink,
+                TEXT_URI_LIST,
+                INCR,
+                NEOGFX_DROP,
                 COUNT
             };
         private:
@@ -159,6 +175,24 @@ namespace neogfx
             void centre_pointer_lock();
             void raw_event(XEvent& aEvent);
         private:
+            // files dragged from another app (XDND)
+            struct file_drag
+            {
+                XID source = 0ul;
+                window* over = nullptr;
+                std::optional<std::string> files; // (a text/uri-list; not until the source has sent it)
+                bool requested = false;
+                bool incremental = false;
+                std::string received;
+                std::optional<point> position; // (the pointer's)
+                bool statusDue = false;
+            };
+            void drag_event(XEvent const& aEvent, window& aWindow);
+            void drag_data(XID aWindow, bool aFailed = false);
+            void drag_files_known(std::string const& aFiles);
+            void drag_status();
+            void send_to_drag_source(XID aSource, XID aWindow, atom_id aMessage, drop_operation aOperation);
+        private:
             Display* iDisplay = nullptr;
             int iScreen = 0;
             XID iRoot = 0;
@@ -187,6 +221,7 @@ namespace neogfx
             window* iPointerLock = nullptr;
             XID iPointerLockConfine = 0ul;
             XID iBlankCursor = 0ul;
+            std::optional<file_drag> iFileDrag;
             // clipboard
             std::unique_ptr<native_clipboard> iClipboard;
         };

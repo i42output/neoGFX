@@ -75,7 +75,22 @@ namespace neogfx
                 "CLIPBOARD",
                 "TARGETS",
                 "TEXT",
-                "NEOGFX_SELECTION"
+                "NEOGFX_SELECTION",
+                "XdndAware",
+                "XdndSelection",
+                "XdndTypeList",
+                "XdndEnter",
+                "XdndPosition",
+                "XdndStatus",
+                "XdndLeave",
+                "XdndDrop",
+                "XdndFinished",
+                "XdndActionCopy",
+                "XdndActionMove",
+                "XdndActionLink",
+                "text/uri-list",
+                "INCR",
+                "NEOGFX_DROP"
             };
             static_assert(std::size(sAtomNames) == static_cast<std::size_t>(display_server::atom_id::COUNT));
 
@@ -414,7 +429,8 @@ namespace neogfx
 
         i_native_window* display_server::window_under_pointer() const
         {
-            return iPointerFocus;
+            // (the pointer is the other app's while files are dragged from it)
+            return iFileDrag ? iFileDrag->over : iPointerFocus;
         }
 
         void display_server::set_cursor(mouse_cursor const& aCursor)
@@ -647,6 +663,11 @@ namespace neogfx
             iWindows.erase(std::remove(iWindows.begin(), iWindows.end(), &aWindow), iWindows.end());
             if (iPointerFocus == &aWindow)
                 iPointerFocus = nullptr;
+            if (iFileDrag && iFileDrag->over == &aWindow)
+            {
+                iFileDrag = std::nullopt;
+                linux::the_drag_drop().files_left();
+            }
             if (iKeyboardFocus == &aWindow)
                 iKeyboardFocus = nullptr;
         }
@@ -823,7 +844,17 @@ namespace neogfx
                 w->unmap_notify();
                 break;
             case PropertyNotify:
+                if (aEvent.xproperty.atom == atom(atom_id::NEOGFX_DROP))
+                {
+                    if (aEvent.xproperty.state == PropertyNewValue && iFileDrag && iFileDrag->over == w && iFileDrag->incremental)
+                        drag_data(w->xwindow());
+                    break;
+                }
                 w->property_notify(aEvent.xproperty.atom);
+                break;
+            case SelectionNotify:
+                if (aEvent.xselection.selection == atom(atom_id::XdndSelection) && iFileDrag && iFileDrag->over == w && iFileDrag->requested && !iFileDrag->files)
+                    drag_data(w->xwindow(), aEvent.xselection.property == XNone);
                 break;
             case ClientMessage:
                 if (static_cast<Atom>(aEvent.xclient.message_type) == atom(atom_id::WM_PROTOCOLS))
@@ -837,6 +868,8 @@ namespace neogfx
                         ::XSendEvent(iDisplay, iRoot, XFalse, SubstructureNotifyMask | SubstructureRedirectMask, &aEvent);
                     }
                 }
+                else
+                    drag_event(aEvent, *w);
                 break;
             default:
                 break;
@@ -917,8 +950,9 @@ namespace neogfx
                         keyboard_event_type::KeyPressed, scanCode, neogfxKeyCode, modifiers,
                         static_cast<native_scan_code_e>(keyCode), static_cast<native_key_code_e>(keySymbol) });
                 }
-                // (a control character is not text, e.g. the Delete key's DEL)
-                if (!text.empty() && (text.size() > 1 || (text[0] >= ' ' && text[0] != '\x7F') || std::isspace(text[0])))
+                // (a control character is not text, e.g. the Delete key's DEL; nor is what's typed with Ctrl, e.g. Ctrl+=, except with AltGr)
+                bool const command = (modifiers & key_modifier::CTRL) != key_modifier::None && (modifiers & key_modifier::ALT) == key_modifier::None;
+                if (!command && !text.empty() && (text.size() > 1 || (text[0] >= ' ' && text[0] != '\x7F') || std::isspace(text[0])))
                     target->push_event(keyboard_event{
                         systemKey ? keyboard_event_type::SysTextInput : keyboard_event_type::TextInput,
                         string{ text }, KeyCode_UNKNOWN, modifiers,
@@ -951,6 +985,159 @@ namespace neogfx
                 }
             }
             return iKeyboardFocus;
+        }
+
+        // XDND (https://www.freedesktop.org/wiki/Specifications/XDND/)
+        void display_server::drag_event(XEvent const& aEvent, window& aWindow)
+        {
+            auto const& e = aEvent.xclient;
+            auto const message = static_cast<Atom>(e.message_type);
+            auto const source = static_cast<XID>(e.data.l[0]);
+            auto const files = atom(atom_id::TEXT_URI_LIST);
+            if (message == atom(atom_id::XdndEnter))
+            {
+                iFileDrag = std::nullopt;
+                linux::the_drag_drop().files_left();
+                bool hasFiles = false;
+                if ((e.data.l[1] & 1l) == 0l)
+                    hasFiles = std::find(&e.data.l[2], &e.data.l[5], static_cast<long>(files)) != &e.data.l[5];
+                else
+                {
+                    // (more types than fit in the message)
+                    Atom type = XNone;
+                    int format = 0;
+                    unsigned long count = 0ul;
+                    unsigned long remaining = 0ul;
+                    unsigned char* data = nullptr;
+                    if (::XGetWindowProperty(iDisplay, source, atom(atom_id::XdndTypeList), 0, LONG_MAX / 4, XFalse, XA_ATOM,
+                        &type, &format, &count, &remaining, &data) == XSuccess && data != nullptr)
+                    {
+                        auto const types = reinterpret_cast<Atom const*>(data);
+                        hasFiles = std::find(types, types + count, files) != types + count;
+                        ::XFree(data);
+                    }
+                }
+                iFileDrag.emplace();
+                iFileDrag->source = source;
+                iFileDrag->over = &aWindow;
+                if (!hasFiles)
+                    iFileDrag->files.emplace();
+            }
+            else if (!iFileDrag || iFileDrag->source != source || iFileDrag->over != &aWindow)
+            {
+                // (a source waits to be told that a drop is finished)
+                if (message == atom(atom_id::XdndDrop))
+                    send_to_drag_source(source, aWindow.xwindow(), atom_id::XdndFinished, drop_operation::None);
+            }
+            else if (message == atom(atom_id::XdndPosition))
+            {
+                iFileDrag->position = point{ basic_point<int>{ static_cast<int>((e.data.l[2] >> 16) & 0xFFFFl), static_cast<int>(e.data.l[2] & 0xFFFFl) } };
+                iFileDrag->statusDue = true;
+                if (iFileDrag->files)
+                    drag_status();
+                else if (!iFileDrag->requested)
+                {
+                    // whether they are accepted can depend on which files they are, so the source isn't answered until it has sent them
+                    iFileDrag->requested = true;
+                    ::XConvertSelection(iDisplay, atom(atom_id::XdndSelection), files, atom(atom_id::NEOGFX_DROP), aWindow.xwindow(), static_cast<Time>(e.data.l[3]));
+                }
+            }
+            else if (message == atom(atom_id::XdndLeave))
+            {
+                iFileDrag = std::nullopt;
+                linux::the_drag_drop().files_left();
+            }
+            else if (message == atom(atom_id::XdndDrop))
+            {
+                auto const position = iFileDrag->position;
+                auto const xwindow = aWindow.xwindow();
+                iInputTime = static_cast<Time>(e.data.l[2]);
+                drop_operation done = drop_operation::None;
+                if (position)
+                {
+                    iPointerPosition = *position;
+                    done = linux::the_drag_drop().files_dropped(*position);
+                }
+                else
+                    linux::the_drag_drop().files_left();
+                // (n.b. not if other files have been dragged since: see drag_drop::files_dropped)
+                if (iFileDrag && iFileDrag->source == source)
+                    iFileDrag = std::nullopt;
+                send_to_drag_source(source, xwindow, atom_id::XdndFinished, done);
+            }
+        }
+
+        void display_server::drag_data(XID aWindow, bool aFailed)
+        {
+            if (aFailed)
+            {
+                drag_files_known({});
+                return;
+            }
+            Atom type = XNone;
+            int format = 0;
+            unsigned long count = 0ul;
+            unsigned long remaining = 0ul;
+            unsigned char* data = nullptr;
+            std::string received;
+            // (deleting the property asks for the next part, if it is sent incrementally)
+            if (::XGetWindowProperty(iDisplay, aWindow, atom(atom_id::NEOGFX_DROP), 0, LONG_MAX / 4, XTrue,
+                AnyPropertyType, &type, &format, &count, &remaining, &data) == XSuccess && data != nullptr)
+            {
+                if (format == 8)
+                    received.assign(reinterpret_cast<char const*>(data), count);
+                ::XFree(data);
+            }
+            if (type == atom(atom_id::INCR))
+                iFileDrag->incremental = true;
+            else if (iFileDrag->incremental && !received.empty())
+                iFileDrag->received += received;
+            else
+                drag_files_known(iFileDrag->incremental ? std::string{ iFileDrag->received } : received);
+        }
+
+        void display_server::drag_files_known(std::string const& aFiles)
+        {
+            iFileDrag->incremental = false;
+            iFileDrag->received.clear();
+            iFileDrag->files = aFiles;
+            linux::the_drag_drop().files_entered(aFiles);
+            drag_status();
+        }
+
+        void display_server::drag_status()
+        {
+            if (!iFileDrag->statusDue || !iFileDrag->position)
+                return;
+            iFileDrag->statusDue = false;
+            auto const source = iFileDrag->source;
+            auto const xwindow = iFileDrag->over->xwindow();
+            send_to_drag_source(source, xwindow, atom_id::XdndStatus, linux::the_drag_drop().files_moved(*iFileDrag->position));
+        }
+
+        void display_server::send_to_drag_source(XID aSource, XID aWindow, atom_id aMessage, drop_operation aOperation)
+        {
+            bool const accepted = (aOperation != drop_operation::None);
+            Atom const action =
+                aOperation == drop_operation::Copy ? atom(atom_id::XdndActionCopy) :
+                aOperation == drop_operation::Move ? atom(atom_id::XdndActionMove) :
+                aOperation == drop_operation::Link ? atom(atom_id::XdndActionLink) : XNone;
+            XEvent event = {};
+            event.xclient.type = ClientMessage;
+            event.xclient.window = aSource;
+            event.xclient.message_type = atom(aMessage);
+            event.xclient.format = 32;
+            event.xclient.data.l[0] = static_cast<long>(aWindow);
+            event.xclient.data.l[1] = accepted ? 1l : 0l;
+            if (aMessage == atom_id::XdndStatus)
+            {
+                event.xclient.data.l[1] |= 2l; // (every position is wanted: what is accepted can depend on it)
+                event.xclient.data.l[4] = static_cast<long>(action);
+            }
+            else
+                event.xclient.data.l[2] = static_cast<long>(action);
+            ::XSendEvent(iDisplay, aSource, XFalse, 0, &event);
+            ::XFlush(iDisplay);
         }
 
         window* display_server::window_of(XID aWindow) const

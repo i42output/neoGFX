@@ -49,7 +49,8 @@ namespace neogfx::rich_text
         {
             Math,
             Image,
-            Rule // <hr> or a Markdown thematic break: a line across its paragraph
+            Rule, // <hr> or a Markdown thematic break: a line across its paragraph
+            Nothing // takes no room (see text_edit::preview)
         };
         kind_e kind = kind_e::Math;
         std::string source;             // LaTeX, or the image URI
@@ -57,6 +58,7 @@ namespace neogfx::rich_text
         std::string alt;                // image alternative text
         std::optional<double> width;    // image size given by the source, in pixels
         std::optional<double> height;
+        std::optional<double> maximumHeight;
 
         auto operator<=>(inline_object const&) const = default;
     };

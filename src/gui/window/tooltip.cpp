@@ -31,6 +31,7 @@ namespace neogfx
         iText{ client_layout(), string{ aText }, text_widget_type::MultiLine }
     {
         client_layout().set_padding(neogfx::padding{ 6.0_dip, 3.0_dip });
+        iText.set_alignment(alignment::Left | alignment::VCenter);
     }
 
     tooltip::~tooltip()

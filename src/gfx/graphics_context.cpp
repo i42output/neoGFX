@@ -1566,9 +1566,11 @@ namespace neogfx
         neolib::tokens(result.glyphText.begin(), result.glyphText.end(), delimeters.begin(), delimeters.end(), lines, 0, false);
         vec3 pos;
         dimension maxLineWidth = 0.0;
+        // (a surface that has no height yet, such as a tooltip's before it's shown, has no orientation of its own)
+        bool const guiOrientation = logical_coordinate_system() == neogfx::logical_coordinate_system::AutomaticGui || logical_coordinates().is_gui_orientation();
         for (lines_t::const_iterator i = lines.begin(); i != lines.end(); ++i)
         {
-            auto const& line = (logical_coordinates().is_gui_orientation() ? *i : *(lines.rbegin() + (i - lines.begin())));
+            auto const& line = (guiOrientation ? *i : *(lines.rbegin() + (i - lines.begin())));
             glyph_text::iterator lineStart = line.first;
             glyph_text::iterator lineEnd = line.second;
             if (lineStart != lineEnd)

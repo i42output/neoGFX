@@ -120,8 +120,8 @@ namespace neogfx
                     auto fileCount = DragQueryFile(hdrop, (UINT)-1, NULL, 0u);
                     for (UINT i = 0u; i < fileCount; ++i)
                     {
-                        std::wstring path(MAX_PATH + 1u, L'\0');
-                        DragQueryFile(hdrop, i, &path[0u], (UINT)MAX_PATH + 1u);
+                        std::wstring path(DragQueryFile(hdrop, i, NULL, 0u) + 1u, L'\0'); // (paths can be longer than MAX_PATH)
+                        DragQueryFile(hdrop, i, &path[0u], static_cast<UINT>(path.size()));
                         path.resize(std::wcslen(path.c_str()));
                         if (!path.empty())
                             files.push_back(neolib::convert_path(path));
@@ -193,8 +193,14 @@ namespace neogfx
             {
                 auto target = find_target(*iActiveInternalDragDropObject, basic_point<LONG>{pt.x, pt.y});
                 if (target != nullptr)
-                    target->accept(*iActiveInternalDragDropObject);
-                iActiveInternalDragDropSource->end_drag_drop(*target);
+                {
+                    // (as for objects dragged from within the app: see drag_drop_source)
+                    point const windowPosition = point{ static_cast<coordinate>(pt.x), static_cast<coordinate>(pt.y) } - target->as_widget().root().window_position();
+                    target->accept(*iActiveInternalDragDropObject, target->as_widget().to_client_coordinates(windowPosition));
+                    iActiveInternalDragDropSource->end_drag_drop(*target);
+                }
+                else
+                    iActiveInternalDragDropSource->cancel_drag_drop();
                 iActiveInternalDragDropSource = nullptr;
                 iActiveInternalDragDropObject = nullptr;
             }

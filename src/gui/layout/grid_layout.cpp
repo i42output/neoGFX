@@ -19,6 +19,7 @@
 
 #include <neogfx/neogfx.hpp>
 
+#include <cmath>
 #include <map>
 
 #include <neolib/core/bresenham_counter.hpp>
@@ -510,6 +511,16 @@ namespace neogfx
                 }
                 if (!capped)
                     break;
+            }
+            // whole pixels: a share can be a fraction of one, and an item's position and extents are each rounded up when it is laid out 
+            // so the last column could otherwise end a pixel beyond our extents (giving a scrollable parent something to scroll).
+            // Edges are rounded rather than widths so that the columns still add up to the same total.
+            scalar edge = 0.0;
+            for (cell_coordinate col = 0; col < iDimensions.cx; ++col)
+            {
+                auto const left = std::round(edge);
+                edge += maxColWidth[col];
+                maxColWidth[col] = std::round(edge) - left;
             }
         }
         point rowPos = availablePos;

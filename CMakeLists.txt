@@ -284,6 +284,7 @@ elseif(UNIX AND NOT APPLE)
         src/app/native/linux_accessibility.cpp
         src/app/native/linux_basic_services.cpp
         src/app/native/linux_display_server.cpp
+        src/app/native/linux_drag_drop.cpp
         src/app/native/linux_print_service.cpp
         src/app/native/linux_services.cpp
         src/app/native/wayland_display_server.cpp

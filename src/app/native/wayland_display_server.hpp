@@ -28,6 +28,7 @@
 #include <neogfx/gui/widget/timer.hpp>
 #include "i_native_clipboard.hpp"
 #include "linux_display_server.hpp"
+#include "linux_drag_drop.hpp"
 
 struct wl_display;
 struct wl_registry;
@@ -93,6 +94,9 @@ namespace neogfx
                 void offer(wl_data_offer* aOffer);
                 void offer_mime_type(wl_data_offer* aOffer, char const* aMimeType);
                 void selection(wl_data_offer* aOffer);
+                // the offer is of what is being dragged, not of the clipboard's text: returns its MIME types
+                std::set<std::string> dragged(wl_data_offer* aOffer);
+                std::string receive(wl_data_offer* aOffer, char const* aMimeType) const;
                 void send(wl_data_source* aSource, char const* aMimeType, int aFd);
                 void cancelled(wl_data_source* aSource);
             private:
@@ -181,7 +185,12 @@ namespace neogfx
             void keyboard_repeat_info(std::int32_t aRate, std::int32_t aDelay);
             void data_device_offer(wl_data_offer* aOffer);
             void data_device_selection(wl_data_offer* aOffer);
+            void data_device_enter(std::uint32_t aSerial, wl_surface* aSurface, double aX, double aY, wl_data_offer* aOffer);
+            void data_device_leave();
+            void data_device_motion(double aX, double aY);
+            void data_device_drop();
             void data_offer_offer(wl_data_offer* aOffer, char const* aMimeType);
+            void data_offer_action(wl_data_offer* aOffer, std::uint32_t aAction);
             void data_source_send(wl_data_source* aSource, char const* aMimeType, std::int32_t aFd);
             void data_source_cancelled(wl_data_source* aSource);
         private:
@@ -244,6 +253,17 @@ namespace neogfx
             std::int32_t iRepeatDelay = 600;
             std::optional<std::uint32_t> iRepeatKey;
             std::optional<neolib::callback_timer> iRepeatTimer;
+            // files dragged from another app
+            struct file_drag
+            {
+                wl_data_offer* offer = nullptr;
+                window* over = nullptr;
+                std::uint32_t serial = 0u;
+                point position; // (the pointer's)
+                std::optional<drop_operation> operation; // (what the source was last told)
+                std::uint32_t action = 0u; // (what the compositor chose)
+            };
+            std::optional<file_drag> iFileDrag;
             // clipboard
             std::unique_ptr<native_clipboard> iClipboard;
         };

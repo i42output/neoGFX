@@ -146,17 +146,22 @@ namespace neogfx
                 .offer = [](void* aData, wl_data_offer* aOffer, char const* aMimeType)
                     { static_cast<display_server*>(aData)->data_offer_offer(aOffer, aMimeType); },
                 .source_actions = [](void*, wl_data_offer*, std::uint32_t) {},
-                .action = [](void*, wl_data_offer*, std::uint32_t) {}
+                .action = [](void* aData, wl_data_offer* aOffer, std::uint32_t aAction)
+                    { static_cast<display_server*>(aData)->data_offer_action(aOffer, aAction); }
             };
 
             wl_data_device_listener const sDataDeviceListener =
             {
                 .data_offer = [](void* aData, wl_data_device*, wl_data_offer* aOffer)
                     { static_cast<display_server*>(aData)->data_device_offer(aOffer); },
-                .enter = [](void*, wl_data_device*, std::uint32_t, wl_surface*, wl_fixed_t, wl_fixed_t, wl_data_offer*) {},
-                .leave = [](void*, wl_data_device*) {},
-                .motion = [](void*, wl_data_device*, std::uint32_t, wl_fixed_t, wl_fixed_t) {},
-                .drop = [](void*, wl_data_device*) {},
+                .enter = [](void* aData, wl_data_device*, std::uint32_t aSerial, wl_surface* aSurface, wl_fixed_t aX, wl_fixed_t aY, wl_data_offer* aOffer)
+                    { static_cast<display_server*>(aData)->data_device_enter(aSerial, aSurface, ::wl_fixed_to_double(aX), ::wl_fixed_to_double(aY), aOffer); },
+                .leave = [](void* aData, wl_data_device*)
+                    { static_cast<display_server*>(aData)->data_device_leave(); },
+                .motion = [](void* aData, wl_data_device*, std::uint32_t, wl_fixed_t aX, wl_fixed_t aY)
+                    { static_cast<display_server*>(aData)->data_device_motion(::wl_fixed_to_double(aX), ::wl_fixed_to_double(aY)); },
+                .drop = [](void* aData, wl_data_device*)
+                    { static_cast<display_server*>(aData)->data_device_drop(); },
                 .selection = [](void* aData, wl_data_device*, wl_data_offer* aOffer)
                     { static_cast<display_server*>(aData)->data_device_selection(aOffer); }
             };
@@ -228,13 +233,19 @@ namespace neogfx
             auto const mimeType = text_mime_type();
             if (!mimeType)
                 return iText;
+            iText = receive(iSelection, mimeType->c_str());
+            return iText;
+        }
+
+        std::string display_server::native_clipboard::receive(wl_data_offer* aOffer, char const* aMimeType) const
+        {
             int fds[2];
             if (::pipe2(fds, O_CLOEXEC) != 0)
                 throw failed_to_get_clipboard_data();
-            ::wl_data_offer_receive(iSelection, mimeType->c_str(), fds[1]);
+            ::wl_data_offer_receive(aOffer, aMimeType, fds[1]);
             ::close(fds[1]);
             iDisplayServer.flush();
-            // n.b. the selection's owner (another client) writes it; a client that does not is given up on
+            // n.b. the offer's owner (another client) writes it; a client that does not is given up on
             std::string result;
             char buffer[4096];
             for (;;)
@@ -248,8 +259,7 @@ namespace neogfx
                 result.append(buffer, static_cast<std::size_t>(count));
             }
             ::close(fds[0]);
-            iText = result;
-            return iText;
+            return result;
         }
 
         void display_server::native_clipboard::set_text(i_string const& aText)
@@ -301,7 +311,7 @@ namespace neogfx
                 ::wl_data_offer_destroy(iSelection);
             }
             iSelection = aOffer;
-            // (offers made for drag and drop, which neoGFX does not take, are let go of here too)
+            // (what is being dragged isn't one of these: see dragged)
             for (auto o = iOffers.begin(); o != iOffers.end();)
             {
                 if (o->first != iSelection)
@@ -313,6 +323,12 @@ namespace neogfx
                     ++o;
             }
             service<i_clipboard>().updated()();
+        }
+
+        std::set<std::string> display_server::native_clipboard::dragged(wl_data_offer* aOffer)
+        {
+            auto const offer = iOffers.extract(aOffer);
+            return offer ? offer.mapped() : std::set<std::string>{};
         }
 
         void display_server::native_clipboard::send(wl_data_source* aSource, char const*, int aFd)
@@ -387,6 +403,9 @@ namespace neogfx
                 return;
             iRepeatTimer.reset();
             iClipboard.reset();
+            if (iFileDrag)
+                ::wl_data_offer_destroy(iFileDrag->offer);
+            iFileDrag = std::nullopt;
             for (auto& cursor : iCustomCursors)
                 if (cursor.second != nullptr)
                     ::wl_buffer_destroy(cursor.second);
@@ -595,7 +614,8 @@ namespace neogfx
 
         i_native_window* display_server::window_under_pointer() const
         {
-            return iPointerFocus;
+            // (the pointer is the other app's while files are dragged from it)
+            return iFileDrag ? iFileDrag->over : iPointerFocus;
         }
 
         void display_server::set_cursor(mouse_cursor const& aCursor)
@@ -785,6 +805,8 @@ namespace neogfx
             iWindows.erase(std::remove(iWindows.begin(), iWindows.end(), &aWindow), iWindows.end());
             if (iPointerFocus == &aWindow)
                 iPointerFocus = nullptr;
+            if (iFileDrag && iFileDrag->over == &aWindow)
+                data_device_leave();
             if (iKeyboardFocus == &aWindow)
             {
                 iKeyboardFocus = nullptr;
@@ -1168,6 +1190,83 @@ namespace neogfx
             iClipboard->selection(aOffer);
         }
 
+        void display_server::data_device_enter(std::uint32_t aSerial, wl_surface* aSurface, double aX, double aY, wl_data_offer* aOffer)
+        {
+            data_device_leave();
+            if (aOffer == nullptr)
+                return;
+            auto const mimeTypes = iClipboard->dragged(aOffer);
+            auto const over = window_of(iWindows, aSurface);
+            if (over == nullptr || !mimeTypes.contains(linux::drag_drop::FILES))
+            {
+                ::wl_data_offer_accept(aOffer, aSerial, nullptr);
+                ::wl_data_offer_destroy(aOffer);
+                return;
+            }
+            iFileDrag.emplace();
+            iFileDrag->offer = aOffer;
+            iFileDrag->over = over;
+            iFileDrag->serial = aSerial;
+            linux::the_drag_drop().files_entered(iClipboard->receive(aOffer, linux::drag_drop::FILES));
+            data_device_motion(aX, aY);
+        }
+
+        void display_server::data_device_leave()
+        {
+            if (!iFileDrag)
+                return;
+            ::wl_data_offer_destroy(iFileDrag->offer);
+            iFileDrag = std::nullopt;
+            linux::the_drag_drop().files_left();
+        }
+
+        void display_server::data_device_motion(double aX, double aY)
+        {
+            if (!iFileDrag)
+                return;
+            iFileDrag->position = iFileDrag->over->surface_position() + point{ aX * iFileDrag->over->scale(), aY * iFileDrag->over->scale() };
+            auto const operation = linux::the_drag_drop().files_moved(iFileDrag->position);
+            if (iFileDrag->operation == operation)
+                return;
+            iFileDrag->operation = operation;
+            ::wl_data_offer_accept(iFileDrag->offer, iFileDrag->serial, operation != drop_operation::None ? linux::drag_drop::FILES : nullptr);
+            if (::wl_data_offer_get_version(iFileDrag->offer) >= WL_DATA_OFFER_SET_ACTIONS_SINCE_VERSION)
+            {
+                // (Wayland has no link: the files are left where they are, as they are if copied)
+                std::uint32_t const action =
+                    operation == drop_operation::None ? WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE :
+                    operation == drop_operation::Move ? WL_DATA_DEVICE_MANAGER_DND_ACTION_MOVE : WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY;
+                ::wl_data_offer_set_actions(iFileDrag->offer, action, action);
+            }
+            flush();
+        }
+
+        void display_server::data_device_drop()
+        {
+            if (!iFileDrag)
+                return;
+            auto const drag = *iFileDrag;
+            iPointerPosition = drag.position;
+            auto const done = linux::the_drag_drop().files_dropped(drag.position);
+            // (n.b. other files could have been dragged since: see drag_drop::files_dropped)
+            if (iFileDrag && iFileDrag->offer == drag.offer)
+                iFileDrag = std::nullopt;
+            else
+                return; // (in which case, or if the window has gone, the offer has too)
+            // (it is an error to finish what the compositor didn't choose an action for)
+            if (done != drop_operation::None && drag.action != WL_DATA_DEVICE_MANAGER_DND_ACTION_NONE &&
+                ::wl_data_offer_get_version(drag.offer) >= WL_DATA_OFFER_FINISH_SINCE_VERSION)
+                ::wl_data_offer_finish(drag.offer);
+            ::wl_data_offer_destroy(drag.offer);
+            flush();
+        }
+
+        void display_server::data_offer_action(wl_data_offer* aOffer, std::uint32_t aAction)
+        {
+            if (iFileDrag && iFileDrag->offer == aOffer)
+                iFileDrag->action = aAction;
+        }
+
         void display_server::data_offer_offer(wl_data_offer* aOffer, char const* aMimeType)
         {
             iClipboard->offer_mime_type(aOffer, aMimeType);
@@ -1261,8 +1360,9 @@ namespace neogfx
                     ::xkb_state_key_get_utf8(iXkbState, xkbKeyCode, buffer, sizeof(buffer));
                     text = buffer;
                 }
-                // (a control character is not text, e.g. the Delete key's DEL)
-                if (!text.empty() && (text.size() > 1 || (text[0] >= ' ' && text[0] != '\x7F') || std::isspace(text[0])))
+                // (a control character is not text, e.g. the Delete key's DEL; nor is what's typed with Ctrl, e.g. Ctrl+=, except with AltGr)
+                bool const command = (modifiers & key_modifier::CTRL) != key_modifier::None && (modifiers & key_modifier::ALT) == key_modifier::None;
+                if (!command && !text.empty() && (text.size() > 1 || (text[0] >= ' ' && text[0] != '\x7F') || std::isspace(text[0])))
                     target->push_event(keyboard_event{
                         systemKey ? keyboard_event_type::SysTextInput : keyboard_event_type::TextInput,
                         string{ text }, KeyCode_UNKNOWN, modifiers,

@@ -836,6 +836,27 @@ namespace neogfx
         std::vector<std::pair<position_type, position_type>> const& hidden_text() const;
         void set_hidden_text(std::vector<std::pair<position_type, position_type>> const& aRanges); // [first, last), in order, not overlapping
         bool is_hidden(position_type aPosition) const; // whether the paragraph that the position is in is hidden
+        // characters shown as something else (math or an image, say, in place of its source); the text is still there, as hidden text is, and
+        // previews move with edits, except that one whose text is changed goes
+        struct preview
+        {
+            enum class kind_e : std::uint32_t
+            {
+                Nothing, // (takes no room)
+                Image,
+                Math,
+                DisplayMath
+            };
+            position_type first = 0;
+            position_type last = 0; // (in the same paragraph)
+            kind_e kind = kind_e::Nothing;
+            string source; // LaTeX, or the image's URI (which needs text_edit_caps::AllowExternalResources unless it's a resource's)
+            std::optional<dimension> maximumHeight; // of an image
+
+            bool operator==(preview const&) const = default;
+        };
+        std::vector<preview> previews() const;
+        void set_previews(std::vector<preview> const& aPreviews); // in order, not overlapping
     public:
         std::size_t columns() const;
         void set_columns(std::size_t aColumnCount);
@@ -898,6 +919,7 @@ namespace neogfx
         std::optional<glyph_lines::const_iterator> next_line(std::optional<glyph_lines::const_iterator> const& aFrom) const;
         std::optional<glyph_lines::const_iterator> previous_line(std::optional<glyph_lines::const_iterator> const& aFrom) const;
         void refresh_paragraph(document_text::const_iterator aWhere, ptrdiff_t aDelta);
+        void shape_paragraphs(document_text::const_iterator aWhere, ptrdiff_t aDelta, bool aAll);
         void align_tables(std::ptrdiff_t aFirstParagraph, std::ptrdiff_t aLastParagraph);
         bool hidden(glyph_paragraph const& aParagraph) const;
         void refresh_columns(bool aReuseLines = false);
@@ -909,6 +931,7 @@ namespace neogfx
         std::pair<document_glyphs::difference_type, bool> glyph_hit_test(const point& aPosition, bool aAdjustForScrollPosition = true, position_type* aClusterOffset = nullptr) const;
         void make_visible(position_info const& aGlyphPosition, point const& aPreview = {});
         style glyph_style(document_glyphs::const_iterator aGlyphChar, const document_column& aColumn) const;
+        style character_style_at(document_text::size_type aCharacter, const document_column& aColumn) const;
         void draw_glyphs(i_graphics_context& aGc, const point& aPosition, const glyph_column& aColumn, glyph_lines::const_iterator aLine) const;
         void draw_cursor(i_graphics_context& aGc) const;
         void draw_bookmarks(i_graphics_context& aGc) const;

@@ -226,6 +226,7 @@ namespace neogfx
                         for (item_model_index::column_type col = 0; col < item_model().columns(); ++col)
                             iColumns.emplace_back(col);
                         iRows.clear();
+                        reset_visible_rows();
                         for (item_model_index::row_type row = 0; row < item_model().rows(); ++row)
                             item_added(item_model_index{ row });
                     }
@@ -242,6 +243,7 @@ namespace neogfx
                 iItemModelSink += item_model().cleared([this]()
                 {  
                     iRows.clear();
+                    reset_visible_rows();
                     reset_maps();
                     reset_meta();
                     reset_sort();
@@ -252,6 +254,7 @@ namespace neogfx
                     iItemModel = nullptr;
                     iColumns.clear(); 
                     iRows.clear(); 
+                    reset_visible_rows();
                     reset_maps();
                     reset_meta();
                     reset_sort();
@@ -423,9 +426,10 @@ namespace neogfx
                     ItemCollapsing(aIndex);
                 cell_meta(indexFirstColumn).expanded = !cell_meta(indexFirstColumn).expanded;
                 if (cell_meta(indexFirstColumn).expanded)
-                    std::next(begin(), aIndex.row()).unskip_children();
+                    visible_row(aIndex.row()).unskip_children();
                 else
-                    std::next(begin(), aIndex.row()).skip_children();
+                    visible_row(aIndex.row()).skip_children();
+                reset_visible_rows();
                 reset_row_map();
                 if (!updating())
                     reset_meta(); // (an update resets it when it ends: see end_update)
@@ -717,7 +721,7 @@ namespace neogfx
                     row(aIndex).cells.resize(aIndex.column() + 1);
                     if constexpr (container_traits::is_tree)
                         if (aIndex.column() == 0)
-                            row(aIndex).cells[aIndex.column()].expanded = !std::next(begin(), aIndex.row()).children_skipped();
+                            row(aIndex).cells[aIndex.column()].expanded = !visible_row(aIndex.row()).children_skipped();
                 }
                 return row(aIndex).cells[aIndex.column()];
             }
@@ -993,6 +997,7 @@ namespace neogfx
                 std::sort(iRows.begin(), iRows.end(), [&](auto const& lhs, auto const& rhs) { return aPredicate.compare(lhs.value, rhs.value); });
             else
                 iRows.sort([&](auto const& lhs, auto const& rhs) { return aPredicate.compare(lhs.value, rhs.value); });
+                reset_visible_rows();
             reset_row_map();
             reset_position_meta(0);
             ItemsSorted();
@@ -1148,6 +1153,7 @@ namespace neogfx
                 std::sort(iRows.begin(), iRows.end(), sortPredicate);
             else
                 iRows.sort(sortPredicate);
+                reset_visible_rows();
             reset_row_map();
             reset_position_meta(0);
             ItemsSorted();
@@ -1159,6 +1165,7 @@ namespace neogfx
                 neolib::scoped_flag sf2{ iFiltering };
                 ItemsFiltering();
                 iRows.clear();
+                reset_visible_rows();
                 for (item_model_index::row_type row = 0; row < item_model().rows(); ++row)
                 {
                     bool matches = true;
@@ -1219,6 +1226,7 @@ namespace neogfx
                     while (pos != iRows.csend() && pos->value < aItemIndex.row())
                         ++pos;
                     iRows.insert(pos, row_type{ aItemIndex.row() });
+                    reset_visible_rows();
                 }
                 else
                 {
@@ -1227,7 +1235,7 @@ namespace neogfx
                     // parent that has no row (e.g. it is filtered out) has no rows for its children)
                     auto const parentModelIndex = item_model().parent(aItemIndex);
                     auto const parent = has_item_model_index(parentModelIndex) ?
-                        sibling_iterator{ std::next(begin(), from_item_model_index(parentModelIndex).row()) } :
+                        sibling_iterator{ visible_row(from_item_model_index(parentModelIndex).row()) } :
                         sibling_iterator{ iRows.ksize() == iRows.size() ? iRows.end() :
                             std::find_if(iRows.begin(), iRows.end(), [&](row_type const& aRow) { return aRow.value == parentModelIndex.row(); }) };
                     if (parent != iRows.end())
@@ -1236,6 +1244,7 @@ namespace neogfx
                         while (pos != parent.end() && pos->value < aItemIndex.row())
                             ++pos;
                         iRows.insert(pos, row_type{ aItemIndex.row() });
+                        reset_visible_rows();
                     }
                 }
             }
@@ -1285,6 +1294,7 @@ namespace neogfx
                             if (hiddenRow->cells[col].extents)
                                 column(col).remove_cell_width(hiddenRow->cells[col].extents->cx);
                         iRows.erase(hiddenRow);
+                        reset_visible_rows();
                     }
                 }
                 for (auto& row : iRows)
@@ -1300,6 +1310,7 @@ namespace neogfx
             if (!updating())
                 ItemRemoving(index);
             iRows.erase(std::next(begin(), index.row()));
+            reset_visible_rows();
             for (auto& row : iRows)
                 if (row.value >= aItemIndex.row())
                     --row.value;
@@ -1504,9 +1515,31 @@ namespace neogfx
                 return iRows.kend();
         }
     private:
+        // (a tree's rows can only be walked: they are looked up in a list of those that are visible, made when it's needed)
+        iterator visible_row(item_presentation_model_index::row_type aRow) const
+        {
+            auto& self = const_cast<basic_item_presentation_model&>(*this);
+            if constexpr (container_traits::is_tree)
+            {
+                if (iVisibleRows.empty())
+                {
+                    iVisibleRows.reserve(rows());
+                    for (auto i = self.begin(); i != self.end(); ++i)
+                        iVisibleRows.push_back(i);
+                }
+                if (aRow < iVisibleRows.size())
+                    return iVisibleRows[aRow];
+            }
+            return std::next(self.begin(), aRow);
+        }
+        // rows have been added, removed, sorted, expanded or collapsed
+        void reset_visible_rows() const
+        {
+            iVisibleRows.clear();
+        }
         const row_type& row(item_presentation_model_index::row_type aRow) const
         {
-            return *std::next(begin(), aRow);
+            return *visible_row(aRow);
         }
         const row_type& row(item_presentation_model_index aIndex) const
         {
@@ -1514,7 +1547,7 @@ namespace neogfx
         }
         row_type& row(item_presentation_model_index::row_type aRow)
         {
-            return *std::next(begin(), aRow);
+            return *visible_row(aRow);
         }
         row_type& row(item_presentation_model_index aIndex)
         {
@@ -1545,6 +1578,7 @@ namespace neogfx
         mutable std::optional<default_cell_spacing> iDefaultCellSpacing;
         optional_padding iCellPadding;
         container_type iRows;
+        mutable std::vector<iterator> iVisibleRows;
         mutable row_map_type iRowMap;
         mutable item_model_index::optional_row_type iRowMapDirtyFrom;
         mutable column_info_array iColumns;
