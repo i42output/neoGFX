@@ -116,11 +116,12 @@ namespace neogfx
         {
             auto const nonClientPos = window->as_widget().to_client_coordinates(aPosition - window->window_position());
             auto const& hitWidget = window->as_widget().get_widget_at(nonClientPos);
+            // (what a target is asked to accept is where it would be told of its being dropped: in the target's coordinates)
             for (auto const& target : iTargets)
-                if (target->can_accept(aObject, hitWidget.to_client_coordinates(nonClientPos)) &&
-                    target->is_widget() &&
+                if (target->is_widget() &&
                     target->as_widget().same_real_surface(hitWidget) &&
-                    (&target->as_widget() == &hitWidget || target->as_widget().is_ancestor_of(hitWidget)))
+                    (&target->as_widget() == &hitWidget || target->as_widget().is_ancestor_of(hitWidget)) &&
+                    target->can_accept(aObject, target->as_widget().to_client_coordinates(aPosition - window->window_position())))
                     return target;
         }
         return nullptr;

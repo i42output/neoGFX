@@ -3,7 +3,7 @@
 
     resource: {
         file: resources/icons/print.svg?themable=true
-        file: resources/icons/question.svg?themable=true
+        file: resources/icons/question.svg?themable=true&darken=0.75
         file: resources/icons/redo.svg?themable=true
         file: resources/icons/delete.svg?themable=true&darken=0.0
         file: resources/icons/eye-outline.svg?themable=true&darken=0.0
@@ -12,17 +12,17 @@
         file: resources/icons/save.svg?themable=true
         file: resources/icons/search.svg?themable=true
         file: resources/icons/settings.svg?themable=true
-        file: resources/icons/stop.svg?themable=true
+        file: resources/icons/stop.svg?themable=true&darken=0.75
         file: resources/icons/undo.svg?themable=true
-        file: resources/icons/warning.svg?themable=true
+        file: resources/icons/warning.svg?themable=true&darken=0.75
         file: resources/icons/bold.svg?themable=true
         file: resources/icons/colour.svg?themable=true
         file: resources/icons/copy.svg?themable=true&darken=0.0
         file: resources/icons/cut.svg?themable=true&darken=0.0
-        file: resources/icons/error.svg?themable=true
+        file: resources/icons/error.svg?themable=true&darken=0.75
         file: resources/icons/eyedropper.svg?themable=true
         file: resources/icons/gamecontroller.svg?themable=true
-        file: resources/icons/information.svg?themable=true
+        file: resources/icons/information.svg?themable=true&darken=0.75
         file: resources/icons/italic.svg?themable=true
         file: resources/icons/neoGFX.png
         file: resources/icons/new.svg?themable=true

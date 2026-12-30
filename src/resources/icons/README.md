@@ -1,6 +1,7 @@
 # neoGFX icons
 
-Except `neoGFX.png` (the neoGFX logo), `reverse.svg` and `reversepartial.svg`, these are Fluent UI System Icons (regular style,
+Except `neoGFX.png` (the neoGFX logo), `reverse.svg`, `reversepartial.svg` and the message box icons (`information.svg`,
+`question.svg`, `warning.svg`, `stop.svg` and `error.svg`), these are Fluent UI System Icons (regular style,
 20 px design; `bookmark_small.svg` uses the 16 px design) from the `@fluentui/svg-icons` package, version 1.1.345, licensed under
 the MIT License (see `LICENSE` in this directory).
 
@@ -23,11 +24,6 @@ The file icons (new, open, openfolder, save and print) share one colour (blue, #
 | `cut.svg` | `cut` | white | 32 |
 | `paste.svg` | `clipboard_paste` | white | 32 |
 | `delete.svg` | `backspace` | white | 128 |
-| `error.svg` | `dismiss_circle` | red | 32 |
-| `stop.svg` | `prohibited` | red | 32 |
-| `warning.svg` | `warning` | amber | 32 |
-| `information.svg` | `info` | blue | 32 |
-| `question.svg` | `question_circle` | indigo | 32 |
 | `eye-outline.svg` | `eye` | white | 64 |
 | `eyedropper.svg` | `eyedropper` | purple | 32 |
 | `gamecontroller.svg` | `games` | green | 32 |
@@ -37,8 +33,15 @@ The file icons (new, open, openfolder, save and print) share one colour (blue, #
 | `print.svg` | `print` | blue (#6EC0FF) | 32 |
 | `undo.svg` | `arrow_undo` | blue | 32 |
 | `redo.svg` | `arrow_redo` | blue | 32 |
+| `error.svg`, `stop.svg` | (not Fluent: drawn for neoGFX) | red | 128 |
+| `warning.svg` | (not Fluent: drawn for neoGFX) | amber | 128 |
+| `information.svg` | (not Fluent: drawn for neoGFX) | blue | 128 |
+| `question.svg` | (not Fluent: drawn for neoGFX) | indigo | 128 |
 | `reverse.svg` | (not Fluent: drawn for neoGFX after the original PNG) | white | 32 |
 | `reversepartial.svg` | (not Fluent: drawn for neoGFX after the original PNG) | white | 32 |
 | `save.svg` | `save` | blue (#6EC0FF) | 32 |
 | `search.svg` | `search` | cyan | 32 |
 | `settings.svg` | `settings` | indigo | 64 |
+
+The message box icons are shown at 32 DIP: they are larger so that they are always scaled down, even on a high DPI display. They are
+drawn on a 32 unit grid with 2 unit lines, so that their straight edges are on whole pixels at 32, 64 and 128 pixels.
