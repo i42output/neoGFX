@@ -460,6 +460,21 @@ namespace neogfx
         void window::keyboard_focus_gained()
         {
             set_iconic(false);
+            // as on Windows, a window disabled by a modal window doesn't get the keyboard: the modal window keeps it
+            if (!enabled())
+            {
+                auto& windowManager = service<i_window_manager>();
+                for (std::size_t i = 0; i < windowManager.window_count(); ++i)
+                {
+                    auto& w = windowManager.window(i);
+                    if ((w.style() & window_style::Modal) == window_style::Modal && w.has_native_window() && !w.is_nested() &&
+                        w.native_window().visible() && w.native_window().enabled() && surface_window().as_window().is_owner_of(w))
+                    {
+                        w.native_window().activate();
+                        return;
+                    }
+                }
+            }
             handle_event(window_event{ window_event_type::FocusGained });
         }
 
