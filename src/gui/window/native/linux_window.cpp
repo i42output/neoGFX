@@ -322,9 +322,9 @@ namespace neogfx
                 iBorderThickness = border{};
             else if ((surface_window().style() & window_style::Resize) == window_style::Resize)
             {
-                // (as the resizable frame of a Windows window (its size frame plus padded border) at the same DPI)
-                iBorderThickness = border{ 8.0, 8.0, 8.0, 8.0 } * std::max<scalar>(1.0, std::round(pixel_density().cx / 96.0));
-                iBorderThickness += service<i_app>().current_style().padding(padding_role::Window);
+                // (only where the mouse resizes the window: the frame is inside the window, so any wider and it would take the clicks
+                // meant for what's next to the edge, such as a status bar's text)
+                iBorderThickness = border{ 4.0, 4.0, 4.0, 4.0 } * std::max<scalar>(1.0, std::round(pixel_density().cx / 96.0));
             }
             else
                 iBorderThickness = border{ 1.0, 1.0, 1.0, 1.0 };
