@@ -115,6 +115,10 @@ namespace neogfx
             if (s->is_nested_window() && std::none_of(iNests.begin(), iNests.end(), 
                 [&](auto const& n) { return n->has(s->as_surface_window().native_window()); }))
                 continue;
+            // (a window with a native window of its own (e.g. an open menu) is told of the mouse itself, and its position is
+            // on the desktop whereas aPosition is in the progenitor's native window: only those sharing that can be there)
+            if (s->as_surface_window().native_window().native_handle() != aProgenitor.as_surface_window().native_window().native_handle())
+                continue;
             if (aForMouseEvent)
             {
                 if (!s->as_surface_window().native_window().enabled())
