@@ -1640,6 +1640,9 @@ namespace neogfx
         std::optional<vec3> min;
         std::optional<vec3> max;
 
+        // (a line that starts part of the way across a pixel is blurred)
+        auto const whole_pixels = [&](dimension aAdjust) { return from_device_units(size{ std::floor(to_device_units(size{ aAdjust, 0.0 }).cx), 0.0 }).cx; };
+
         for (auto& line : result.lines)
         {
             auto const glyphs = std::ranges::subrange(result.glyphText.begin() + line.begin, result.glyphText.begin() + line.end);
@@ -1659,12 +1662,12 @@ namespace neogfx
                 max = max->max(vec3{ line.bbox[2] });
             if ((aAlignment == alignment::Left && textDirection == text_direction::RTL) || (aAlignment == alignment::Right && textDirection == text_direction::LTR))
             {
-                auto const adjust = maxLineWidth - from_device_units(size{ line.bbox[1].x - line.bbox[0].x, 0.0 }).cx;
+                auto const adjust = whole_pixels(maxLineWidth - from_device_units(size{ line.bbox[1].x - line.bbox[0].x, 0.0 }).cx);
                 line.bbox += vec3{ adjust, 0.0 }.as<float>();
             }
             else if (aAlignment == alignment::Center)
             {
-                auto const adjust = (maxLineWidth - from_device_units(size{ line.bbox[1].x - line.bbox[0].x, 0.0 }).cx) / 2;
+                auto const adjust = whole_pixels((maxLineWidth - from_device_units(size{ line.bbox[1].x - line.bbox[0].x, 0.0 }).cx) / 2);
                 line.bbox += vec3{ adjust, 0.0 }.as<float>();
             }
         }
