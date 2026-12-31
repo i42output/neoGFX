@@ -595,6 +595,11 @@ namespace neogfx
                 Atom const skipTaskbar = iDisplayServer.atom(display_server::atom_id::NET_WM_STATE_SKIP_TASKBAR);
                 ::XChangeProperty(display, iWindow, iDisplayServer.atom(display_server::atom_id::NET_WM_STATE), XA_ATOM, 32, PropModeAppend, reinterpret_cast<unsigned char const*>(&skipTaskbar), 1);
             }
+            if ((iStyle & window_style::AlwaysOnTop) == window_style::AlwaysOnTop && !iOverrideRedirect)
+            {
+                Atom const above = iDisplayServer.atom(display_server::atom_id::NET_WM_STATE_ABOVE);
+                ::XChangeProperty(display, iWindow, iDisplayServer.atom(display_server::atom_id::NET_WM_STATE), XA_ATOM, 32, PropModeAppend, reinterpret_cast<unsigned char const*>(&above), 1);
+            }
             if (iDisplayServer.input_method() != nullptr)
             {
                 iInputContext = ::XCreateIC(iDisplayServer.input_method(), XNInputStyle, XIMPreeditNothing | XIMStatusNothing,

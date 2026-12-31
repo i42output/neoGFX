@@ -113,7 +113,7 @@ namespace neogfx
         DWORD window::convert_ex_style(window_style aStyle)
         {
             DWORD result = 0;
-            if ((aStyle & (window_style::NoActivate | window_style::Fullscreen | window_style::DropShadow)) != window_style::Invalid)
+            if ((aStyle & (window_style::NoActivate | window_style::Fullscreen | window_style::DropShadow | window_style::AlwaysOnTop)) != window_style::Invalid)
                 result |= WS_EX_TOPMOST;
             if ((aStyle & window_style::NoActivate) == window_style::NoActivate)
                 result |= WS_EX_NOACTIVATE;
@@ -485,7 +485,7 @@ namespace neogfx
         void window::move_surface(const point& aPosition)
         {
             neolib::scoped_flag sf{ iInMoveResizeCall };
-            ::SetWindowPos(iHandle, HWND_NOTOPMOST, static_cast<int>(aPosition.x), static_cast<int>(aPosition.y), 0, 0, SWP_NOCOPYBITS | SWP_NOSIZE | SWP_NOACTIVATE);
+            ::SetWindowPos(iHandle, (iStyle & window_style::AlwaysOnTop) == window_style::AlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, static_cast<int>(aPosition.x), static_cast<int>(aPosition.y), 0, 0, SWP_NOCOPYBITS | SWP_NOSIZE | SWP_NOACTIVATE);
         }
 
         size window::surface_extents() const
@@ -502,7 +502,7 @@ namespace neogfx
         void window::resize_surface(const size& aExtents)
         {
             neolib::scoped_flag sf{ iInMoveResizeCall };
-            ::SetWindowPos(iHandle, HWND_NOTOPMOST, 0, 0, static_cast<int>(aExtents.cx), static_cast<int>(aExtents.cy), SWP_NOCOPYBITS | SWP_NOMOVE | SWP_NOACTIVATE);
+            ::SetWindowPos(iHandle, (iStyle & window_style::AlwaysOnTop) == window_style::AlwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, static_cast<int>(aExtents.cx), static_cast<int>(aExtents.cy), SWP_NOCOPYBITS | SWP_NOMOVE | SWP_NOACTIVATE);
         }
 
         void window::begin_window_move(point const& aPosition)

@@ -60,6 +60,7 @@ namespace neogfx
         InitiallyRenderable         = 0x0008000000000000,
         SizeToContents              = 0x0010000000000000,
         MinimumSizeToContents       = 0x0020000000000000,    // The window can't be resized smaller than its contents' minimum size (rather than its contents scrolling)
+        AlwaysOnTop                 = 0x0040000000000000,    // The window stays in front of other windows, other programs' included (not on Wayland, where a program can't ask for that)
         Weak                        = 0x8000000000000000,
         Default                     = Main | TitleBar | SystemMenu | Menu | MinimizeBox | MaximizeBox | Resize | SizeGrip | Close | DropShadow | InitiallyCentered | InitiallyRenderable,
         DefaultDialog               = (Default | Dialog) & ~(InitiallyRenderable | Main | Menu),
@@ -152,6 +153,7 @@ declare_enum_string(neogfx::window_style, Dialog)
 declare_enum_string(neogfx::window_style, Popup)
 declare_enum_string(neogfx::window_style, Menu)
 declare_enum_string(neogfx::window_style, Tool)
+declare_enum_string(neogfx::window_style, AlwaysOnTop)
 declare_enum_string(neogfx::window_style, HorizontalMenuLayout)
 declare_enum_string(neogfx::window_style, DropShadow)
 declare_enum_string(neogfx::window_style, Modal)

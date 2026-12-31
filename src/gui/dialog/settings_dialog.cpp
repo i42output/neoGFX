@@ -297,8 +297,9 @@ namespace neogfx
                         aSink += browse->Clicked([&, settingWidget]()
                             {
                                 auto const& current = aSetting.value<std::filesystem::path>(true);
+                                // (a resource (e.g. ":/app/sound.wav") isn't somewhere to start looking from)
                                 auto const chosen = open_file_dialog(*settingWidget, file_dialog_spec{ {}, 
-                                    current.empty() ? optional_file_path{} : optional_file_path{ neolib::path_to_utf8(current) } });
+                                    current.empty() || neolib::path_to_utf8(current).front() == ':' ? optional_file_path{} : optional_file_path{ neolib::path_to_utf8(current) } });
                                 if (chosen && !chosen->empty())
                                     aSetting.set_value(neolib::utf8_to_path(chosen->front()));
                             });

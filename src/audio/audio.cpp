@@ -131,7 +131,14 @@ namespace neogfx
     }
 
     void audio::destroy_device(i_audio_device& aDevice)
-    {}
+    {
+        for (auto device = iDevices.begin(); device != iDevices.end(); ++device)
+            if (&**device == &aDevice)
+            {
+                iDevices.erase(device);
+                return;
+            }
+    }
 
     void audio::create_audio_sample(i_audio_clip const& aClip, i_ref_ptr<i_audio_sample>& aSample)
     {
